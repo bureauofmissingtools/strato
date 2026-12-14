@@ -61,7 +61,7 @@ Strato vendors Astral's full Ruff monorepo as a pinned source dependency and use
 
 The tradeoffs are real: ty is pre-1.0, Ruff/ty's library crates are not a stable public API, Salsa adds an in-memory query system, and ty's semantic database is not serializable for Strato's cross-run cache. Strato accepts these costs by vendoring Ruff as source and applying surgical patches when the public API does not expose required facts. Those patches must expose semantic facts only; they must not embed Strato's blocking policy into Ruff/ty. Strato uses Ruff's parsed modules from the ty database where possible rather than maintaining an intentional double parse. Panic handling is best-effort: Strato will isolate calls into the facade where Rust unwinding can be caught, emit a warning, and skip semantic facts for the affected file or query. This does not protect against aborting panics or process-level failures.
 
-**Risk:** The vendored Ruff/ty strategy creates an explicit fork-maintenance burden. Upgrades require replaying Strato's facade patches, rerunning facade conformance tests, and validating every acceptance fixture. If a supported facade query returns `Unknown` for an individual expression, Strato skips the corresponding call edge or attribute/dunder edge per the precision policy. If the facade lacks a required query category entirely, v1 scope is not reduced; that gap is an implementation blocker rather than a planned feature cut.
+**Risk:** The vendored Ruff/ty strategy creates an explicit fork-maintenance burden. The current pin has no local patches. Upgrades require reviewing the patch ledger, rerunning facade conformance tests, and validating every acceptance fixture. If a supported facade query returns `Unknown` for an individual expression, Strato skips the corresponding call edge or attribute/dunder edge per the precision policy. If the facade lacks a required query category entirely, v1 scope is not reduced; that gap is an implementation blocker rather than a planned feature cut.
 
 <details>
 <summary><strong>Alternatives considered</strong></summary>
@@ -85,7 +85,7 @@ Strato's call graph includes nodes for user-defined functions (parsed from sourc
 
 Strato loads the effective blocking database during Phase 1 and builds a deterministic phantom-node index from it during Phase 4. Exact database entries are materialized as call graph nodes only when a resolved call target actually references them. Configured `blocking_modules` entries are applied as module-boundary prefix matches during graph construction; when any resolved external alias falls under such a module, Strato creates a phantom node for the matched call target on demand and marks it `KnownBlocking`. When the call graph builder encounters `time.sleep(1)`, the facade provides aliases including `"time.sleep"`, Strato materializes the matching phantom node and creates an edge. Alias sets are required because ty/typeshed may resolve public APIs through re-exports, inherited base classes, or implementation modules such as `_socket`. This aligns with Strato's Precision Policy: only known blocking functions and explicitly configured blocking module prefixes are tracked, and other external calls are treated as `Unknown` and skipped.
 
-**Risk:** Tightly coupled to the blocking database. If the database is incomplete, calls to unlisted blocking functions will be unresolvable and skipped. The mitigation is a curated database (currently 61 entries) and user extensibility (config allows adding custom entries, `@blocking` decorator allows per-function annotation).
+**Risk:** Tightly coupled to the blocking database. If the database is incomplete, calls to unlisted blocking functions will be unresolvable and skipped. The mitigation is a curated database (currently 99 entries) and user extensibility (config allows adding custom entries, `@blocking` decorator allows per-function annotation).
 
 <details>
 <summary><strong>Alternatives considered</strong></summary>
@@ -143,7 +143,7 @@ Always point to the deepest first-party call site in the chain. Most actionable 
 
 Strato needs a database of known blocking functions to materialize phantom nodes (see Phantom Nodes). An exhaustive database covering every blocking function in stdlib and popular libraries would maximize coverage but create a massive maintenance burden and high risk of false positives for functions that are technically blocking but fast (e.g., `os.getpid()`).
 
-Strato uses a curated database of 61 entries focused on common, impactful blocking functions: I/O, synchronization, sleep/wait, and subprocess. The list covers the most common blocking patterns (`time.sleep`, `requests.*`, `urllib.*`, `socket.*`, `subprocess.*`, `os.read`, `open()`, database drivers) while excluding fast blocking functions that rarely cause problems. The database is user-extensible via config and the `@blocking` decorator.
+Strato uses a curated database of 99 entries focused on common, impactful blocking functions: I/O, synchronization, sleep/wait, and subprocess. The list covers the most common blocking patterns (`time.sleep`, `requests.*`, `urllib.*`, `socket.*`, `subprocess.*`, `os.read`, `open()`, database drivers) while excluding fast blocking functions that rarely cause problems. The database is user-extensible via config and the `@blocking` decorator.
 
 **Risk:** May miss blocking functions common in specific domains (e.g., scientific computing). Users must extend via config.
 
@@ -161,7 +161,7 @@ Only the most egregious offenders. Very low false positive rate, but incomplete 
 
 ## Help Text Policy
 
-Diagnostics include help text suggesting how to fix the issue. Strato uses generic recommendations – "use an async HTTP library" or "offload to `asyncio.to_thread()`" – listing multiple alternatives without prescribing one. This keeps help text neutral and timeless: Strato is a linting tool, not a library recommendation engine. Where alternatives exist (e.g., `aiohttp` or `httpx`), they are listed neutrally without implicit endorsement.
+Diagnostics include help text suggesting how to fix the issue. Strato uses generic recommendations – "use an async HTTP library" or "offload to `asyncio.to_thread()`" – listing multiple alternatives without prescribing one. This keeps help text neutral and timeless: Strato is a linting tool, not a library recommendation engine. Where alternatives exist (e.g., `aiohttp` or `httpx.AsyncClient`), they are listed neutrally without implicit endorsement.
 
 **Risk:** Generic text may be too vague for novice users. Mitigation: include multiple examples without recommending one.
 
@@ -179,7 +179,7 @@ Only report the problem. Minimal, but unhelpful.
 
 ## Distribution
 
-Strato consists of a Rust binary (analysis tool) and a Python package (`@blocking`/`@non_blocking`/`@unblocker` decorators). These are distributed as two packages: `strato` (pure Python, annotations only, zero deps, <10KB) and `strato-cli` (Rust binary via maturin). This achieves "zero binary footprint in production" – the `strato` package can be added to production dependencies with no overhead, while `strato-cli` is installed only in dev/CI environments. Independent versioning means annotations (stable API) can evolve separately from the analysis tool (frequent updates).
+The root Python project ships decorators without native dependencies. The optional `cli` extra pins a matching binary package built with maturin. See [local wheel builds](./supporting-systems.md#distribution--packaging).
 
 **Risk:** Users may be confused about which package to install. Mitigated by clear documentation and the rule: "`strato` for annotations, `strato-cli` for the analysis tool."
 

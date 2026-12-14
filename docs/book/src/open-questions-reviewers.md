@@ -7,7 +7,7 @@
 
 **Question:** Is the asyncio-only scope the right call for v1? Should we attempt trio support from the start, or is the incremental approach (asyncio first, trio in v2) more pragmatic? What are the adoption barriers for teams using trio or anyio if Strato doesn't support their framework?
 
-**Blocking database completeness ([Blocking Function Database & Annotations](./blocking-function-database-annotations.md#blocking-function-database--annotations), [Blocking Database](./design-overview.md#blocking-database)):** We curated 61 blocking functions covering I/O, synchronization, sleep/wait, subprocess, and database drivers. Fast blocking functions (e.g., `os.getpid()`) are excluded because they block for microseconds and are rarely problematic. The database is user-extensible via config and `@blocking` decorator.
+**Blocking database completeness ([Blocking Function Database & Annotations](./blocking-function-database-annotations.md#blocking-function-database--annotations), [Blocking Database](./design-overview.md#blocking-database)):** We curated 99 blocking functions covering I/O, synchronization, sleep/wait, subprocess, and database drivers. Fast blocking functions (e.g., `os.getpid()`) are excluded because they block for microseconds and are rarely problematic. The database is user-extensible via config and `@blocking` decorator.
 
 **Question:** What common blocking functions are we missing? Are there domain-specific blocking patterns (e.g., scientific computing, data processing) that should be in the built-in database? Is the exclusion of fast blocking functions (microsecond-scale) the right policy, or should we flag them with a lower severity?
 
@@ -49,11 +49,11 @@
 ### For Rust / Tooling Experts
 
 *Tags: tooling*
-**Vendored Ruff/ty integration risk ([Semantic Substrate](./design-overview.md#semantic-substrate)):** We vendor Astral's Ruff monorepo and depend on patched Ruff/ty crates for semantic facts. This introduces Salsa (a query-based incremental computation framework), a pinned vendored revision, and a Strato-maintained patch set for facade APIs not exposed upstream. We mitigate API instability by isolating direct Ruff/ty usage in `strato_ty_adapter`, keeping a patch ledger, running facade conformance tests, isolating recoverable panics at the facade boundary where unwinding permits it, and using Ruff parsed modules from the same ty project database rather than maintaining a separate parse.
+**Vendored Ruff/ty integration risk ([Semantic Substrate](./design-overview.md#semantic-substrate)):** We vendor Astral's Ruff monorepo and depend on Ruff/ty crates for semantic facts. This introduces Salsa (a query-based incremental computation framework), a pinned vendored revision and a Strato-owned adapter. We mitigate API instability by isolating direct Ruff/ty usage in `strato_ty_adapter`, keeping a patch ledger, running facade conformance tests, isolating recoverable panics at the facade boundary where unwinding permits it, and using Ruff parsed modules from the same ty project database rather than maintaining a separate parse.
 
 **Question:** Is the vendored Ruff/ty strategy acceptable for a v1 release? Is the maintenance burden of replaying Strato's patches on new Ruff revisions manageable? Which facade APIs should be proposed upstream to reduce the long-term fork delta?
 
-**Performance targets ([Performance Targets](./supporting-systems.md#performance-targets)):** We target <5s fresh analysis and <500ms cached on 500 files. The measurement protocol uses `hyperfine` with 3 warmup runs and 5 timed runs (report median). CI tests use a +/-30% tolerance band.
+**Performance targets ([Performance Targets](./supporting-systems.md#performance-targets)):** We target <5s fresh analysis and <500ms cached on 500 files. Run `scripts/benchmark.py` against the optimized binary for three warm-up rounds and five timed rounds per mode. It reports medians and includes a cache-disabled control.
 
 **Question:** Are these targets achievable given the architecture (Ruff parsed modules + Strato syntax extraction + facade semantic queries + SCC propagation)? What are the likely bottlenecks – Ruff/ty project setup, parsing, facade queries, graph construction, or propagation? Should we have separate targets for different project sizes (e.g., <1s for 100 files, <10s for 1000 files)? Is the +/-30% CI tolerance too loose?
 

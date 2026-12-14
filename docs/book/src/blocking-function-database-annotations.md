@@ -35,25 +35,26 @@ enum EntrySource {
 
 ### Built-In Entries
 
-> **Decision recap ([Blocking Database](./design-overview.md#blocking-database))**: Strato ships a curated database of 61 entries covering the most common and impactful blocking functions, rather than attempting exhaustive coverage. User extension via config and `@blocking` decorator fills gaps.
+> **Decision recap ([Blocking Database](./design-overview.md#blocking-database))**: Strato ships a curated database of 99 entries covering the most common and impactful blocking functions, rather than attempting exhaustive coverage. User extension via config and `@blocking` decorator fills gaps.
 
-Strato ships with 61 built-in blocking function entries across six categories. The complete database is provided in [Appendix A](./appendix-a-blocking-function-database.md#appendix-a-blocking-function-database-complete). Representative examples by category:
+Strato ships with 99 built-in blocking function entries across seven categories. The complete database is provided in [Appendix A](./appendix-a-blocking-function-database.md#appendix-a-blocking-function-database-complete). Representative examples by category:
 
 | Category | Count | Examples |
 |----------|-------|----------|
 | **Sleep** | 1 | `time.sleep` |
-| **Network I/O** | 27 | `requests.get`, `requests.post`, `urllib.request.urlopen`, `socket.socket.connect`, `http.client.HTTPConnection.request` |
-| **File I/O** | 21 | `builtins.open`, `os.read`, `os.write`, `pathlib.Path.read_text`, `glob.glob`, `shutil.copy` |
+| **Network I/O** | 44 | `httpx.Client.get`, `requests.get`, `requests.post`, `urllib.request.urlopen`, `socket.socket.connect`, `http.client.HTTPConnection.request` |
+| **File I/O** | 30 | `pathlib.Path.open`, `builtins.open`, `os.read`, `os.write`, `pathlib.Path.read_text`, `glob.glob`, `shutil.copy` |
 | **Subprocess** | 8 | `subprocess.run`, `subprocess.call`, `subprocess.Popen.wait`, `os.system` |
-| **Database** | 3 | `psycopg2.connect`, `sqlite3.connect`, `pymysql.connect` |
+| **Database** | 14 | `sqlite3.Connection.execute`, `psycopg2.connect`, `sqlite3.connect`, `pymysql.connect` |
 | **User Input** | 1 | `builtins.input` |
+| **Other** | 1 | `threading.Event.wait` |
 
 **Representative entries with help text**:
 
 | Function | Help Text |
 |----------|-----------|
 | `time.sleep` | Use `asyncio.sleep()` |
-| `requests.get` | Use `aiohttp` or `httpx` |
+| `requests.get` | Use `aiohttp` or `httpx.AsyncClient` |
 | `requests.Session.get` | Use `aiohttp.ClientSession` |
 | `socket.socket.connect` | Use `asyncio` streams |
 | `builtins.open` | Use `aiofiles.open()` |
@@ -63,7 +64,7 @@ Strato ships with 61 built-in blocking function entries across six categories. T
 | `sqlite3.connect` | Use `aiosqlite` |
 | `builtins.input` | Use async input library or `run_in_executor` |
 
-> **Decision recap ([Help Text Policy](./design-overview.md#help-text-policy))**: Help text suggests async alternatives generically, never recommending one third-party library over another. When multiple options exist, all are listed neutrally (e.g., "Use `aiohttp` or `httpx`").
+> **Decision recap ([Help Text Policy](./design-overview.md#help-text-policy))**: Help text suggests async alternatives generically, never recommending one third-party library over another. When multiple options exist, all are listed neutrally (e.g., "Use `aiohttp` or `httpx.AsyncClient`").
 
 External calls may match through public aliases or implementation-definition names. For example, vendored typeshed defines several public `socket.socket` methods on `_socket.socket`; Strato's built-in database stores alias sets so either facade result matches the same blocking concept without counting the implementation alias as a separate built-in entry.
 
@@ -215,43 +216,7 @@ The annotations package supports Python 3.7+, so its public typing uses `typing.
 
 #### Annotation Detection Algorithm
 
-During Phase 2 (Parse), the AST walker records raw decorator applications. During Phase 3/5, the facade resolves decorator targets and classifies Strato annotations:
-
-```
-FUNCTION classify_annotations(func_def: &StmtFunctionDef, facade: &StratoTyFacade) -> Option<AnnotationType>:
-
-  FOR decorator in func_def.decorator_list:
-    MATCH decorator:
-      // @blocking
-      Name("blocking"):
-        IF facade.resolves_to_strato_annotation(decorator, "blocking"):
-          RETURN Some(AnnotationType::Blocking)
-
-      // @strato.blocking
-      Attribute(value=Name("strato"), attr="blocking"):
-        IF facade.resolves_to_strato_annotation(decorator, "blocking"):
-          RETURN Some(AnnotationType::Blocking)
-
-      // @non_blocking
-      Name("non_blocking"):
-        IF facade.resolves_to_strato_annotation(decorator, "non_blocking"):
-          RETURN Some(AnnotationType::NonBlocking)
-
-      // @strato.non_blocking
-      Attribute(value=Name("strato"), attr="non_blocking"):
-        IF facade.resolves_to_strato_annotation(decorator, "non_blocking"):
-          RETURN Some(AnnotationType::NonBlocking)
-
-      // @unblocker or @unblocker(callable_param=...)
-      Name("unblocker") | Call(func=Name("unblocker")):
-        IF facade.resolves_to_strato_annotation(decorator, "unblocker"):
-          callable_param = extract_callable_param_arg(decorator)  // Default: 0
-          RETURN Some(AnnotationType::Unblocker { callable_param })
-
-  RETURN None
-```
-
-**Import resolution**: decorator target identity comes from `StratoTyFacade`, preventing false positives from unrelated decorators with the same name while preserving the no-parallel-resolver rule.
+Resolve the decorator expression or factory through ty, including aliases and re-exports. Match the resulting Strato symbol and associate the effect with that definition's source offset. A similarly named local decorator carries no Strato effect. For `@unblocker`, extract the configured positional or keyword callback selector.
 
 ### Stub File Support (.pyi)
 

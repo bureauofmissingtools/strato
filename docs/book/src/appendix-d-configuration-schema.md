@@ -1,6 +1,8 @@
 # Appendix D: Configuration Schema
 
-Strato is configured via `pyproject.toml` under the `[tool.strato]` namespace. All configuration is optional – Strato provides sensible defaults for zero-config operation.
+All configuration is optional. Put project defaults in `pyproject.toml` under `[tool.strato]`. Relative paths resolve from the configuration file’s directory, including sibling stub directories such as `../types`. See [configuration discovery](./supporting-systems.md#configuration-discovery) for automatic import roots.
+
+Use the CLI flags `--all-paths` to expand grouped findings and `-v` to show coverage information. These flags have no corresponding TOML keys.
 
 ### `[tool.strato]` – Core Configuration
 
@@ -13,41 +15,39 @@ Strato is configured via `pyproject.toml` under the `[tool.strato]` namespace. A
 | `severity` | `str` | `"error"` | Diagnostic severity. Options: `"error"`, `"warning"`. Diagnostics produce exit code 1 regardless of selected severity. |
 | `cache_dir` | `str` | `".strato_cache"` | Cache directory (relative to `pyproject.toml`). |
 | `cache_enabled` | `bool` | `true` | Enable/disable caching. |
-| `stub_paths` | `list[str]` | `[]` | Additional directories to search for `.pyi` stubs with `@blocking` annotations. These paths are passed to ty as `environment.extra-paths`, not as project roots. |
+| `stub_paths` | `list[str]` | `[]` | Canonicalized directories with third-party `.pyi` annotations. Strato adds them to ty’s import search path and tracks changes to each stub. |
 | `output_format` | `str` | `"text"` | Output format. Options: `"text"`, `"json"`, `"sarif"`. |
 
 ### `[tool.strato.blocking]` – Blocking Function Database
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `add` | `list[object]` | `[]` | Custom blocking functions. Each: `{ name, help, category }`. |
+| `add` | `list[object]` | `[]` | Custom blocking functions with `name`, `help` and `category` fields. |
 | `remove` | `list[str]` | `[]` | Remove built-in entries by qualified name. |
 | `blocking_modules` | `list[str]` | `[]` | Mark all resolved call targets under these module prefixes as blocking using module-boundary prefix matching. |
 
-**`add` entry fields:**
-- `name` (required): Fully qualified function name (e.g., `"redis.Redis.get"`)
-- `help` (required): Human-readable fix suggestion
-- `category` (required): One of: `"sleep"`, `"network-io"`, `"file-io"`, `"subprocess"`, `"database-io"`, `"user-input"`, `"other"`
+Each `add` entry requires a fully qualified `name`, a remediation suggestion in `help` and a `category` selected from `sleep`, `network-io`, `file-io`, `subprocess`, `database-io`, `user-input` or `other`. Custom entries can explicitly target local functions. Built-in rules apply to external library symbols.
 
 ### `[tool.strato.executor-wrappers]` – Custom Escape Hatches
 
-Key-value pairs where the key is the qualified wrapper name and the value specifies which parameter receives the callable:
+Each key names a wrapper. The `callable_param` value identifies the argument the wrapper offloads. Use a nonnegative integer for a zero-based positional index or a string for a keyword name.
 
 ```toml
-"qualified.wrapper.name" = { callable_param = <int | str> }
+[tool.strato.executor-wrappers]
+"myapp.offload" = { callable_param = 0 }
+"myapp.run" = { callable_param = "func" }
 ```
 
-- **Integer**: Positional parameter index (0-based)
-- **String**: Keyword argument name
-
-Wrapper names are TOML keys, so each qualified wrapper name can appear at most once. Duplicate keys are invalid TOML and are rejected by the TOML parser before Strato-specific validation runs.
-
-**Precedence**: `@unblocker` annotation > config entry.
+Duplicate keys are invalid TOML. A wrapper’s `@unblocker` annotation takes precedence over its configuration entry.
 
 ### Validation Rules
 
+Strato rejects unknown keys in its core settings, blocking settings, individual `add` entries and wrapper settings. Each error identifies the offending key and lists valid keys. Other tools’ tables remain independent. An invalid setting exits with code 2.
+
 | Check | Error Message |
 |-------|---------------|
+| Unknown setting | `Unknown key '{key}' in [{section}]. Valid keys: ...` |
+| Missing or invalid `stub_paths` directory | `Stub root '{path}' is not a directory` |
 | `src_roots` path missing | `Source root '{path}' does not exist` |
 | Invalid `python_version` | `Invalid python_version: must be '3.7'...'3.15'` |
 | Invalid `intervention_strategy` | `Invalid strategy: must be 'first-party-deepest' or 'async-boundary'` |
@@ -58,7 +58,7 @@ Wrapper names are TOML keys, so each qualified wrapper name can appear at most o
 | Missing `callable_param` | `Executor wrapper '{name}' missing required field 'callable_param'` |
 | Invalid `callable_param` | `Executor wrapper '{name}' callable_param must be an integer index or keyword name` |
 
-When `python_version` is valid but excludes a built-in escape hatch, Strato does not silently apply that escape hatch. For example, `asyncio.to_thread` under `python_version = "3.8"` emits a warning and is not marked as executor-protected. The callable argument remains a callable reference, not a direct call expression, so Strato still does not report it as direct blocking merely because protection was unavailable.
+With `python_version = "3.8"`, Strato warns that `asyncio.to_thread` is unavailable and skips executor protection. Merely passing a callback reference does not trigger a direct blocking diagnostic.
 
 ### Complete Annotated Example
 
@@ -81,8 +81,8 @@ output_format = "text"
 
 [tool.strato.blocking]
 add = [
-    { name = "redis.Redis.get", help = "Use aioredis", category = "network-io" },
-    { name = "redis.Redis.set", help = "Use aioredis", category = "network-io" },
+    { name = "redis.Redis.get", help = "Use redis.asyncio.Redis", category = "network-io" },
+    { name = "redis.Redis.set", help = "Use redis.asyncio.Redis", category = "network-io" },
     { name = "mylib.slow_computation", help = "Use asyncio.to_thread()", category = "other" },
 ]
 remove = [

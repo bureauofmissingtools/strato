@@ -6,423 +6,101 @@
 
 #### Nodes
 
-Each callable in the codebase becomes a node in the call graph. Nodes are identified by qualified name and callable kind.
-
-**`CallableKind` enum:**
-
-| Variant | Description | Example |
-|---------|-------------|---------|
-| `Function` | Top-level or nested function | `def foo(): ...` |
-| `AsyncFunction` | Async function | `async def foo(): ...` |
-| `Method` | Instance method | `class C: def foo(self): ...` |
-| `AsyncMethod` | Async instance method | `class C: async def foo(self): ...` |
-| `Property` | Property getter | `@property def foo(self): ...` |
-| `ClassMethod` | Class method | `@classmethod def foo(cls): ...` |
-| `StaticMethod` | Static method | `@staticmethod def foo(): ...` |
-| `Lambda` | Lambda expression | `lambda x: x + 1` |
-| `DunderMethod` | Dunder method | `def __init__(self): ...` |
-
-**`CallGraphNode` struct:**
-
-```rust
-struct CallGraphNode {
-    id: NodeId,
-    qualified_name: String,
-    kind: CallableKind,
-    is_async: bool,
-    location: Option<Location>,  // None for phantom nodes
-    blocking_status: BlockingStatus,
-}
-```
-
-**`BlockingStatus` enum:**
-
-| Variant | Semantics |
-|---------|-----------|
-| `Unknown` | No information about blocking behavior (default state) |
-| `KnownBlocking` | Explicitly marked as blocking (database or decorator) |
-| `KnownNonBlocking` | Explicitly marked as non-blocking (database or decorator) |
-| `PropagatedBlocking` | Inferred as blocking via call graph propagation |
+Each executable definition receives its own node. The local key includes the canonical file path, qualified name and definition offset. This separates redefinitions and same-named accessors. The graph stores the accessor role separately. A stub contributes declaration metadata and can designate a matching implementation. An external node holds a library identity and has no executable source location.
 
 #### Edges
 
-Edges represent call relationships between callables. Each edge has a kind indicating the call mechanism.
-
-**Edge types:**
-
-| Edge Kind | Description | Example |
-|-----------|-------------|---------|
-| `DirectCall` | Direct function call | `foo()` |
-| `MethodCall` | Method invocation | `obj.method()` |
-| `PropertyAccess` | Property getter access | `obj.prop` |
-| `ImplicitDunder` | Implicit dunder method call | `str(obj)` → `__str__` |
-| `SuperCall` | Super method call | `super().method()` |
-| `DecoratorCall` | Decorator application | `@decorator def f(): ...` |
-
-**`CallEdge` struct:**
-
-```rust
-struct CallEdge {
-    from: NodeId,
-    to: NodeId,
-    kind: EdgeKind,
-    location: Location,
-    in_executor: bool,  // True if call is wrapped in asyncio.to_thread, etc.
-    via: Option<NodeId>,  // For wrapper attribution (e.g., call via decorator)
-}
-```
+A `CallEdge` records the caller, callee, operation kind and byte range. The adapter classifies the AST operation independently of source text. A callback edge can additionally carry the forwarding function in `via` and the actual invocation range in `via_location`. Executor edges mark just the offloaded argument as protected.
 
 ### Call Edge Visitor
 
-Call graph construction happens in two phases:
-
-**Phase A: Register all callable nodes**
-
-Walk the AST of every file and register a `CallGraphNode` for each function/method definition and lambda expression. Lambda nodes use deterministic synthetic names based on the enclosing callable plus the lambda expression's file position. This creates the node set before analyzing call edges. Lambdas passed as executor-wrapper callable arguments are still counted as callable nodes. The graph records a protected edge from the enclosing callable to the lambda node, then records edges discovered inside the lambda body as `in_executor=true`; those protected edges do not propagate diagnostics.
-
-**Phase B: Walk function bodies**
-
-For each function, walk its AST and record call edges using `CallEdgeVisitor`.
-
 #### `CallEdgeVisitor` Pseudocode
 
-```rust
-struct CallEdgeVisitor {
-    file: FileId,
-    current_function: NodeId,
-    call_graph: &mut CallGraph,
-    semantics: &dyn StratoTyFacade,
-}
+The adapter visits source in execution context. The graph builder consumes the resulting facts in stable order.
 
-impl Visitor for CallEdgeVisitor {
-    fn visit_expr_call(&mut self, call: &ExprCall) {
-        let is_executor_wrapper = self.is_executor_wrapper_call(call);
-        if is_executor_wrapper {
-            self.add_protected_callable_argument_edges(call);
-        } else {
-            let callee = self.semantics.resolve_call_target(self.file, call);
-            if let Some(target_node) = self.call_graph.node_for_target(callee) {
-                let edge_kind = self.edge_kind_for_call(call);
-                self.call_graph.add_edge(CallEdge {
-                    from: self.current_function,
-                    to: target_node,
-                    kind: edge_kind,
-                    location: call.location,
-                    in_executor: false,
-                    via: None,
-                });
-            }
-        }
-        // Continue visiting arguments. Executor-wrapper handling owns traversal of
-        // the protected callable argument; do not also descend into that argument
-        // normally, or lambda bodies such as asyncio.to_thread(lambda: sleep())
-        // would produce both protected and unprotected edges.
-        walk_expr(self, &call.func);
-        for (index, arg) in call.args.iter().enumerate() {
-            if self.is_protected_executor_callable_arg(call, index) {
-                continue;
-            }
-            walk_expr(self, arg);
-        }
-    }
-
-    fn visit_expr_attribute(&mut self, attr: &ExprAttribute) {
-        // Check if this is a property access
-        let getter = self.semantics.resolve_property_getter(self.file, attr);
-        if let Some(prop_node) = self.call_graph.node_for_target(getter) {
-            self.call_graph.add_edge(CallEdge {
-                from: self.current_function,
-                to: prop_node,
-                kind: PropertyAccess,
-                location: attr.location,
-                in_executor: false,
-                via: None,
-            });
-        }
-        walk_expr(self, &attr.value);
-    }
-
-    fn visit_expr_bin_op(&mut self, binop: &ExprBinOp) {
-        // Map operator to dunder method
-        let dunder = match binop.op {
-            Add => "__add__",
-            Sub => "__sub__",
-            Mult => "__mul__",
-            // ... etc
-        };
-        let operation = DunderOperation::binary(binop, dunder);
-        for target in self.semantics.resolve_dunder_target(self.file, operation) {
-            if let Some(dunder_node) = self.call_graph.node_for_target(target) {
-                self.call_graph.add_edge(CallEdge {
-                    from: self.current_function,
-                    to: dunder_node,
-                    kind: ImplicitDunder,
-                    location: binop.location,
-                    in_executor: false,
-                    via: None,
-                });
-            }
-        }
-        walk_expr(self, &binop.left);
-        walk_expr(self, &binop.right);
-    }
-
-    // ... other visit methods for comparisons, context managers, etc.
-}
+```text
+register stubs and local definitions
+for each selected source file:
+    for each semantic operation in execution scope:
+        resolve the enclosing definition by exact key
+        add protected callback edges for known executor arguments
+        retain unprotected callback invocations and their forwarders
+        add an ordinary edge when the callee has an executable target
+sort edges and remove duplicates
 ```
 
-The names in this pseudocode represent Strato-owned lookups over normalized semantic facts. They are not ty API names.
+Decorator evaluation, default expressions and class bodies execute in the enclosing scope. The body of a function has a separate execution scope. Simple decorators that return an identifiable wrapper can change the implementation reached on invocation.
+
+Creating a coroutine or generator evaluates its arguments. Its body waits for an appropriate consumer. For a generator expression, creation also evaluates its outer iterable and obtains the iterator. The adapter recognizes direct awaits, common asyncio schedulers, loops, and consumers such as `next` and `list`. It can resume a suspended value from a single reaching assignment. Unconsumed generators and closed coroutines do not create body-execution paths. A coroutine can still have an independently reportable async body. Unreachable statements are skipped where control-flow facts establish that they cannot run.
 
 #### Callee Resolution
 
-Determining the target of a call requires resolving the callee expression:
-
-| Callee Expression | Resolution Strategy |
-|-------------------|---------------------|
-| `Name` (e.g., `foo()`) | Ask the facade for the resolved callable target |
-| `Attribute` (e.g., `obj.method()`) | Ask the facade for the resolved attribute target |
-| `Subscript` (e.g., `funcs[0]()`) | Skip (requires runtime information) |
-| `Lambda` | Use the pre-registered deterministic lambda node |
-| Unresolvable | Skip silently (no edge created) |
-
-**Key principle:** When callee resolution fails, skip the edge rather than guessing. This maintains high precision at the cost of some recall.
+The adapter follows resolved definitions, re-exports and inherited members, including inherited initializers. A single reaching assignment can identify a lambda or `functools.partial`. Inline callback forwarding uses the invoked parameter and its call site, so logging before invocation does not break the chain. Consistent local arguments can supply a missing receiver type. Conflicting bindings are left unresolved.
 
 ### Semantic Resolution via Vendored Ruff/ty
 
-Strato uses a source-vendored Ruff monorepo as the semantic substrate. There is no Strato-owned resolver with parallel Python semantics and no local-binding fallback. The graph builder consumes normalized facts from `strato_ty_adapter`, which wraps patched vendored Ruff/ty APIs and converts semantic answers into Strato `NodeId`s or known external qualified aliases.
-
-The adapter modifies vendored Ruff/ty to expose the semantic facts Strato requires. Those patches are narrow and factual: `definitions_for_call`, `definitions_for_callable_reference`, descriptor-aware property getter resolution, `definitions_for_dunder_operation`, external qualified alias derivation, and deterministic definition qualified names. The vendored code must not know about Strato's blocking database, escape hatches, propagation rules, or diagnostic policy.
-
 #### Facts consumed by graph construction
 
-| Needed Fact | Graph Use |
-|-------------|-----------|
-| Direct callable target for `foo()` or an alias call | `DirectCall` edge |
-| Attribute target for `obj.method()` | `MethodCall` edge |
-| Property getter target for `obj.prop` | `PropertyAccess` edge |
-| Dunder target for operations like `str(obj)` or `obj + other` | `ImplicitDunder` edge |
-| First-party definition identity | Node lookup or node registration |
-| External qualified aliases | Phantom-node lookup in the blocking database, including public aliases and implementation-definition names |
-
-The exact vendored Ruff/ty APIs used to obtain these facts are an implementation detail of the pinned Ruff revision. The facade is Strato's stable boundary; vendored patches are allowed when the current Ruff/ty API does not expose a required fact.
+`strato_ty_adapter` exposes local definition identities, external aliases and unknown targets. It retains operation kinds and resolved annotation facts for declarations in both source and stub files. See [Phase 3](./analysis-pipeline.md#phase-3-semantics-strato-ty-facade).
 
 #### Required facade-backed helpers
 
-Strato's v1 scope requires facade support for all of the following categories:
-
-| Helper | Required Coverage |
-|--------|-------------------|
-| `resolve_call_target` | Direct calls, imported aliases, method calls, static methods, class methods, direct callable-object invocation (`obj()` resolving to `type(obj).__call__`), and external known names, backed by patched `definitions_for_call` |
-| `resolve_callable_reference` | Callable references passed to executor wrappers, including direct names, imported aliases, attributes, and configured wrapper callable arguments, backed by patched `definitions_for_callable_reference` |
-| `resolve_attribute_target` | Attribute/member target identity for method and descriptor analysis |
-| `resolve_property_getter` | `@property` access target resolution for STRATO003, backed by a descriptor-aware property getter query that returns `property.fget` |
-| `resolve_dunder_target` | Unary, binary, comparison, conversion, formatting, subscript, iterator, context-manager, and `__call__` operations for STRATO004, backed by patched `definitions_for_dunder_operation` |
-| `resolves_to_event_loop_run_in_executor` | Event-loop `run_in_executor` detection without local assignment heuristics |
-| `definition_qualified_name` | Deterministic display/config matching name for first-party definitions |
-| `external_qualified_names` | Deterministic set of normalized external aliases used to match phantom nodes |
-
-If a helper cannot be implemented against upstream public APIs, the vendored Ruff/ty patch set must expose the needed fact before the corresponding Strato feature can ship. Scope is not reduced to fit the current upstream API surface.
-
-Callable-object support is deliberately narrow: direct `obj()` syntax is in scope when ty can resolve the concrete `__call__` target. General callable values, callbacks stored in variables, callables returned from functions, and higher-order dataflow remain out of scope for v1 unless the user annotates/configures the relevant callable explicitly.
+The current pin needs no vendor patches. The adapter uses ty name and attribute definitions, the semantic model's type and reaching-definition queries, static descriptor slots, member lookup and operator definitions. Public import aliases complement implementation names. The patch ledger in `vendor/ruff-strato-patches.md` records the pin and upgrade checks.
 
 #### What Strato does not consume from ty
 
-| Capability | v1 Position |
-|------------|-------------|
-| Generic instantiation details | Not needed unless they affect callable target identity |
-| Union branch narrowing as diagnostics | Not surfaced as warnings or uncertain findings |
-| Literal value reasoning | Not part of blocking detection |
-| TypedDict field modeling | Not relevant to callable graph construction |
-| Serialized Salsa query state | Not cacheable cross-run |
+The core owns blocking classifications, executor policy, graph propagation and diagnostics. The syntax cache excludes the semantic database, resolved targets and graph.
 
 #### Graceful Degradation
 
-The vendored Ruff/ty facade is best-effort for individual queries. When the facade cannot provide a needed fact:
-
-1. The graph builder receives no target for that expression.
-2. The corresponding edge is skipped.
-3. Analysis continues with reduced recall and no speculative diagnostic.
-
-**Example:**
-
-```python
-def foo(x):  # x has no type annotation
-    x.method()  # facade cannot infer a callable target for x.method
-```
-
-Result: No edge created for `x.method()` call. This is **by design** – we prefer false negatives over false positives.
+A supported query with an unknown target produces no speculative blocking edge. The verbose summary counts unresolved calls. Unresolved modules and missing imported symbols can generate warnings. Known external rules allow some calls to be classified without a local installation.
 
 #### Ruff/ty Facade Failures and Panics
 
-If the vendored Ruff/ty project cannot initialize or a facade query fails, Strato emits a warning and skips semantic facts from the affected scope. Recoverable Rust panics at the facade boundary are caught on a best-effort basis where unwinding is available. Strato does not claim to recover from aborting panics or process-level failures.
+The facade catches recoverable unwinding panics at query boundaries. The caller records a warning and can continue on other files. This cannot recover from process aborts or fatal setup errors.
 
 ### External Symbol Modeling (Phantom Nodes)
 
-External symbols (from third-party libraries or stdlib) are not parsed by Strato. However, they must be represented in the call graph if they are blocking.
-
-> **Decision recap:** See [Phantom Nodes](./design-overview.md#phantom-nodes) for why we model externals as phantom nodes rather than parsing third-party source.
-
 #### Phantom Node Creation
 
-External symbols become graph nodes **only if** any facade-provided external alias appears in the effective blocking database or matches a configured `blocking_modules` prefix. These are called **phantom nodes** (nodes without source location).
-
-**Materialization during Phase 4:**
-
-```rust
-for alias in facade.external_qualified_names(call_target) {
-    let status = blocking_database
-        .get(alias)
-        .copied()
-        .or_else(|| blocking_database.status_for_blocking_module_prefix(alias));
-    if let Some(status) = status {
-        call_graph.add_node(CallGraphNode {
-            id: next_id(),
-            qualified_name: alias,
-            kind: Function,  // Assume function unless known otherwise
-            is_async: false,
-            location: None,  // Phantom node
-            blocking_status: status,
-        });
-    }
-}
-```
-
-Configured `blocking_modules` entries are applied during graph construction by prefix matching facade-provided external qualified aliases. If a call resolves to aliases including `legacy.module.func` and `legacy.module` is configured as blocking, Strato creates a phantom node for `legacy.module.func` on demand and marks it `KnownBlocking`. Prefix matching uses module-boundary semantics: `legacy.module` matches `legacy.module.func`, but does not match `legacy.module_extra.func`.
+A resolved external alias may identify a selected implementation via a stub. Otherwise blocking stub annotations and the effective database can introduce an external root. External wrapper nodes can also record attribution for a protected edge. Source nodes use explicit annotations and configured rules. An unrelated class named `time` cannot intercept an import of the standard library.
 
 #### External Qualification
 
-Strato does not maintain separate import binding rules for external symbols. The facade over vendored Ruff/ty provides a resolved first-party definition identity or, when available, a deterministic set of external qualified aliases. Strato uses those normalized aliases only to match a phantom node from the blocking database.
+Aliases include public spellings and available implementation names. For example, `requests.get` can resolve through `requests.api.get`. Recognition of a method such as `Session.get` depends on the receiver. An arbitrary method named `get` carries no network classification.
 
 #### Invisible Externals
 
-Calls to external symbols **not in the blocking database and not under a configured blocking module** are invisible to analysis:
-
-```python
-import some_library
-
-def foo():
-    some_library.unknown_function()  # No edge created (not in DB)
-```
-
-This is **by design**: Strato only tracks blocking behavior for known-blocking functions and configured blocking module prefixes. Unknown externals remain `Unknown` and are skipped rather than assumed blocking.
+Strato analyzes selected project bodies. For an external function with no known blocking effect, it has no blocking path to propagate. Use a stub, a configured entry or a module prefix to add knowledge about that library.
 
 ### Properties & Dunder Methods
 
 #### Property Detection
 
-Property access triggers a call to the property getter:
-
-```python
-class Foo:
-    @property
-    def bar(self):
-        time.sleep(1)  # Blocking!
-
-foo = Foo()
-x = foo.bar  # This is a call to bar(), not a field access
-```
-
-**Detection algorithm:**
-
-1. Encounter `ExprAttribute` (e.g., `foo.bar`)
-2. Ask the facade whether `foo.bar` resolves to a property getter through descriptor-aware property semantics
-3. Normalize the getter target to a Strato `NodeId`
-4. If the target is a property getter, create a `PropertyAccess` edge
-
-**Unknown semantic target:** If the facade cannot resolve the property getter, no property edge is created (high precision).
+Descriptor access selects a getter, setter or deleter according to the AST context. Reading a property on a class returns the descriptor. An instance read may invoke a resolved `@property` or `functools.cached_property` getter. Strato cannot determine whether an instance cache is already populated at runtime.
 
 #### Dunder Method Mapping
 
-Many Python operations implicitly call dunder methods. Strato models these as `ImplicitDunder` edges.
+These are the main supported operations. The adapter requires a resolved receiver and method. Dynamic dispatch, reflected operands, custom descriptors and arbitrary iterator factories can leave gaps.
 
-**Full dunder mapping table:**
-
-| Operation | Dunder Method | Example |
-|-----------|---------------|---------|
-| `str(x)` | `__str__` | `str(obj)` |
-| `repr(x)` | `__repr__` | `repr(obj)` |
-| `bool(x)` | `__bool__` | `if obj: ...` |
-| `int(x)` | `__int__` | `int(obj)` |
-| `float(x)` | `__float__` | `float(obj)` |
-| `len(x)` | `__len__` | `len(obj)` |
-| `iter(x)` | `__iter__` | `for i in obj: ...` |
-| `next(x)` | `__next__` | `next(iterator)` |
-| `hash(x)` | `__hash__` | `hash(obj)` |
-| `x + y` | `__add__` | `a + b` |
-| `x - y` | `__sub__` | `a - b` |
-| `x * y` | `__mul__` | `a * b` |
-| `x / y` | `__truediv__` | `a / b` |
-| `x == y` | `__eq__` | `a == b` |
-| `x != y` | `__ne__` | `a != b` |
-| `x < y` | `__lt__` | `a < b` |
-| `x > y` | `__gt__` | `a > b` |
-| `x <= y` | `__le__` | `a <= b` |
-| `x >= y` | `__ge__` | `a >= b` |
-| `x[k]` | `__getitem__` | `obj[key]` |
-| `x[k] = v` | `__setitem__` | `obj[key] = val` |
-| `del x[k]` | `__delitem__` | `del obj[key]` |
-| `k in x` | `__contains__` | `key in obj` |
-| `x(...)` | `__call__` | `callable(args)` |
-| `f"{x}"` | `__format__` | `f"Value: {obj}"` |
-| `with x` | `__enter__`, `__exit__` | `with obj: ...` |
-| `for i in x` | `__iter__`, `__next__` | `for item in obj: ...` |
-
-**Detection algorithm:**
-
-1. Encounter operation (e.g., `ExprBinOp` with `Add`)
-2. Map operation to dunder method (`__add__`)
-3. Ask the facade whether the operation resolves to `__add__`
-4. Normalize the dunder target to a Strato `NodeId`
-5. If found, create `ImplicitDunder` edge
-
-**Unknown semantic target:** If the facade cannot resolve the dunder target, no dunder edge is created.
+| Python operation | Possible targets |
+|---|---|
+| `x()`, `len(x)`, `hash(x)` | `__call__`, `__len__`, `__hash__` |
+| `str`, `repr`, `ascii`, `bool`, `int`, `float` | Corresponding conversions, including `__repr__` for `ascii` and a length fallback for truth testing |
+| Binary and unary operators | Operator definitions supplied by ty |
+| Comparisons, membership | Rich comparison methods, `__contains__` |
+| `x[i]`, assignment, deletion | `__getitem__`, `__setitem__`, `__delitem__` |
+| `iter(x)`, `next(x)`, iteration | `__iter__` on the iterable and `__next__` on a known iterator |
+| `format(x)`, f-strings | `__format__` or plain-field string fallback. Explicit `!r` and `!a` use `__repr__` and `!s` uses string conversion. |
 
 #### Context Manager Detection
 
-`with` statements call `__enter__` and `__exit__`:
-
-```python
-with obj:
-    ...
-```
-
-**Detection algorithm:**
-
-1. Encounter `StmtWith`
-2. Ask the facade for the dunder targets of the context expression (`obj`)
-3. Resolve `__enter__` and `__exit__` through vendored Ruff/ty class hierarchy semantics
-4. Create two `ImplicitDunder` edges: one to `__enter__`, one to `__exit__`
+A synchronous `with` statement can call both `__enter__` and `__exit__`. The adapter also recognizes known context managers that return the same receiver, including Requests sessions and synchronous HTTPX clients.
 
 ### Qualified Name Conventions
 
-Qualified names uniquely identify callables across the codebase. Strato uses a consistent naming convention:
-
-| Callable Type | Convention | Example |
-|---------------|------------|---------|
-| Top-level function | `module.path.function_name` | `myapp.utils.helper` |
-| Class | `module.path.ClassName` | `myapp.models.User` |
-| Instance method | `module.path.ClassName.method_name` | `myapp.models.User.save` |
-| Class method | `module.path.ClassName.method_name` | `myapp.models.User.from_dict` |
-| Static method | `module.path.ClassName.method_name` | `myapp.models.User.validate` |
-| Property getter | `module.path.ClassName.property_name` | `myapp.models.User.full_name` |
-| Dunder method | `module.path.ClassName.__dunder__` | `myapp.models.User.__init__` |
-| Lambda | `module.path.function_name.<lambda>@line:col` | `myapp.utils.helper.<lambda>@42:15` |
-| Nested function | `module.path.outer.inner` | `myapp.utils.outer.inner` |
-| External phantom | `library.module.function` | `requests.get` |
+A display name is for explanations. Graph construction never looks up an edge by a first-party display name. Source positions survive through the reporter even when two links have identical names.
 
 #### Module Path Derivation
 
-Module path is derived from file path relative to source root:
-
-```
-Algorithm:
-1. Strip source root prefix from file path
-2. Remove .py extension
-3. Replace path separators with dots
-4. If file is __init__.py, use parent directory name
-
-Examples:
-  src/myapp/utils.py → myapp.utils
-  src/myapp/models/__init__.py → myapp.models
-  myapp/core/engine.py → myapp.core.engine (if source root is project root)
-```
+Use ty's resolved module for joining stubs and implementations and for applying configured rules. Display source paths relative to the project root, including `..` for a sibling stub directory. The reporter receives the actual stub location from graph construction.

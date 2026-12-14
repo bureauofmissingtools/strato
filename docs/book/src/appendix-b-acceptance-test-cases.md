@@ -1009,3 +1009,18 @@ Same source and config as A28, run with `pyproject.toml`.
 **Expected:**
 - 0 diagnostics
 - Removing a built-in blocking entry makes that external call invisible rather than speculatively blocking
+
+### A40–A55: Additional executable cases
+
+The 53 checked-in fixture directories use A38 and A39 for the configured scenarios specified in A27 and A28. The final cases extend the original suite.
+
+| IDs | Regression protected |
+|---|---|
+| A40–A42 | Python 3.10 offloading, invalid configuration and keyword callback parameters |
+| A43–A44 | Source root and exclusion boundaries, fatal empty selection |
+| A45–A48 | Shadowing, re-exports, relative imports and typed receivers |
+| A49–A51 | Stub method annotations, inherited properties and unresolved imports |
+| A52–A54 | Same-named methods across modules with positive and negative controls, automatic configuration |
+| A55 | `longer`, `beta` and `alpha` reach one `helper` site. The shortest routes through `alpha` and `beta` tie. Stable ordering selects `alpha` even though it appears last in the caller. Three independent direct sites remain visible. |
+
+The CLI and core integration tests also compare edited and reverted sibling stubs with fresh analyses, change unrelated definitions, and check the effects of consuming deferred work.

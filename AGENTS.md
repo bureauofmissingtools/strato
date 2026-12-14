@@ -1,7 +1,7 @@
 # Strato Agent Notes
 
 ## Acceptance Fixtures
-- Production-style fixture cases live in `tests/fixtures/a01_*` through `a39_*`; each fixture has one `.py` file plus `expected.json`.
+- Production-style fixture cases live in `tests/fixtures/a01_*` through `a55_*` (A27 and A28 are covered by A38 and A39). Fixtures can include multiple modules, stubs, configuration and `expected.json`.
 - Some fixtures include local `pyproject.toml` with `[tool.strato.executor-wrappers]`; keep fixture config paths relative to the fixture root.
 
 ## Design Constraints
@@ -22,4 +22,4 @@
 - `docs/book/book.toml` has `create-missing = false`; adding a chapter requires both the `.md` file and a `SUMMARY.md` entry.
 - Local `mdbook build docs/book` requires both `mdbook` and `mdbook-mermaid`. Verified failure mode when missing: `mdbook-mermaid` preprocessor not found.
 - Serve docs locally with `mdbook serve docs/book` with the same `mdbook-mermaid` requirement.
-- Vercel config downloads only `mdbook v0.5.2` and runs `./mdbook build docs/book`, outputting `docs/book/book/`.
+- Vercel uses `scripts/install-vercel-docs.sh` to install mdBook and mdbook-mermaid and runs `./mdbook build docs/book`, outputting `docs/book/book/`.
