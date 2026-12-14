@@ -85,7 +85,7 @@ fn module_filter_respects_dotted_boundaries() {
     fs::write(root.join("pkg/app_other.py"), BLOCKER).unwrap();
     fs::write(root.join("pkg_other.py"), BLOCKER).unwrap();
     let quiet = check(root, &[".", "--quiet", "--first-party", "pkg.app"], 0);
-    assert!(quiet.stdout.is_empty());
+    assert_eq!(quiet.stdout, b"");
     let output = check(root, &[".", "--first-party", "pkg", "--output", "json"], 1);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     let findings = report["diagnostics"].as_array().unwrap();
