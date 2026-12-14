@@ -72,6 +72,7 @@ pub struct CacheManifest {
     /// Effective analysis configuration hash.
     pub config_hash: String,
     /// Content hashes by storage key.
+    #[serde(with = "entry_pairs")]
     pub entries: BTreeMap<StorageKey, String>,
 }
 
@@ -247,5 +248,26 @@ impl CacheArtifact {
             Self::Syntax(_) => CacheArtifactKind::Syntax,
             Self::Decorators(_) => CacheArtifactKind::Decorators,
         }
+    }
+}
+
+// JSON object keys must be strings. Encode compound keys as a sorted sequence.
+mod entry_pairs {
+    use super::{BTreeMap, Deserialize, StorageKey};
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        entries: &BTreeMap<StorageKey, String>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(entries)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<StorageKey, String>, D::Error> {
+        Ok(Vec::<(StorageKey, String)>::deserialize(deserializer)?
+            .into_iter()
+            .collect())
     }
 }

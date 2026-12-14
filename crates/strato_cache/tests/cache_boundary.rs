@@ -1,7 +1,6 @@
 #![allow(missing_docs)]
 
 use std::collections::BTreeMap;
-use std::fs;
 
 use camino::Utf8PathBuf;
 use strato_cache::{
@@ -113,7 +112,7 @@ fn serialized_artifacts_do_not_contain_forbidden_boundary_names() {
         },
         raw_decorators: Vec::new(),
     });
-    let bytes = bincode::serialize(&artifact).expect("serialize allowed artifact");
+    let bytes = serde_json::to_vec(&artifact).expect("serialize allowed artifact");
     let text = String::from_utf8_lossy(&bytes);
 
     for forbidden in [
@@ -148,8 +147,8 @@ fn invalidation_detects_changed_content_hashes() {
 
 #[test]
 fn cache_storage_round_trips_allowed_artifacts() {
-    let root = std::env::temp_dir().join(format!("strato-cache-test-{}", std::process::id()));
-    let storage = CacheStorage::try_from(root.as_path()).expect("utf8 cache root");
+    let root = tempfile::tempdir().unwrap();
+    let storage = CacheStorage::try_from(root.path()).expect("utf8 cache root");
     let key = StorageKey::new(CacheArtifactKind::Decorators, "pkg/mod.py");
     let artifact = CacheArtifact::Decorators(vec![DecoratorSyntax {
         target: "pkg.mod.fn".to_string(),
@@ -158,7 +157,6 @@ fn cache_storage_round_trips_allowed_artifacts() {
 
     storage.write(&key, &artifact).expect("write artifact");
     let restored = storage.read(&key).expect("read artifact");
-    fs::remove_dir_all(root).expect("clean cache test dir");
 
     assert_eq!(restored, Some(artifact));
 }

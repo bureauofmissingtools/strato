@@ -1,0 +1,131 @@
+#![allow(missing_docs)]
+
+use assert_cmd::Command;
+use serde_json::Value;
+use std::{fs, path::Path, process::Output, time::Duration};
+
+fn check(root: &Path, args: &[&str], exit: i32) -> Output {
+    let output = Command::new(env!("CARGO_BIN_EXE_strato"))
+        .current_dir(root)
+        .timeout(Duration::from_secs(10))
+        .arg("check")
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{output:?}");
+    output
+}
+
+const BLOCKER: &str = "import time\nasync def handler(): time.sleep(1)\n";
+
+#[test]
+fn single_file_obeys_parent_config_and_cli_precedence() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src/child")).unwrap();
+    fs::write(
+        root.join("pyproject.toml"),
+        "[tool.strato]\noutput_format='json'\nseverity='warning'\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/child/pyproject.toml"), "[tool.other]\n").unwrap();
+    fs::write(root.join("src/child/x.py"), BLOCKER).unwrap();
+    fs::write(root.join("src/other.py"), BLOCKER).unwrap();
+    let output = check(root, &["src/child/x.py"], 1);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["diagnostics"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["primary_location"]["file"], "src/child/x.py");
+    assert_eq!(findings[0]["severity"], "warning");
+    let output = check(
+        root,
+        &[
+            "src",
+            "src/child",
+            "--severity",
+            "error",
+            "--output",
+            "text",
+        ],
+        1,
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text.matches("STRATO001").count(), 2, "{text}");
+    assert!(text.contains("error"), "{text}");
+}
+
+#[test]
+fn multiple_files_share_a_graph_and_skip_unselected_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("utils.py"),
+        "import time\ndef helper(): time.sleep(1)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.py"),
+        "from utils import helper\nasync def handler(): helper()\n",
+    )
+    .unwrap();
+    fs::write(root.join("ignored.py"), BLOCKER).unwrap();
+    let output = check(root, &["main.py", "utils.py", "--output", "json"], 1);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["diagnostics"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["code"], "STRATO002");
+}
+
+#[test]
+fn module_filter_respects_dotted_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("pkg")).unwrap();
+    fs::write(root.join("pkg/app.py"), "pass\n").unwrap();
+    fs::write(root.join("pkg/app_other.py"), BLOCKER).unwrap();
+    fs::write(root.join("pkg_other.py"), BLOCKER).unwrap();
+    let quiet = check(root, &[".", "--quiet", "--first-party", "pkg.app"], 0);
+    assert!(quiet.stdout.is_empty());
+    let output = check(root, &[".", "--first-party", "pkg", "--output", "json"], 1);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["diagnostics"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["primary_location"]["file"], "pkg/app_other.py");
+}
+
+#[test]
+fn discovery_skips_virtualenvs_globs_and_symlink_cycles() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for name in [".venv/lib", "generated", "build_env"] {
+        fs::create_dir_all(root.join(name)).unwrap();
+        fs::write(root.join(name).join("blocker.py"), BLOCKER).unwrap();
+    }
+    fs::write(root.join("build_env/pyvenv.cfg"), "").unwrap();
+    fs::write(root.join("main.py"), "pass\n").unwrap();
+    fs::write(root.join("test_a.py"), BLOCKER).unwrap();
+    fs::write(
+        root.join("pyproject.toml"),
+        "[tool.strato]\nexclude=['**/test_*.py','**/generated/**']\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(".", root.join("self")).unwrap();
+    check(root, &["."], 0);
+}
+
+#[test]
+fn malformed_nested_config_and_invalid_globs_are_fatal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.py"), "pass\n").unwrap();
+    for invalid in [
+        "[tool]\nstrato=true",
+        "[tool.strato]\nblocking=false",
+        "[tool.strato]\nexecutor-wrappers=1",
+        "[tool.strato]\nexclude=['[']",
+    ] {
+        fs::write(root.join("pyproject.toml"), invalid).unwrap();
+        check(root, &["."], 2);
+    }
+}

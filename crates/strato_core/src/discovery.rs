@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, fs, io, path::Path};
 
 use camino::{Utf8Path, Utf8PathBuf};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use thiserror::Error;
 use toml::Value;
 
@@ -38,16 +39,74 @@ pub fn discover_project(
     path: impl AsRef<Path>,
     options: &AnalysisOptions,
 ) -> Result<FileManifest, DiscoverError> {
-    let analysis_root = normalize_path(path.as_ref())?;
-    let config = load_config(&analysis_root, &options.config)?;
-    let source_roots = source_roots(&analysis_root, &config)?;
-    let mut files = BTreeMap::new();
+    discover_paths(&[path], options)
+}
 
+/// Collect the requested paths in one project. Project settings and selection are
+/// independent: passing a single file must not make that file ty's root directory.
+pub fn discover_paths(
+    paths: &[impl AsRef<Path>],
+    options: &AnalysisOptions,
+) -> Result<FileManifest, DiscoverError> {
+    let (common, selections) = input_paths(paths)?;
+    let config = load_config(&common, &options.config)?;
+    let source_base = if common.starts_with(&config.root) {
+        &config.root
+    } else {
+        &common
+    };
+    let mut source_roots = source_roots(source_base, &config)?;
+    let mut files = BTreeMap::new();
+    let excludes = compile_excludes(&config.exclude)?;
+
+    // Explicit input outside an auto-detected src/ is still an input.
+    if config.src_roots.is_none()
+        && selections.iter().any(|selection| {
+            !source_roots
+                .iter()
+                .any(|root| root.starts_with(selection) || selection.starts_with(root))
+        })
+    {
+        source_roots.push(common);
+    }
     for source_root in &source_roots {
-        collect_python_files(source_root, &config, true, &mut files)?;
+        for selected in &selections {
+            let start = if source_root.starts_with(selected) {
+                source_root
+            } else if selected.starts_with(source_root) {
+                selected
+            } else {
+                continue;
+            };
+            collect_python_files(start, &config, &excludes, true, &mut files)?;
+        }
+    }
+    if let Some(modules) = &options.first_party_modules {
+        if modules.is_empty()
+            || modules
+                .iter()
+                .any(|module| module.split('.').any(str::is_empty))
+        {
+            return config_error("Expected a comma-separated list of first-party module names");
+        }
+        files.retain(|path, _| {
+            source_roots.iter().any(|root| {
+                let Ok(relative) = path.strip_prefix(root) else {
+                    return false;
+                };
+                let stem = relative.with_extension("");
+                let dotted = stem.as_str().replace(['/', '\\'], ".");
+                modules.iter().any(|module| {
+                    dotted == *module
+                        || dotted
+                            .strip_prefix(module)
+                            .is_some_and(|tail| tail.starts_with('.'))
+                })
+            })
+        });
     }
     for stub_path in &config.stub_paths {
-        collect_python_files(stub_path, &config, false, &mut files)?;
+        collect_python_files(stub_path, &config, &excludes, false, &mut files)?;
     }
 
     let files = files.into_values().collect::<Vec<_>>();
@@ -72,6 +131,34 @@ pub fn discover_project(
     })
 }
 
+fn input_paths(
+    paths: &[impl AsRef<Path>],
+) -> Result<(Utf8PathBuf, Vec<Utf8PathBuf>), DiscoverError> {
+    let mut selections = paths
+        .iter()
+        .map(|path| {
+            let normalized = normalize_path(path.as_ref())?;
+            if !normalized.try_exists()? {
+                return config_error(&format!("Input path '{normalized}' does not exist"));
+            }
+            Ok(normalized)
+        })
+        .collect::<Result<Vec<_>, DiscoverError>>()?;
+    selections.sort();
+    selections.dedup();
+    let common = selections
+        .first()
+        .and_then(|first| {
+            first.ancestors().find(|ancestor| {
+                ancestor.is_dir() && selections.iter().all(|input| input.starts_with(ancestor))
+            })
+        })
+        .ok_or_else(|| DiscoverError::Config {
+            message: "Expected input paths in one project".to_owned(),
+        })?;
+    Ok((common.to_owned(), selections))
+}
+
 /// Load effective configuration for `analysis_root`.
 pub fn load_config(
     analysis_root: &Utf8Path,
@@ -85,34 +172,47 @@ pub fn load_config(
 }
 
 fn load_auto_config(analysis_root: &Utf8Path) -> Result<StratoConfig, DiscoverError> {
-    let pyproject = analysis_root.join("pyproject.toml");
-    if pyproject.exists() {
-        load_config_path(&pyproject)
-    } else {
-        Ok(StratoConfig::defaults(analysis_root.to_path_buf()))
+    let mut nearest = None;
+    for ancestor in analysis_root.ancestors() {
+        let pyproject = ancestor.join("pyproject.toml");
+        if !pyproject.try_exists()? {
+            continue;
+        }
+        let table = parse_config_file(&pyproject)?;
+        if table
+            .get("tool")
+            .and_then(|tool| tool.get("strato"))
+            .is_some()
+        {
+            return config_from_table(&pyproject, &table);
+        }
+        nearest.get_or_insert(ancestor);
     }
+    Ok(StratoConfig::defaults(
+        nearest.unwrap_or(analysis_root).to_owned(),
+    ))
+}
+
+fn parse_config_file(path: &Utf8Path) -> Result<toml::Table, DiscoverError> {
+    toml::from_str(&fs::read_to_string(path)?).map_err(|error| DiscoverError::Config {
+        message: format!("{path}: {error}"),
+    })
 }
 
 fn load_config_path(path: &Utf8Path) -> Result<StratoConfig, DiscoverError> {
+    config_from_table(path, &parse_config_file(path)?)
+}
+
+fn config_from_table(path: &Utf8Path, value: &toml::Table) -> Result<StratoConfig, DiscoverError> {
     let root = path
         .parent()
         .unwrap_or_else(|| Utf8Path::new("."))
         .to_path_buf();
-    let text = fs::read_to_string(path)?;
-    let value = Value::Table(
-        toml::from_str(&text).map_err(|error| DiscoverError::Config {
-            message: error.to_string(),
-        })?,
-    );
     let mut config = StratoConfig::defaults(root.clone());
-    let Some(strato) = value
-        .get("tool")
-        .and_then(|tool| tool.get("strato"))
-        .and_then(Value::as_table)
-    else {
+    let Some(section) = value.get("tool").and_then(|tool| tool.get("strato")) else {
         return Ok(config);
     };
-
+    let strato = required_table(section, "tool.strato")?;
     if let Some(src_roots) = strato.get("src_roots") {
         config.src_roots = Some(parse_path_list(src_roots, &root, "src_roots")?);
     }
@@ -124,12 +224,7 @@ fn load_config_path(path: &Utf8Path) -> Result<StratoConfig, DiscoverError> {
     }
     if let Some(python_version) = strato.get("python_version") {
         let value = required_string(python_version, "python_version")?;
-        if !matches!(
-            value,
-            "3.7" | "3.8" | "3.9" | "3.10" | "3.11" | "3.12" | "3.13" | "3.14" | "3.15"
-        ) {
-            return config_error("Invalid python_version: must be '3.7'...'3.15'");
-        }
+        crate::validate_python_version(value)?;
         config.python_version = value.to_string();
     }
     if let Some(strategy) = strato.get("intervention_strategy") {
@@ -168,14 +263,21 @@ fn load_config_path(path: &Utf8Path) -> Result<StratoConfig, DiscoverError> {
                 message: "cache_enabled must be a boolean".to_string(),
             })?;
     }
-    if let Some(blocking) = strato.get("blocking").and_then(Value::as_table) {
-        config.blocking = parse_blocking(blocking)?;
+    if let Some(blocking) = strato.get("blocking") {
+        config.blocking = parse_blocking(required_table(blocking, "blocking")?)?;
     }
-    if let Some(wrappers) = strato.get("executor-wrappers").and_then(Value::as_table) {
-        config.executor_wrappers = parse_executor_wrappers(wrappers)?;
+    if let Some(wrappers) = strato.get("executor-wrappers") {
+        config.executor_wrappers =
+            parse_executor_wrappers(required_table(wrappers, "executor-wrappers")?)?;
     }
 
     Ok(config)
+}
+
+fn required_table<'a>(value: &'a Value, name: &str) -> Result<&'a toml::Table, DiscoverError> {
+    value.as_table().ok_or_else(|| DiscoverError::Config {
+        message: format!("{name} must be a table"),
+    })
 }
 
 fn source_roots(
@@ -188,11 +290,14 @@ fn source_roots(
         auto_source_roots(analysis_root)?
     };
     for root in &roots {
-        if !root.exists() {
+        if !root.is_dir() {
             return config_error(&format!("Source root '{root}' does not exist"));
         }
     }
-    Ok(roots)
+    roots
+        .iter()
+        .map(|root| normalize_path(root.as_std_path()))
+        .collect()
 }
 
 fn auto_source_roots(analysis_root: &Utf8Path) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
@@ -225,6 +330,7 @@ fn auto_source_roots(analysis_root: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Disco
 fn collect_python_files(
     root: &Utf8Path,
     config: &StratoConfig,
+    excludes: &GlobSet,
     first_party: bool,
     files: &mut BTreeMap<Utf8PathBuf, FileEntry>,
 ) -> Result<(), DiscoverError> {
@@ -233,16 +339,46 @@ fn collect_python_files(
     }
     let mut stack = vec![root.to_path_buf()];
     while let Some(path) = stack.pop() {
-        let metadata = fs::metadata(&path)?;
+        let relative = path.strip_prefix(&config.root).unwrap_or(&path);
+        if relative
+            .ancestors()
+            .any(|ancestor| excludes.is_match(ancestor))
+        {
+            continue;
+        }
+        // Skip symlinks (including directory cycles) and non-regular files.
+        let metadata = fs::symlink_metadata(&path)?;
         if metadata.is_dir() {
+            if matches!(
+                path.file_name(),
+                Some(
+                    ".git"
+                        | ".hg"
+                        | ".svn"
+                        | ".venv"
+                        | "venv"
+                        | ".tox"
+                        | ".nox"
+                        | "__pycache__"
+                        | ".strato_cache"
+                        | "site-packages"
+                )
+            ) || path.join("pyvenv.cfg").is_file()
+            {
+                continue;
+            }
             let mut children = fs::read_dir(&path)?.collect::<Result<Vec<_>, _>>()?;
             children.sort_by_key(std::fs::DirEntry::path);
             for child in children.into_iter().rev() {
-                stack.push(normalize_path(&child.path())?);
+                stack.push(Utf8PathBuf::from_path_buf(child.path()).map_err(|path| {
+                    DiscoverError::Config {
+                        message: format!("Path is not valid UTF-8: {}", path.display()),
+                    }
+                })?);
             }
             continue;
         }
-        if is_excluded(&path, config) {
+        if !metadata.is_file() || (first_party && files.contains_key(&path)) {
             continue;
         }
         let kind = match path.extension() {
@@ -264,26 +400,21 @@ fn collect_python_files(
     Ok(())
 }
 
-fn is_excluded(path: &Utf8Path, config: &StratoConfig) -> bool {
-    let relative = path
-        .strip_prefix(&config.root)
-        .unwrap_or(path)
-        .as_str()
-        .replace('\\', "/");
-    config
-        .exclude
-        .iter()
-        .any(|pattern| glob_matches(pattern, &relative))
-}
-
-fn glob_matches(pattern: &str, relative: &str) -> bool {
-    if let Some(prefix) = pattern.strip_suffix("/**") {
-        relative == prefix || relative.starts_with(&format!("{prefix}/"))
-    } else if let Some(suffix) = pattern.strip_prefix("**/") {
-        relative.ends_with(suffix)
-    } else {
-        relative == pattern
+fn compile_excludes(patterns: &[String]) -> Result<GlobSet, DiscoverError> {
+    let invalid = |error: globset::Error| DiscoverError::Config {
+        message: format!("Invalid exclude glob: {error}"),
+    };
+    let mut globs = GlobSetBuilder::new();
+    for pattern in patterns {
+        let pattern = pattern.strip_suffix("/**").unwrap_or(pattern);
+        globs.add(
+            GlobBuilder::new(pattern)
+                .literal_separator(true)
+                .build()
+                .map_err(invalid)?,
+        );
     }
+    globs.build().map_err(invalid)
 }
 
 fn parse_path_list(

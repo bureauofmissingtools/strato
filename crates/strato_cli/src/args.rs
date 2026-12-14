@@ -25,8 +25,8 @@ pub(crate) enum Command {
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
         /// Output format.
-        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
-        output: OutputFormat,
+        #[arg(long, value_enum)]
+        output: Option<OutputFormat>,
         /// Override intervention point strategy.
         #[arg(long, value_enum)]
         intervention_strategy: Option<InterventionStrategy>,
@@ -39,7 +39,7 @@ pub(crate) enum Command {
         /// Clear the cache before analysis.
         #[arg(long)]
         clear_cache: bool,
-        /// Override first-party module detection.
+        /// Limit first-party source analysis to these dotted module prefixes.
         #[arg(long, value_name = "MODULES", value_delimiter = ',')]
         first_party: Vec<String>,
         /// Override Python version.
