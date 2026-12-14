@@ -6,16 +6,34 @@
     "warnings"
   ],
   "output": {
-    "version": "1.0",
+    "version": "1.1",
     "diagnostics": [
       {
+        "fingerprint": "dfb6bcd8f350e02a4c1936ebf275e5bceb3bcac160f58abf098306778686b7b1",
+        "terminal_fingerprint": "4fb662816e6486331482098ec4226fc9c4f9eb237b33cde449777761888a9ffd",
+        "intervention_location": {
+          "file": "main.py",
+          "line": 9,
+          "column": 11,
+          "end_line": 9,
+          "end_column": 19
+        },
+        "terminal_location": {
+          "file": "main.py",
+          "line": 5,
+          "column": 16,
+          "end_line": 5,
+          "end_column": 62
+        },
         "code": "STRATO004",
         "severity": "error",
         "message": "Async function 'handler' calls blocking dunder method 'RemoteObject.__str__'",
         "primary_location": {
           "file": "main.py",
           "line": 9,
-          "column": 11
+          "column": 11,
+          "end_line": 9,
+          "end_column": 19
         },
         "related_locations": [
           {
@@ -64,6 +82,34 @@
         "intervention_strategy": "first-party-deepest"
       }
     ],
-    "warnings": []
+    "warnings": [],
+    "coverage": {
+      "python_version": "3.9",
+      "source_roots": [
+        "."
+      ],
+      "selected_files": [
+        "main.py"
+      ],
+      "analyzed_files": [
+        "main.py"
+      ],
+      "failed_files": [],
+      "stub_files": [],
+      "skipped": {},
+      "source_files": 1,
+      "unresolved_calls": 0,
+      "unresolved_sites": {},
+      "unresolved_imports": {},
+      "omitted_local_files": {},
+      "warning_count": 0,
+      "waived": 0,
+      "baselined": 0,
+      "findings": 1,
+      "policy_failures": [
+        "findings"
+      ]
+    },
+    "exit_code": 1
   }
 }

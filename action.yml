@@ -1,0 +1,41 @@
+name: Strato
+description: Check an asyncio project with the installed Strato CLI and save SARIF
+inputs:
+  path:
+    description: Path to check within the checked-out repository
+    default: '.'
+  strict:
+    description: Also reject warnings and unresolved calls
+    default: 'false'
+outputs:
+  exit-code:
+    description: Strato exit code
+    value: ${{ steps.check.outputs.exit-code }}
+  sarif:
+    description: Absolute path to the SARIF file, if produced
+    value: ${{ steps.check.outputs.sarif }}
+runs:
+  using: composite
+  steps:
+    - name: Analyze project
+      id: check
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        STRICT: ${{ inputs.strict }}
+      run: |
+        args=()
+        case "$STRICT" in
+          true) args+=(--strict) ;;
+          false) ;;
+          *) echo "strict must be true or false" >&2; exit 2 ;;
+        esac
+        report=$(mktemp "$RUNNER_TEMP/strato.XXXXXX")
+        status=0
+        strato check --all-paths --output sarif "${args[@]}" -- "$SCAN_PATH" >"$report" || status=$?
+        echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+        if [[ -s "$report" ]]; then
+          mv "$report" "$report.sarif"
+          echo "sarif=$report.sarif" >> "$GITHUB_OUTPUT"
+        fi
+        exit "$status"

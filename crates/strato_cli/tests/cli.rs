@@ -59,7 +59,7 @@ fn json_output_reports_blocking_diagnostics_and_exit_code_one() {
     assert_eq!(output.status.code(), Some(1), "output: {output:?}");
     assert!(output.stderr.is_empty(), "stderr: {output:?}");
     let json = stdout_json(&output);
-    assert_eq!(json["version"], "1.0");
+    assert_eq!(json["version"], "1.1");
     assert!(
         json["diagnostics"]
             .as_array()

@@ -23,492 +23,379 @@ pub fn effective_database(config: &BlockingConfig) -> BlockingDatabase {
 
 fn builtins() -> BlockingDatabase {
     let mut database = BlockingDatabase::default();
-    for entry in builtin_entries() {
-        database.entries.insert(entry.name.clone(), entry);
+    for &(owner, members, help, category) in BUILTIN_FAMILIES {
+        for member in members.split_ascii_whitespace() {
+            let name = format!("{owner}.{member}");
+            let entry = BlockingEntry {
+                name: name.clone(),
+                help: help.into(),
+                category,
+            };
+            database.entries.insert(name, entry);
+        }
     }
     database
 }
 
-const BUILTIN_ENTRIES: &[(&str, &str, BlockingCategory)] = &[
-    ("time.sleep", "Use asyncio.sleep()", BlockingCategory::Sleep),
+// Group by public owner, remediation and category. Each member still has an
+// independent canonical name for lookup, user overrides and diagnostics.
+const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     (
-        "requests.get",
-        "Use aiohttp or httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.post",
-        "Use aiohttp or httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.put",
-        "Use aiohttp or httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.delete",
-        "Use aiohttp or httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.patch",
-        "Use aiohttp or httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.head",
-        "Use aiohttp or httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.options",
-        "Use aiohttp or httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.request",
-        "Use aiohttp or httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.Session.get",
-        "Use aiohttp.ClientSession",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.Session.post",
-        "Use aiohttp.ClientSession",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.Session.put",
-        "Use aiohttp.ClientSession",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.Session.delete",
-        "Use aiohttp.ClientSession",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.Session.patch",
-        "Use aiohttp.ClientSession",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.Session.head",
-        "Use aiohttp.ClientSession",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.Session.options",
-        "Use aiohttp.ClientSession",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.Session.request",
-        "Use aiohttp.ClientSession",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.Session.send",
-        "Use aiohttp.ClientSession",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "urllib.request.urlopen",
-        "Use aiohttp",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "http.client.HTTPConnection.request",
-        "Use aiohttp",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "http.client.HTTPSConnection.request",
-        "Use aiohttp",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "socket.socket.connect",
-        "Use asyncio streams",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "socket.socket.recv",
-        "Use asyncio streams",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "socket.socket.send",
-        "Use asyncio streams",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "socket.socket.accept",
-        "Use asyncio.start_server()",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "socket.socket.sendall",
-        "Use asyncio streams",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "socket.socket.recvfrom",
-        "Use asyncio datagram",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "socket.create_connection",
-        "Use asyncio.open_connection()",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "builtins.open",
-        "Use aiofiles.open()",
-        BlockingCategory::FileIo,
-    ),
-    ("io.open", "Use aiofiles.open()", BlockingCategory::FileIo),
-    (
-        "os.read",
-        "Use aiofiles or run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "os.write",
-        "Use aiofiles or run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    ("os.fdopen", "Use aiofiles", BlockingCategory::FileIo),
-    (
-        "pathlib.Path.read_text",
-        "Use aiofiles",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "pathlib.Path.read_bytes",
-        "Use aiofiles",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "pathlib.Path.write_text",
-        "Use aiofiles",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "pathlib.Path.write_bytes",
-        "Use aiofiles",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "os.listdir",
-        "Use run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "os.scandir",
-        "Use run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "ssl.SSLContext.load_cert_chain",
-        "Load certificates before starting the event loop or offload the file access",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "ssl.SSLContext.load_verify_locations",
-        "Load CA files before starting the event loop or offload the file access",
-        BlockingCategory::FileIo,
-    ),
-    ("os.stat", "Use run_in_executor", BlockingCategory::FileIo),
-    ("os.remove", "Use run_in_executor", BlockingCategory::FileIo),
-    ("os.fstat", "Use run_in_executor", BlockingCategory::FileIo),
-    (
-        "os.path.exists",
-        "Use run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "os.path.isfile",
-        "Use run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "os.path.isdir",
-        "Use run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    ("glob.glob", "Use run_in_executor", BlockingCategory::FileIo),
-    (
-        "glob.iglob",
-        "Use run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "shutil.copy",
-        "Use run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "shutil.copytree",
-        "Use run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "shutil.move",
-        "Use run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "shutil.rmtree",
-        "Use run_in_executor",
-        BlockingCategory::FileIo,
-    ),
-    (
-        "subprocess.run",
-        "Use asyncio.create_subprocess_exec()",
-        BlockingCategory::Subprocess,
-    ),
-    (
-        "subprocess.call",
-        "Use asyncio.create_subprocess_exec()",
-        BlockingCategory::Subprocess,
-    ),
-    (
-        "subprocess.check_call",
-        "Use asyncio.create_subprocess_exec()",
-        BlockingCategory::Subprocess,
-    ),
-    (
-        "subprocess.check_output",
-        "Use asyncio.create_subprocess_exec()",
-        BlockingCategory::Subprocess,
-    ),
-    (
-        "subprocess.Popen.wait",
-        "Use asyncio.create_subprocess_exec()",
-        BlockingCategory::Subprocess,
-    ),
-    (
-        "subprocess.Popen.communicate",
-        "Use asyncio.create_subprocess_exec()",
-        BlockingCategory::Subprocess,
-    ),
-    (
-        "os.system",
-        "Use asyncio.create_subprocess_shell()",
-        BlockingCategory::Subprocess,
-    ),
-    (
-        "os.popen",
-        "Use asyncio.create_subprocess_shell()",
-        BlockingCategory::Subprocess,
-    ),
-    (
-        "psycopg2.connect",
+        "psycopg2",
+        "connect",
         "Use asyncpg",
         BlockingCategory::DatabaseIo,
     ),
     (
-        "sqlite3.connect",
-        "Use aiosqlite",
-        BlockingCategory::DatabaseIo,
-    ),
-    (
-        "pymysql.connect",
+        "pymysql",
+        "connect",
         "Use aiomysql",
         BlockingCategory::DatabaseIo,
     ),
     (
-        "builtins.input",
-        "Use async input library or run_in_executor",
-        BlockingCategory::UserInput,
-    ),
-    (
-        "httpx.get",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.post",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.put",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.delete",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.patch",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.head",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.options",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.request",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.Client.get",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.Client.post",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.Client.put",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.Client.delete",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.Client.patch",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.Client.head",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.Client.options",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.Client.request",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.Client.send",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "sqlite3.Connection.execute",
+        "sqlite3",
+        "connect",
         "Use aiosqlite",
         BlockingCategory::DatabaseIo,
     ),
     (
-        "sqlite3.Connection.executemany",
+        "sqlite3.Connection",
+        "commit execute executemany executescript rollback",
         "Use aiosqlite",
         BlockingCategory::DatabaseIo,
     ),
     (
-        "sqlite3.Connection.executescript",
+        "sqlite3.Cursor",
+        "execute executemany executescript fetchall fetchmany fetchone",
         "Use aiosqlite",
         BlockingCategory::DatabaseIo,
     ),
     (
-        "sqlite3.Connection.commit",
-        "Use aiosqlite",
-        BlockingCategory::DatabaseIo,
-    ),
-    (
-        "sqlite3.Connection.rollback",
-        "Use aiosqlite",
-        BlockingCategory::DatabaseIo,
-    ),
-    (
-        "sqlite3.Cursor.execute",
-        "Use aiosqlite",
-        BlockingCategory::DatabaseIo,
-    ),
-    (
-        "sqlite3.Cursor.executemany",
-        "Use aiosqlite",
-        BlockingCategory::DatabaseIo,
-    ),
-    (
-        "sqlite3.Cursor.executescript",
-        "Use aiosqlite",
-        BlockingCategory::DatabaseIo,
-    ),
-    (
-        "sqlite3.Cursor.fetchone",
-        "Use aiosqlite",
-        BlockingCategory::DatabaseIo,
-    ),
-    (
-        "sqlite3.Cursor.fetchmany",
-        "Use aiosqlite",
-        BlockingCategory::DatabaseIo,
-    ),
-    (
-        "sqlite3.Cursor.fetchall",
-        "Use aiosqlite",
-        BlockingCategory::DatabaseIo,
-    ),
-    (
-        "pathlib.Path.open",
+        "builtins",
+        "open",
         "Use aiofiles.open()",
         BlockingCategory::FileIo,
     ),
     (
-        "pathlib.Path.exists",
+        "glob",
+        "glob iglob",
         "Use run_in_executor",
         BlockingCategory::FileIo,
     ),
     (
-        "pathlib.Path.stat",
+        "io",
+        "FileIO",
+        "Offload the file operation",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "io",
+        "open",
+        "Use aiofiles.open()",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "io.BufferedRandom",
+        "flush read readinto readline readlines write writelines",
+        "Offload the file operation",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "io.BufferedReader",
+        "read readinto readline readlines",
+        "Offload the file operation",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "io.BufferedWriter",
+        "flush write writelines",
+        "Offload the file operation",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "io.FileIO",
+        "flush read readinto readline readlines write writelines",
+        "Offload the file operation",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "io.TextIOWrapper",
+        "flush read readline readlines write writelines",
+        "Offload the file operation",
+        BlockingCategory::FileIo,
+    ),
+    ("os", "fdopen", "Use aiofiles", BlockingCategory::FileIo),
+    (
+        "os",
+        "read write",
+        "Use aiofiles or run_in_executor",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "os",
+        "access chdir chmod chown fdatasync fstat fstatvfs fsync ftruncate fwalk link listdir lstat makedirs mkdir open pread pwrite readlink readv remove removedirs rename renames replace rmdir scandir stat statvfs symlink truncate unlink utime walk writev",
         "Use run_in_executor",
         BlockingCategory::FileIo,
     ),
     (
-        "pathlib.Path.is_dir",
+        "os.path",
+        "exists getatime getctime getmtime getsize isdir isfile islink ismount lexists realpath samefile",
         "Use run_in_executor",
         BlockingCategory::FileIo,
     ),
     (
-        "pathlib.Path.is_file",
+        "pathlib.Path",
+        "read_bytes read_text write_bytes write_text",
+        "Use aiofiles",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "pathlib.Path",
+        "open",
+        "Use aiofiles.open()",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "pathlib.Path",
+        "chmod exists glob hardlink_to is_dir is_file is_mount is_symlink iterdir lchmod lstat mkdir readlink rename replace resolve rglob rmdir samefile stat symlink_to touch unlink walk",
         "Use run_in_executor",
         BlockingCategory::FileIo,
     ),
     (
-        "threading.Event.wait",
+        "shutil",
+        "copy copy2 copyfile copyfileobj copymode copystat copytree disk_usage make_archive move rmtree unpack_archive",
+        "Use run_in_executor",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "ssl.SSLContext",
+        "load_verify_locations",
+        "Load CA files before starting the event loop or offload the file access",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "ssl.SSLContext",
+        "load_cert_chain",
+        "Load certificates before starting the event loop or offload the file access",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "tempfile",
+        "NamedTemporaryFile TemporaryDirectory TemporaryFile mkdtemp mkstemp",
+        "Offload file creation and access",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "http.client.HTTPConnection",
+        "connect getresponse request",
+        "Use aiohttp",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "http.client.HTTPResponse",
+        "read readinto readline readlines",
+        "Use aiohttp",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "http.client.HTTPSConnection",
+        "connect getresponse request",
+        "Use aiohttp",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "httpx",
+        "delete get head options patch post put request",
+        "Use httpx.AsyncClient",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "httpx.Client",
+        "delete get head options patch post put request send",
+        "Use httpx.AsyncClient",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "requests",
+        "delete get head options patch post put request",
+        "Use aiohttp or httpx.AsyncClient",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "requests.Session",
+        "delete get head options patch post put request send",
+        "Use aiohttp.ClientSession",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "socket",
+        "create_connection",
+        "Use asyncio.open_connection()",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "socket",
+        "getaddrinfo getfqdn gethostbyaddr gethostbyname gethostbyname_ex getnameinfo",
+        "Use loop.getaddrinfo(), loop.getnameinfo() or offload DNS lookup",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "socket.socket",
+        "recvfrom",
+        "Use asyncio datagram",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "socket.socket",
+        "connect connect_ex recv recv_into recvfrom_into recvmsg recvmsg_into send sendall sendfile sendmsg sendto",
+        "Use asyncio streams",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "socket.socket",
+        "accept",
+        "Use asyncio.start_server()",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "urllib.request",
+        "urlopen urlretrieve",
+        "Use aiohttp",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "concurrent.futures",
+        "wait",
+        "Await wrapped futures with asyncio.wait",
+        BlockingCategory::Other,
+    ),
+    (
+        "concurrent.futures.Future",
+        "exception result",
+        "Use await asyncio.wrap_future(future)",
+        BlockingCategory::Other,
+    ),
+    (
+        "queue.LifoQueue",
+        "get join put",
+        "Use asyncio.Queue for async coordination",
+        BlockingCategory::Other,
+    ),
+    (
+        "queue.PriorityQueue",
+        "get join put",
+        "Use asyncio.Queue for async coordination",
+        BlockingCategory::Other,
+    ),
+    (
+        "queue.Queue",
+        "get join put",
+        "Use asyncio.Queue for async coordination",
+        BlockingCategory::Other,
+    ),
+    (
+        "queue.SimpleQueue",
+        "get",
+        "Use asyncio.Queue for async coordination",
+        BlockingCategory::Other,
+    ),
+    (
+        "select",
+        "select",
+        "Use asyncio event loop I/O callbacks",
+        BlockingCategory::Other,
+    ),
+    (
+        "selectors.BaseSelector",
+        "select",
+        "Use asyncio event loop I/O callbacks",
+        BlockingCategory::Other,
+    ),
+    (
+        "threading.Barrier",
+        "wait",
+        "Use asyncio.Barrier where available",
+        BlockingCategory::Other,
+    ),
+    (
+        "threading.BoundedSemaphore",
+        "acquire",
+        "Use asyncio.Lock or asyncio.Semaphore",
+        BlockingCategory::Other,
+    ),
+    (
+        "threading.Condition",
+        "acquire wait wait_for",
+        "Use asyncio.Condition",
+        BlockingCategory::Other,
+    ),
+    (
+        "threading.Event",
+        "wait",
         "Use asyncio.Event for async coordination",
         BlockingCategory::Other,
     ),
+    (
+        "threading.Lock",
+        "acquire",
+        "Use asyncio.Lock or asyncio.Semaphore",
+        BlockingCategory::Other,
+    ),
+    (
+        "threading.RLock",
+        "acquire",
+        "Use asyncio.Lock or asyncio.Semaphore",
+        BlockingCategory::Other,
+    ),
+    (
+        "threading.Semaphore",
+        "acquire",
+        "Use asyncio.Lock or asyncio.Semaphore",
+        BlockingCategory::Other,
+    ),
+    (
+        "threading.Thread",
+        "join",
+        "Offload the thread join or use asyncio tasks",
+        BlockingCategory::Other,
+    ),
+    (
+        "time",
+        "sleep",
+        "Use asyncio.sleep()",
+        BlockingCategory::Sleep,
+    ),
+    (
+        "os",
+        "popen system",
+        "Use asyncio.create_subprocess_shell()",
+        BlockingCategory::Subprocess,
+    ),
+    (
+        "os",
+        "wait wait3 wait4 waitid waitpid",
+        "Wait for the child process asynchronously",
+        BlockingCategory::Subprocess,
+    ),
+    (
+        "subprocess",
+        "Popen call check_call check_output getoutput getstatusoutput run",
+        "Use asyncio.create_subprocess_exec()",
+        BlockingCategory::Subprocess,
+    ),
+    (
+        "subprocess.Popen",
+        "communicate wait",
+        "Use asyncio.create_subprocess_exec()",
+        BlockingCategory::Subprocess,
+    ),
+    (
+        "builtins",
+        "input",
+        "Use async input library or run_in_executor",
+        BlockingCategory::UserInput,
+    ),
 ];
-
-fn builtin_entries() -> Vec<BlockingEntry> {
-    BUILTIN_ENTRIES
-        .iter()
-        .map(|(name, help, category)| BlockingEntry {
-            name: (*name).to_string(),
-            help: (*help).to_string(),
-            category: *category,
-        })
-        .collect()
-}
 
 /// `SSLContext` can consume CA data directly, with neither file nor directory I/O.
 pub(crate) fn uses_only_in_memory_ca_data(
@@ -526,4 +413,59 @@ pub(crate) fn uses_only_in_memory_ca_data(
         && supplied(2, "cadata")
         && !supplied(0, "cafile")
         && !supplied(1, "capath")
+}
+
+/// Narrow polling operations using argument selectors extracted from the AST.
+/// Override rules and stub contracts take precedence over this built-in policy.
+pub(crate) fn is_nonblocking(
+    names: &std::collections::BTreeSet<String>,
+    call: &crate::types::SemanticCall,
+) -> bool {
+    use crate::types::CallableParam::{Keyword, Position};
+    if call.nonblocking_socket || uses_only_in_memory_ca_data(names, &call.arguments) {
+        return true;
+    }
+    if call.poll_arguments.is_empty() {
+        return false;
+    }
+    let zero = |position, name: &str| {
+        call.poll_arguments.iter().any(|param| match param {
+            Position(index) => *index == position,
+            Keyword(key) => key == name,
+        })
+    };
+    names.iter().any(|name| match name.as_str() {
+        "queue.Queue.get"
+        | "queue.SimpleQueue.get"
+        | "_queue.SimpleQueue.get"
+        | "queue.LifoQueue.get"
+        | "queue.PriorityQueue.get" => zero(0, "block") || zero(1, "timeout"),
+        "queue.Queue.put" | "queue.LifoQueue.put" | "queue.PriorityQueue.put" => {
+            zero(1, "block") || zero(2, "timeout")
+        }
+        "threading.Lock.acquire"
+        | "_thread.LockType.acquire"
+        | "_thread.lock.acquire"
+        | "threading.RLock.acquire"
+        | "threading._RLock.acquire"
+        | "_thread.RLock.acquire"
+        | "threading.Semaphore.acquire"
+        | "threading.BoundedSemaphore.acquire"
+        | "threading.Condition.acquire" => zero(0, "blocking") || zero(1, "timeout"),
+        "threading.Thread.join"
+        | "threading.Event.wait"
+        | "threading.Condition.wait"
+        | "threading.Barrier.wait"
+        | "concurrent.futures.Future.result"
+        | "concurrent.futures.Future.exception"
+        | "concurrent.futures._base.Future.result"
+        | "concurrent.futures._base.Future.exception"
+        | "selectors.BaseSelector.select"
+        | "subprocess.Popen.wait" => zero(0, "timeout"),
+        "concurrent.futures.wait"
+        | "concurrent.futures._base.wait"
+        | "threading.Condition.wait_for" => zero(1, "timeout"),
+        "select.select" => zero(3, "timeout"),
+        _ => false,
+    })
 }

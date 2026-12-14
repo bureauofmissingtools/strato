@@ -14,18 +14,6 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked --no-deps -- -D warnings
       - run: cargo test --workspace --locked
-      - uses: actions/setup-python@v7.1.0
-        with:
-          python-version: '3.14'
-      - name: Build and install the CLI extra from both local wheels
-        run: |
-          python -m pip install 'maturin>=1.9,<2'
-          python -m pip wheel --no-deps . -w dist
-          (cd crates/strato_cli && maturin build --locked --out ../../dist)
-          python -m pip install --no-index --find-links dist 'strato[cli]'
-          strato --version
-          strato check tests/fixtures/a05_sync_only_safe --no-cache
-          python tests/test_annotations.py
       - run: sh scripts/install-vercel-docs.sh && PATH="$PWD:$PATH" ./mdbook build docs/book
   annotations:
     runs-on: ubuntu-latest
@@ -41,3 +29,86 @@ jobs:
           for version in 3.7 3.8; do
             docker run --rm -v "$PWD:/src:ro" -w /src "python:$version-slim" sh -c 'pip install --no-index dist/*.whl && python tests/test_annotations.py'
           done
+
+  wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip wheel --no-deps . -w dist
+      - uses: PyO3/maturin-action@v1.51.0
+        with:
+          working-directory: crates/strato_cli
+          args: --release --locked --out ../../dist
+          manylinux: '2_28'
+          rust-toolchain: '1.100.1'
+          maturin-version: 'v1.16.0'
+      - name: Test installed release wheels
+        run: |
+          python -m pip install --no-index --find-links dist "strato[cli]"
+          strato --version
+          python tests/test_annotations.py
+          python scripts/wheel_smoke.py
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: wheels-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+      - name: Check runtime behavior and pinned package sources
+        if: runner.os == 'Linux'
+        run: |
+          python scripts/pipeline_probes.py "$(command -v strato)"
+          python -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/packages" -r scripts/corpus-requirements.txt
+          python scripts/review_corpus.py "$(command -v strato)" --packages "$RUNNER_TEMP/packages" --repeats 2
+      - name: Check propagation, peak memory and release latency
+        if: runner.os == 'Linux'
+        run: |
+          python scripts/benchmark.py "$(command -v strato)" --fanout 800 --warmups 1 --repeats 3 --max-rss-mib 200 --max-fresh-ms 5000 --max-cached-ms 2000
+      - name: Validate SARIF containing a transitive finding
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install jsonschema
+          curl -fsSL https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json -o schema.json
+          echo 'c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e  schema.json' | sha256sum -c -
+          status=0
+          strato check tests/fixtures/a02_transitive_blocking --output sarif > results.sarif || status=$?
+          test "$status" = 1
+          python -c 'import json,jsonschema; jsonschema.validate(json.load(open("results.sarif")), json.load(open("schema.json")))'
+
+  scan:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: wheels
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: wheels-ubuntu-24.04
+          path: dist
+      - run: python -m pip install --no-index --find-links dist 'strato[cli]'
+      - uses: ./
+        id: scan
+        with:
+          path: python
+      - uses: github/codeql-action/upload-sarif@v4.39.6
+        if: always() && steps.scan.outputs.sarif != ''
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif }}
+          category: strato

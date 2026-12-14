@@ -103,7 +103,8 @@ fn every_documented_builtin_resolves_from_its_public_spelling() {
     use strato_core::{database::effective_database, types::BlockingConfig};
     let database = effective_database(&BlockingConfig::default());
     let appendix = include_str!("../../../docs/book/src/appendix-a-blocking-function-database.md");
-    let mut modules = std::collections::BTreeSet::from(["urllib.request", "http.client"]);
+    let mut modules =
+        std::collections::BTreeSet::from(["urllib.request", "http.client", "concurrent.futures"]);
     for name in database.entries.keys() {
         modules.insert(name.split_once('.').unwrap().0);
     }
@@ -121,10 +122,15 @@ fn every_documented_builtin_resolves_from_its_public_spelling() {
         );
         let (owner, member) = name.rsplit_once('.').unwrap();
         let class = owner.rsplit('.').next().unwrap();
-        if owner == "socket.socket" || class.starts_with(char::is_uppercase) {
-            writeln!(source, "    {owner}().{member}()").unwrap();
+        let invocation = if owner == "socket.socket" || class.starts_with(char::is_uppercase) {
+            format!("{owner}().{member}()")
         } else {
-            writeln!(source, "    {name}()").unwrap();
+            format!("{name}()")
+        };
+        if matches!(member, "iterdir" | "walk" | "fwalk" | "rglob" | "glob") {
+            writeln!(source, "    list({invocation})").unwrap();
+        } else {
+            writeln!(source, "    {invocation}").unwrap();
         }
     }
     let dir = tempfile::tempdir().unwrap();
@@ -138,4 +144,163 @@ fn every_documented_builtin_resolves_from_its_public_spelling() {
     for (i, name) in database.entries.keys().enumerate() {
         assert!(lines.contains(&(first + i)), "Unrecognized built-in {name}");
     }
+}
+
+#[test]
+fn blocking_families_distinguish_explicit_polls_offloading_and_async_receivers() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"import asyncio, concurrent.futures, os, pathlib, queue, select, socket, subprocess, threading, shutil
+async def blocking(q: queue.Queue, t: threading.Thread, lock: threading.Lock, f: concurrent.futures.Future,
+                   e: threading.Event, p: pathlib.Path):
+    q.get()
+    q.put(0)
+    q.join()
+    t.join()
+    lock.acquire()
+    f.result()
+    e.wait(1)
+    socket.getaddrinfo('example.org', 443)
+    os.fsync(1)
+    os.chmod('name', 0)
+    os.makedirs('nested')
+    os.rename('a', 'b')
+    os.replace('a', 'b')
+    os.unlink('name')
+    p.mkdir()
+    p.unlink()
+    p.resolve()
+    list(p.iterdir())
+    shutil.copyfile('a', 'b')
+    subprocess.Popen(['cat'])
+    select.select([], [], [], 1)
+
+async def clean(q: queue.Queue, t: threading.Thread, lock: threading.Lock, f: concurrent.futures.Future,
+                e: threading.Event, client: asyncio.Queue, task: asyncio.Future):
+    q.get(False)
+    q.get(block=False)
+    q.get(timeout=0.0)
+    q.put(1, False)
+    q.put(1, timeout=0)
+    q.get_nowait()
+    q.put_nowait(0)
+    t.join(0)
+    e.wait(timeout=0)
+    lock.acquire(blocking=False)
+    f.result(0)
+    select.select([], [], [], 0)
+    await asyncio.to_thread(q.get)
+    await client.get()
+    task.result()
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let lines: Vec<_> = result
+        .report
+        .diagnostics
+        .iter()
+        .map(|d| d.primary_location.line)
+        .collect();
+    assert_eq!(lines, (4..=24).collect::<Vec<_>>());
+}
+
+#[test]
+fn read_write_rules_preserve_concrete_file_and_memory_receiver_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"import io
+from typing import BinaryIO, TextIO
+async def read(f: BinaryIO, out: TextIO, disk: io.BufferedReader):
+    f.read()
+    out.write('test')
+    disk.read()
+    with open('input', 'rb') as handle:
+        handle.read()
+async def clean():
+    io.BytesIO(b'data').read()
+    io.StringIO('data').read()
+    buf = io.BytesIO()
+    buf.write(b'test')
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let lines: Vec<_> = result
+        .report
+        .diagnostics
+        .iter()
+        .map(|d| d.primary_location.line)
+        .collect();
+    assert_eq!(lines, [6, 7, 8]);
+}
+
+#[test]
+fn lazy_filesystem_iterators_are_only_reported_when_they_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"import os, pathlib
+async def handler(p: pathlib.Path):
+    p.iterdir()
+    list(p.iterdir())
+    entries = os.walk('.')
+    for item in entries: pass
+    return p.glob('*')
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    for (version, expected) in [("3.12", vec![4, 5]), ("3.13", vec![3, 4, 5])] {
+        let opts = AnalysisOptions {
+            python_version: Some(version.into()),
+            ..AnalysisOptions::defaults()
+        };
+        let result = analyze_path_with_options(dir.path(), &opts).unwrap();
+        let lines: Vec<_> = result
+            .report
+            .diagnostics
+            .iter()
+            .map(|d| d.primary_location.line)
+            .collect();
+        assert_eq!(lines, expected, "{version}");
+    }
+}
+
+#[test]
+fn user_rules_override_builtin_polling_exemptions() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("main.py"),
+        "import threading\nasync def run(e: threading.Event): e.wait(0)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("pyproject.toml"),
+        "[tool.strato.blocking]
+add=[{name='threading.Event.wait',help='do not poll',category='other'}]
+",
+    )
+    .unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    assert_eq!(result.report.diagnostics.len(), 1);
+    assert!(result.report.diagnostics[0].help.contains("do not poll"));
+}
+
+#[test]
+fn numeric_hosts_service_names_and_selector_polls() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"import socket as s, selectors
+from socket import AI_NUMERICHOST as numeric
+async def run(ip: str, sel: selectors.BaseSelector):
+    s.getaddrinfo(ip, 0, s.AF_UNSPEC, s.SOCK_STREAM, 0, s.AI_NUMERICHOST)
+    s.getaddrinfo(ip, port=443, flags=numeric)
+    s.getaddrinfo(ip, 'https', flags=numeric)
+    s.getaddrinfo(ip, 443)
+    s.getaddrinfo(ip, 0, flags=s.AI_PASSIVE)
+    sel.select(0)
+    sel.select(timeout=0)
+    sel.select()
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let lines: Vec<_> = result
+        .report
+        .diagnostics
+        .iter()
+        .map(|d| d.primary_location.line)
+        .collect();
+    assert_eq!(lines, [6, 7, 8, 11]);
 }

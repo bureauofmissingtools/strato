@@ -4,7 +4,7 @@
 
 ### Type System Limitations
 
-Strato's semantic resolution depends on the Strato facade over vendored Ruff/ty for module, name, type, call, property, and dunder facts. When a supported facade query returns `Unknown` for an individual expression, the call is skipped silently per the [Precision Policy](./design-overview.md#precision-policy).
+Strato's semantic resolution depends on the Strato facade over vendored Ruff/ty for module, name, type, call, property, and dunder facts. When a supported facade query returns `Unknown` for an individual expression, the call is skipped per the [Precision Policy](./design-overview.md#precision-policy).
 
 | Limitation | Impact | Mitigation | Status |
 |-----------|--------|------------|--------|
@@ -57,7 +57,7 @@ Strato builds a **static call graph** by analyzing function bodies. Runtime stat
 
 ### "Skip Silently" Behavior
 
-Strato follows a **high-precision policy** ([Precision Policy](./design-overview.md#precision-policy)): when it cannot definitively prove a call is blocking, it skips silently. Use `-v` to inspect unresolved calls and warnings. The table summarizes common gaps.
+The [precision policy](./design-overview.md#precision-policy) skips unknown callees. JSON includes an inventory of unresolved calls and missing imports. Those counts cannot measure every missing edge. Runtime choices such as a registry returning one of several subclasses can hide a blocking property. Concrete annotations and `isinstance` checks can narrow a receiver. An abstract file interface can represent an in-memory stream. The built-in database therefore targets concrete file types.
 
 | Case | Behavior | Rationale |
 |------|----------|-----------|
@@ -87,5 +87,4 @@ Strato follows a **high-precision policy** ([Precision Policy](./design-overview
 | **Cross-package analysis** | Traverse into installed third-party packages | Medium | High |
 | **Incremental graph updates** | Only rebuild affected subgraph on file change | Low | High |
 | **Watch mode** | Continuous analysis on file save | Low | Low |
-| **GitHub Action** | Pre-built CI integration: `uses: strato-linter/strato-action@v1` | Low | Low |
 | **Full trace visualization** | Interactive HTML report with call graph | Low | Medium |

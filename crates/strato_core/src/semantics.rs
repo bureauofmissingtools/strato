@@ -18,18 +18,21 @@ pub enum SemanticError {
     Adapter(#[from] FacadeError),
 }
 
-/// Query normalized semantic facts through the adapter facade.
-pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, SemanticError> {
-    let database = crate::database::effective_database(&crate::types::BlockingConfig::default());
-    analyze_with_database(parsed, &database)
-}
-
-/// Query semantic facts against the effective project blocking database.
+/// Compatibility entry point. All unresolved imports remain visible even
+/// when the database recognizes a particular call in the missing module.
 pub fn analyze_with_database(
     parsed: &ParsedProject,
-    database: &crate::types::BlockingDatabase,
+    _database: &crate::types::BlockingDatabase,
 ) -> Result<SemanticFacts, SemanticError> {
+    analyze_semantics(parsed)
+}
+
+/// Query normalized semantic facts through the adapter facade.
+pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, SemanticError> {
     let mut unresolved_calls = 0;
+    let mut unselected_definitions = BTreeMap::new();
+    let mut unresolved_sites = BTreeMap::new();
+    let mut unresolved_imports = BTreeMap::new();
     let mut module_names = BTreeMap::new();
     let mut stub_annotations = BTreeMap::new();
     let mut calls_by_path = BTreeMap::new();
@@ -57,22 +60,39 @@ pub fn analyze_with_database(
                     .get(&path)
                     .is_some_and(|syntax| syntax.kind == FileKind::Stub);
                 if !is_stub {
+                    if !semantics.unresolved_sites.is_empty() {
+                        unresolved_sites.insert(
+                            path.clone(),
+                            semantics
+                                .unresolved_sites
+                                .into_iter()
+                                .map(convert_location)
+                                .collect(),
+                        );
+                    }
+                    if !semantics.unselected_definitions.is_empty() {
+                        unselected_definitions.insert(
+                            path.clone(),
+                            semantics
+                                .unselected_definitions
+                                .iter()
+                                .map(|p| utf8_path(p))
+                                .collect(),
+                        );
+                    }
                     for module in semantics.unresolved_imports {
-                        let prefix = format!("{module}.");
-                        let known = calls.iter().any(|call| {
-                            let SemanticTarget::ExternalQualifiedNames(names) = &call.target else {
-                                return false;
-                            };
-                            names.iter().any(|name| {
-                                name.starts_with(&prefix) && database.matches_blocking_target(name)
-                            })
-                        });
-                        if !known && !matches!(module.as_str(), "strato" | "strato._annotations") {
-                            warnings.push(AnalysisWarning::General {
-                                path: Some(path.clone()),
-                                message: format!("Unresolvable import: {module}"),
-                            });
+                        if matches!(module.as_str(), "strato" | "strato._annotations") {
+                            continue;
                         }
+                        unresolved_imports
+                            .entry(path.clone())
+                            .or_insert_with(BTreeSet::new)
+                            .insert(module.clone());
+                        // Modeling one public API does not resolve other imported symbols.
+                        warnings.push(AnalysisWarning::Import {
+                            path: Some(path.clone()),
+                            message: format!("Unresolvable import: {module}"),
+                        });
                     }
                 }
                 if !calls.is_empty() {
@@ -91,6 +111,9 @@ pub fn analyze_with_database(
     }
 
     Ok(SemanticFacts {
+        unselected_definitions,
+        unresolved_sites,
+        unresolved_imports,
         unresolved_calls,
         stub_annotations,
         module_names,
@@ -101,6 +124,11 @@ pub fn analyze_with_database(
 
 fn convert_call(call: adapter::AdapterCallSemantic) -> SemanticCall {
     SemanticCall {
+        conditions: call.conditions,
+        bindings: call.bindings,
+        forwarded: call.forwarded,
+        poll_arguments: call.poll_arguments.into_iter().map(convert_param).collect(),
+        nonblocking_socket: call.nonblocking_socket,
         enclosing_qualified_name: call.enclosing_qualified_name,
         expression: call.expression,
         kind: call.kind,

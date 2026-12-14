@@ -254,6 +254,10 @@ pub struct AdapterCallSiteSyntax {
 /// Semantic facts for one file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterFileSemantics {
+    /// Paths of source modules resolved outside the selected set.
+    pub unselected_definitions: BTreeSet<PathBuf>,
+    /// Locations of explicit calls without a resolved target.
+    pub unresolved_sites: Vec<SourceLocation>,
     /// Calls skipped because no target was proven.
     pub unresolved_calls: usize,
     /// Canonical module supplied by ty.
@@ -271,6 +275,16 @@ pub struct AdapterFileSemantics {
 /// Semantic call fact normalized through the facade.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterCallSemantic {
+    /// Parameter predicates required to reach this site.
+    pub conditions: Vec<(String, bool)>,
+    /// Predicates established by arguments at this particular invocation.
+    pub bindings: Vec<(String, bool)>,
+    /// Callee parameters bound to unchanged caller parameters.
+    pub forwarded: Vec<(String, String)>,
+    /// Literal zero/false arguments for APIs with nonblocking modes.
+    pub poll_arguments: Vec<CallableParam>,
+    /// Receiver is known to have been put into nonblocking mode.
+    pub nonblocking_socket: bool,
     /// Syntactic operation, independent of display text.
     pub kind: AdapterCallKind,
     /// Enclosing declaration qualified name, if any.

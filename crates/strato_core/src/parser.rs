@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-const CACHE_FORMAT_VERSION: u32 = 3;
+const CACHE_FORMAT_VERSION: u32 = 4;
 
 /// Output from Phase 2 parsing.
 pub struct ParsedProject {
@@ -136,7 +136,9 @@ struct SyntaxCache<'a> {
 
 impl<'a> SyntaxCache<'a> {
     fn open(storage: &'a CacheStorage, manifest: &FileManifest) -> Result<Self, ParseError> {
-        let config_hash = strato_cache::sha256_hex(format!("{:?}", manifest.config).as_bytes());
+        // The artifacts contain syntax only. Reporting, rule and gate settings
+        // cannot change the parser's output.
+        let config_hash = strato_cache::sha256_hex(manifest.config.python_version.as_bytes());
         let previous = storage.read_manifest()?.filter(|manifest| {
             manifest.is_compatible(CACHE_FORMAT_VERSION, STRATO_VERSION, &config_hash)
         });

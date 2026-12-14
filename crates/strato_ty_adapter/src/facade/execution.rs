@@ -112,7 +112,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         }
     }
 
-    fn emit_call(
+    pub(super) fn emit_call(
         &mut self,
         call: &ast::ExprCall,
         mut target: ResolvedTarget,
@@ -130,7 +130,17 @@ impl<'db> SemanticCollector<'_, 'db> {
             let parsed = self.facade.load_module(def.file(db));
             let function = function.node(&parsed);
             let def_model = SemanticModel::new(db, def.program_file(db));
-            let required = callbacks::execution(function, &def_model);
+            let mut required = callbacks::execution(function, &def_model);
+            if required == Use::Iterate
+                && function.decorator_list.iter().any(|d| {
+                    matches!(
+                        super::imported_symbol(&def_model, &d.expression, false).as_deref(),
+                        Some("contextlib.contextmanager" | "contextlib.asynccontextmanager")
+                    )
+                })
+            {
+                required = Use::Context;
+            }
             if required == Use::Value && resumed || required != Use::Value && required != usage {
                 return;
             }
@@ -138,6 +148,12 @@ impl<'db> SemanticCollector<'_, 'db> {
             // the inferred implementation at the point of use.
             if self.facade.project.contains_raw_file(def.file(db)) && !def.file(db).is_stub(db) {
                 target = self.facade.definition_target(def);
+            }
+        } else if matches!(&target, ResolvedTarget::ExternalQualifiedNames(names)
+             if crate::nonblocking::lazy_iterator(names, self.facade.project.python_version()))
+        {
+            if usage != Use::Iterate {
+                return;
             }
         } else if resumed {
             return;
@@ -152,11 +168,15 @@ impl<'db> SemanticCollector<'_, 'db> {
                     return;
                 }
             }
-            self.unresolved_calls += 1;
+            self.unresolved_sites
+                .push(crate::targets::SourceLocation::from_range(call.range()));
             return;
         }
         self.bind_local_arguments(call, &target);
-        let args = self.arguments(call);
+        let mut args = self.arguments(call);
+        if let Some(def) = def {
+            self.defaults(call, def, &mut args);
+        }
         let invoked = if let Some(def) = def
             && args.iter().any(|(_, arg)| !arg.is_unknown())
         {
@@ -164,16 +184,40 @@ impl<'db> SemanticCollector<'_, 'db> {
         } else {
             Vec::new()
         };
+        let bindings = if target.definition().is_some() {
+            self.argument_bindings(call, def)
+        } else {
+            super::branches::Arguments::default()
+        };
+        let nonblocking_socket = matches!(&target, ResolvedTarget::ExternalQualifiedNames(names)
+        if names.iter().any(|name| match name.as_str() {
+            "socket.getaddrinfo" | "_socket.getaddrinfo" =>
+                crate::nonblocking::numeric_address(self.model, call),
+            _ => self.nonblocking.contains(&call.start())
+                && (name.starts_with("socket.socket.") || name.starts_with("_socket.socket.")),
+        }));
         let fact = self.push(call.range(), target);
+        fact.nonblocking_socket = nonblocking_socket;
+        fact.poll_arguments = crate::nonblocking::poll_arguments(call);
+        fact.bindings = bindings.known;
+        fact.forwarded = bindings.forwarded;
         fact.kind = kind;
         fact.arguments = args;
         fact.invoked = invoked;
     }
 
     pub(super) fn call(&mut self, call: &ast::ExprCall, usage: Use) {
-        let target = self.target(&call.func);
+        let mut target = self.target(&call.func);
+        for hook in self.constructor_hooks(&call.func) {
+            if target.is_unknown() {
+                target = hook;
+            } else if hook != target {
+                self.push(call.range(), hook).kind = Kind::ImplicitDunder;
+            }
+        }
         let use_args = if let ResolvedTarget::ExternalQualifiedNames(names) = &target {
             self.builtin_protocol(call, names);
+            self.consumer(call, names, usage);
             names
                 .iter()
                 .find_map(|name| match name.as_str() {
@@ -194,9 +238,15 @@ impl<'db> SemanticCollector<'_, 'db> {
         };
         let all_args = matches!(&target, ResolvedTarget::ExternalQualifiedNames(names) if names.contains("asyncio.gather"));
         let next = matches!(&target, ResolvedTarget::ExternalQualifiedNames(names) if names.contains("builtins.next"));
-        self.emit_call(call, target, usage, false);
+        let lazy = match &target {
+            ResolvedTarget::ExternalQualifiedNames(names) if usage == Use::Iterate => Some(names),
+            _ => None,
+        };
         for (i, arg) in call.arguments.args.iter().enumerate() {
-            if use_args != Use::Value && (i == 0 || all_args) {
+            if lazy.is_some_and(|names| super::consumers::lazy_input(names, i)) {
+                self.iteration(arg, call.range(), Iteration::Advance);
+                self.consume(arg, Use::Iterate);
+            } else if use_args != Use::Value && (i == 0 || all_args) {
                 if use_args == Use::Iterate && !next {
                     self.iteration(arg, call.range(), Iteration::Both);
                 }
@@ -205,6 +255,7 @@ impl<'db> SemanticCollector<'_, 'db> {
                 self.visit_expr(arg);
             }
         }
+        self.emit_call(call, target, usage, false);
         for keyword in &call.arguments.keywords {
             self.visit_expr(&keyword.value);
         }
@@ -222,18 +273,7 @@ impl<'db> SemanticCollector<'_, 'db> {
                 self.create_generator(generator);
                 self.generator_body(generator);
             }
-            Expr::Name(_) if let Some(def) = self.assignment(expr) => {
-                let module = self.facade.load_module(self.model.file());
-                match def.kind(self.model.db()).value(&module) {
-                    Some(Expr::Call(call)) => {
-                        // The arguments ran at assignment. Only resume the
-                        // suspended body, attributed to the consuming scope.
-                        self.emit_call(call, self.target(&call.func), usage, true);
-                    }
-                    Some(Expr::Generator(generator)) => self.generator_body(generator),
-                    _ => {}
-                }
-            }
+            Expr::Name(_) => self.resume(expr, usage),
             _ => self.visit_expr(expr),
         }
     }
@@ -247,7 +287,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         }
     }
 
-    fn generator_body(&mut self, generator: &ast::ExprGenerator) {
+    pub(super) fn generator_body(&mut self, generator: &ast::ExprGenerator) {
         // A generator can refer to its own binding (also indirectly).
         if !self.resuming.insert(generator.start()) {
             return;
@@ -261,14 +301,7 @@ impl<'db> SemanticCollector<'_, 'db> {
                 if !clause.is_async {
                     self.iteration(&clause.iter, clause.iter.range(), Iteration::Advance);
                 }
-                match &clause.iter {
-                    Expr::Call(call) => {
-                        self.emit_call(call, self.target(&call.func), Use::Iterate, true);
-                    }
-                    Expr::Name(_) => self.consume(&clause.iter, Use::Iterate),
-                    Expr::Generator(inner) => self.generator_body(inner),
-                    _ => {}
-                }
+                self.resume(&clause.iter, Use::Iterate);
                 self.visit_expr(&clause.target);
                 for condition in &clause.ifs {
                     self.visit_expr(condition);
@@ -296,12 +329,16 @@ impl<'db> SemanticCollector<'_, 'db> {
         self.apply_decorators(&function.decorator_list);
         if !self.is_stub {
             self.visit_parameters(&function.parameters);
+            if let Some(ret) = &function.returns {
+                self.visit_annotation(ret);
+            }
         }
         let name = self
             .facade
             .function_scope(self.model.file(), self.scope.as_deref(), function);
         let old = self.scope.replace(name.clone());
         let outer = self.execution_scope.replace(name);
+        let conditions = std::mem::take(&mut self.conditions);
         for decorator in &function.decorator_list {
             let expr = &decorator.expression;
             let (func, selector) = match expr {
@@ -330,6 +367,7 @@ impl<'db> SemanticCollector<'_, 'db> {
                 self.visit_body(&function.body);
             }
         }
+        self.conditions = conditions;
         self.execution_scope = outer;
         self.scope = old;
     }

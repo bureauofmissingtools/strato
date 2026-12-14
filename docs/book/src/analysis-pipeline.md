@@ -79,6 +79,6 @@ If function `f` calls blocking function `g`, then `f` is also blocking (unless t
 
 **Objective:** Generate violation reports for blocking calls in async contexts.
 
-Select shortest explanations from the propagation results. Keep distinct terminal sites and include forwarding calls in the chain. The CLI groups repeated callers before allocating full diagnostics and streams the resulting typed report to the requested format.
+Select shortest explanations from the propagation results. Keep distinct terminal sites and include forwarding calls in the chain. Apply selection, inline waivers and baseline matching before grouping. The CLI retains a representative of each group and records the counts of additional paths. Expanded output retains each intervention.
 
 See [Error Reporting & Diagnostics](./error-reporting-diagnostics.md#error-reporting--diagnostics).

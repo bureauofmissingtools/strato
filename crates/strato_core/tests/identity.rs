@@ -324,7 +324,7 @@ fn stub_annotation_on_selected_source_retains_both_locations() {
 }
 
 #[test]
-fn unresolved_import_suppression_follows_the_effective_database() {
+fn unresolved_imports_remain_visible_even_when_an_api_is_modeled() {
     let main = (
         "main.py",
         "import custom_client_xyz\nasync def handler(): custom_client_xyz.get()\n",
@@ -339,6 +339,6 @@ fn unresolved_import_suppression_follows_the_effective_database() {
             "[tool.strato.blocking]\nblocking_modules=['custom_client_xyz']\n",
         ),
     ]);
-    assert_eq!(configured.warnings.as_slice(), []);
+    assert_eq!(configured.warnings, baseline.warnings);
     assert_eq!(configured.diagnostics.len(), 1);
 }

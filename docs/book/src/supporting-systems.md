@@ -2,7 +2,7 @@
 
 ### CLI Interface
 
-Run `strato check` on the files or directories that belong in one call graph. Include the files containing the helper implementations. Import resolution alone does not add an unselected source file to the analysis.
+Pass files or directories that belong to one project. File arguments with a project boundary pull in surrounding source for the call graph. The CLI reports chains touching selected files. See [source selection](./appendix-d-configuration-schema.md#source-selection-and-python-version) for directory and loose-file behavior.
 
 ```text
 strato check [PATHS...] [OPTIONS]
@@ -13,18 +13,28 @@ strato check [PATHS...] [OPTIONS]
 | `--config PATH` | Use an explicit TOML configuration file. |
 | `--output FORMAT` | Choose `text` (default), `json`, or `sarif`. |
 | `--intervention-strategy STRATEGY` | Choose `first-party-deepest` (default) or `async-boundary`. |
-| `--severity LEVEL` | Choose `error` (default) or `warning`. Both return exit code 1 on findings. |
+| `--severity LEVEL` | Choose `error` (default) or `warning`. Warning findings are advisory by default. |
+| `--fail-on LEVEL` | Minimum finding severity for CI, default `error`. |
+| `--max-findings N` | Fail above N qualifying unsuppressed paths, default zero. |
+| `--fail-on-warning` | Reject analysis warnings, including missing imports. |
+| `--fail-on-unresolved` | Reject calls with unknown targets. |
+| `--strict` | Activate both analysis coverage checks. |
+| `--write-baseline PATH` | Record accepted interventions in a versioned JSON file. |
+| `--baseline PATH` | Report interventions absent from this file. |
+| `--selected-only` | Restrict graph construction to selected sources. |
+| `--no-gitignore` | Include Git-ignored sources. |
+| `--cache` | Persist syntax artifacts locally. |
 | `--no-cache` | Skip reading and populating the syntax cache. |
 | `--clear-cache` | Clear Strato-owned cache artifacts before analysis. |
 | `--first-party MODULES` | Restrict first-party analysis to comma-separated dotted module prefixes. |
-| `--python-version VER` | Target Python 3.7 through 3.15. The default is 3.9. |
+| `--python-version VER` | Target Python 3.7 through 3.15. Defaults to the lowest compatible minor in `project.requires-python`, falling back to 3.9. |
 | `--all-paths` | Expand grouped findings to show each selected async entry path. |
 | `-q`, `--quiet` | Suppress progress, summaries and clean text output. Preserve diagnostics, warnings and machine-readable output. |
 | `-v`, `--verbose` | Print selected paths, source file count, unresolved call count and analysis warning count to stderr. |
 
 The CLI defaults to the current directory. Use `strato --version` to inspect the installed binary and `strato check --help` for the full option list.
 
-In text, JSON and SARIF, the CLI groups paths with the same diagnostic code, intervention site and terminal blocking site. The report shows a representative shortest chain and counts other paths. Two different terminal calls within the same getter remain separate. Use `--all-paths` to inspect the other async callers. Each caller still uses shortest paths to distinct terminal calls. Strato does not enumerate every possible route through cycles.
+In text, JSON and SARIF, the CLI groups paths with the same diagnostic code, primary site, terminal site and root cause. The report shows a representative shortest chain and counts other paths. Two different terminal calls within the same getter remain separate. Use `--all-paths` to inspect the other async callers. Each caller still uses shortest paths to distinct terminal calls. Strato does not enumerate every possible route through cycles.
 
 #### Binary Naming Convention
 
@@ -39,12 +49,18 @@ In text, JSON and SARIF, the CLI groups paths with the same diagnostic code, int
 
 | Code | Meaning |
 |------|---------|
-| 0 | No blocking issues found. Analysis warnings may still be present. |
-| 1 | At least one blocking issue found. |
+| 0 | Policy passed. Advisory findings and analysis warnings may still be present. |
+| 1 | Findings exceed the budget or a configured analysis coverage check failed. |
 | 2 | Invalid arguments, invalid configuration or fatal setup, I/O or reporting failure. |
-| 3 | No analyzable Python source files selected. |
+| 3 | No usable selected sources, including when all selected files fail to parse. |
 
 A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use `-v` to check analysis coverage, particularly after changing import paths.
+
+#### Accepting existing debt
+
+Review the full report before writing a baseline. `--write-baseline` skips the finding budget for this invocation. A failed policy check prevents publication. Strato writes atomically and refuses to replace unrelated files. Check the JSON into version control and point `baseline` at that file. Avoid refreshing it on every build. A distinct new call to the same blocker has its own fingerprint. See [JSON output](./appendix-c-output-format-specifications.md#json-format).
+
+On an intervention or terminal line, use `# noqa: STRATO001` or `# strato: ignore[STRATO002] expires=2027-03-31 -- APP-42`. The waiver covers that code on the same line. A terminal waiver may cover several callers. The expiry is optional and inclusive through the stated date in UTC. Invalid or expired Strato directives produce warnings and leave findings active. Bare `# noqa` has no effect.
 
 #### Example Usage
 
@@ -64,7 +80,7 @@ CLI flags override settings in `[tool.strato]`. Unspecified settings retain thei
 
 Without `--config`, Strato searches upward from the selected paths' common directory for a `pyproject.toml` containing `[tool.strato]`. If none has a Strato section, the closest `pyproject.toml` establishes the project directory. Otherwise, Strato uses the common directory.
 
-Explicit `src_roots` determine the import search roots and restrict first-party selection. Automatic discovery checks the setuptools package search directories, recognizes regular packages, then looks for `src/` or uses the project directory. Selecting a package containing `__init__.py` or `__init__.pyi` can require climbing to its parent to resolve relative imports. This does not expand selection to unrelated siblings.
+Explicit `src_roots` restrict selection. Automatic roots include the project directory alongside detected package roots so a top-level worker remains in scope. The walker honors nested `.gitignore` files. Use `-vv` to inspect the target version, roots and skipped paths. JSON includes the full coverage inventory.
 
 #### Configuration Validation
 
@@ -72,7 +88,7 @@ Unknown keys within Strato-owned tables and invalid option values cause exit cod
 
 ### Caching Strategy
 
-The [cache boundary](./design-overview.md#caching-strategy) covers Strato-owned file metadata and syntax. A cache hit saves syntax extraction. Resolving calls and imports still depends on the current project.
+The cache is disabled by default. The [cache boundary](./design-overview.md#caching-strategy) covers Strato-owned file metadata and syntax. A cache hit saves syntax extraction. Resolving calls and imports still depends on the current project.
 
 #### What Is Cached
 
@@ -95,8 +111,10 @@ The default directory is `.strato_cache/strato-v2/`. Each cache file has a forma
 | File deleted | Omit the file from the new manifest and graph. |
 | Invalid checksum or mismatched path, hash or kind | Ignore the record and re-extract syntax. |
 | Missing source hash | Bypass both reuse and publication for that entry. |
-| Configuration, manifest schema or Strato version changed | Discard incompatible manifest entries. |
+| Python target, manifest schema or Strato version changed | Discard incompatible manifest entries. |
 | `--clear-cache` supplied | Remove owned artifacts before checking files. |
+
+Presentation, thresholds and baseline settings leave syntax records reusable. Semantic analysis always uses the current dependency environment.
 
 #### Caching Flow
 
@@ -119,16 +137,14 @@ Measure the optimized CLI on the target machine. From the repository root, run t
 
 ```bash
 cargo build --locked --release -p strato_cli
-python3 scripts/benchmark.py target/release/strato
+python3 scripts/benchmark.py target/release/strato --fanout 800 --max-rss-mib 200
 ```
 
-The benchmark generates 500 modules of 102 lines each in a temporary project. It times separate CLI processes in four modes, including a cache-disabled control. By default it discards three warm-up rounds and reports the median of five timed rounds for each mode. Fresh runs clear the Strato cache and leave operating system caches alone. The one-file edit changes a comment.
+The benchmark generates 499 distinct modules that import a shared clock function. It replaces the clock read with a synchronous sleep in one file and verifies all 499 interventions. The disabled control scans that edited tree and checks the same diagnostics. Each sample uses a separate CLI process. The default discards three warm-ups and reports five-run medians.
 
-The script also compares grouped and expanded JSON for 200 async handlers calling one helper containing 200 distinct blocking sites. It checks the number of represented paths, measures output size and reports peak resident memory on Linux when GNU time is available as `/usr/bin/time`.
+The second workload has 200, 400 and 800 handlers calling one helper with as many blocking sites. It checks the represented path count and measures peak RSS with GNU time on Linux. At 200 handlers it also expands all 40,000 paths. Use `--max-fresh-ms`, `--max-cached-ms` and `--max-rss-mib` to enforce local budgets. Hosted CI allows 5 s fresh, 2 s cached and 200 MiB for grouped reports. Measure the tighter targets above on representative hardware.
 
-A local Linux release run on a Ryzen 9 7950X3D measured medians of 252 ms fresh, 247 ms unchanged, 249 ms after the edit and 246 ms with caching disabled. Parallel analysis and source reuse improved all four modes. The unchanged cache alone provided no clear speedup here.
-
-The 200-by-200 case produced 200 grouped findings in 317,056 bytes of JSON and peaked at 47,104 KiB RSS. Expanding the same paths produced 40,000 findings in 62,274,464 bytes at 112,896 KiB RSS.
+On Linux x86-64 with a Ryzen 9 7950X3D, the release wheel took 276 ms fresh, 273 ms cached, 272 ms after the edit and 273 ms with caching disabled (five-run medians). Grouped peak RSS for 200, 400 and 800 handlers was 34.3, 36.3 and 38.3 MiB respectively. The 800-handler case retained all 640,000 paths in the counts of 800 groups. The cache benefit on this workload was small.
 
 #### Performance Complicating Factors
 
@@ -136,22 +152,18 @@ Import resolution, available CPU cores, filesystem latency and report size all a
 
 ### Reviewed asyncio examples
 
-The release CLI checked two source trees against 18 hand-labelled sites. The labels cover synchronous filesystem operations, certificate loading and work delegated to an executor. This small sample cannot establish accuracy on other projects or versions.
+The runtime probes replace `time.sleep` with a recorder in 17 small Python examples. They check guards, generators, context managers, constructors, callbacks and direct and transitive calls. The corpus script checks hand-reviewed sites in seven pinned trees. It rejects changed source hashes, new misses, unexpected paths, findings at negative sites, incomplete source inventories and non-reproducible reports. The HTTPX checks distinguish feasible request construction from two impossible response constructors and a redirect. Tornado covers the thread join, nonblocking wake-up socket and static file generator. The samples do not estimate accuracy on arbitrary projects.
 
-| Source | Files | Hits | Misses | Negative labels | False positives | Unresolved calls | Warnings | Median |
-|--------|------:|-----:|-------:|----------------:|----------------:|-----------------:|---------:|-------:|
-| CPython 3.12.3 `asyncio` | 33 | 6 | 0 | 4 | 0 | 787 | 6 | 146 ms |
-| aiohttp 3.14.5 | 54 | 2 | 1 | 5 | 0 | 499 | 50 | 426 ms |
+The default scan found 28 of 29 labelled positive sites and stayed clear at 19 negative terminal sites. The known miss is `aiohttp/payload.py:560`. At `web_response.py:828`, `Response._start` reads the size of a payload supplied by a runtime registry. The metadata call depends on the concrete subtype. Strato follows the property on a known or narrowed receiver and skips speculative subclass dispatch. The script also checks [explicit runtime dispatch](./appendix-d-configuration-schema.md#runtime-property-dispatch) using `scripts/aiohttp-file-payload.toml` and requires the missing file operation in that run.
 
-Strato found both certificate loads in `GunicornWebWorker._create_ssl_context`. It missed `os.fstat` in `payload.py` line 560. At `web_response.py` line 828, `Response._start` reads a payload's size. The file metadata call depends on the runtime object being an `IOBasePayload`. Strato could not establish that subtype.
-
-To reproduce the review, supply the package directories from Ubuntu's `libpython3.12-stdlib` version `3.12.3-1ubuntu0.18` and the aiohttp 3.14.5 wheel.
+Run with Python 3.12. CI checks the six packages from wheels in isolated trees. To include CPython, supply Ubuntu's `libpython3.12-stdlib` version `3.12.3-1ubuntu0.18` as the optional asyncio path.
 
 ```bash
-python3 scripts/review_corpus.py target/release/strato /usr/lib/python3.12/asyncio /path/to/aiohttp
+python3 scripts/pipeline_probes.py target/release/strato
+packages=$(mktemp -d)
+python3 -m pip install --only-binary=:all: --no-deps -r scripts/corpus-requirements.txt --target "$packages"
+python3 scripts/review_corpus.py target/release/strato /usr/lib/python3.12/asyncio --packages "$packages"
 ```
-
-The script verifies source hashes and copies each package's Python files to a separate temporary project without its dependencies. Missing imports contribute to the warnings. The table shows whole-package coverage and median elapsed time for five cache-disabled CLI runs targeting Python 3.12 on a Ryzen 9 7950X3D. The script flags new misses, false positives, unreviewed findings and inconsistent reports. It reports the known subtype miss separately.
 
 ### Distribution & Packaging
 

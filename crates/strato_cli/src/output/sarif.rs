@@ -2,8 +2,12 @@
 
 use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
+use std::fmt::Write as _;
 use std::io::{self, Write};
-use strato_core::reporter::{Diagnostic, Report, ReportChainLink, ReportWarning};
+use strato_core::{
+    AnalysisOutput,
+    reporter::{Diagnostic, ReportChainLink, ReportWarning},
+};
 
 #[derive(Serialize)]
 struct Log<'a> {
@@ -22,15 +26,27 @@ struct Run<'a> {
     results: Results<'a>,
 }
 
-struct Results<'a>(&'a [Diagnostic]);
+struct Results<'a>(&'a [Diagnostic], &'a str);
 
 impl Serialize for Results<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(result))
+        serializer.collect_seq(self.0.iter().map(|d| result(self.1, d)))
     }
 }
 
-pub(crate) fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
+pub(crate) fn render(out: &mut impl Write, analysis: &AnalysisOutput) -> io::Result<()> {
+    let report = &analysis.report;
+    let root = analysis.project_root.as_std_path();
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let base = root
+        .ancestors()
+        .find(|p| p.join(".git").exists())
+        .unwrap_or(&cwd);
+    let prefix = root
+        .strip_prefix(base)
+        .unwrap_or_else(|_| std::path::Path::new(""))
+        .to_string_lossy()
+        .replace('\\', "/");
     let log = Log {
         schema: "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
         version: "2.1.0",
@@ -43,28 +59,40 @@ pub(crate) fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
             }}),
             column_kind: "unicodeCodePoints",
             invocations: [json!({
-                "executionSuccessful": true,
-                "toolExecutionNotifications": report.warnings.iter().map(notification).collect::<Vec<_>>(),
+                "executionSuccessful": analysis.exit_code != 3,
+                "exitCode": analysis.exit_code,
+                "properties":{"coverage":analysis.coverage,"projectDirectory":prefix},
+                "toolExecutionNotifications": report.warnings.iter().map(|w|notification(&prefix,w)).collect::<Vec<_>>(),
             })],
-            results: Results(&report.diagnostics),
+            results: Results(&report.diagnostics, &prefix),
         }],
     };
     serde_json::to_writer_pretty(&mut *out, &log)?;
     writeln!(out)
 }
 
-fn notification(warning: &ReportWarning) -> Value {
-    let mut value = json!({"level":"warning", "message":{"text":warning.message}});
+fn notification(prefix: &str, warning: &ReportWarning) -> Value {
+    let mut value = json!({"level":"warning","properties":{"kind":warning.kind}, "message":{"text":warning.message}});
     if let Some(file) = &warning.file {
         value["locations"] = json!([{
-            "physicalLocation": { "artifactLocation": { "uri": artifact_uri(file) } }
+            "physicalLocation": { "artifactLocation": { "uri": artifact_uri(prefix,file) } }
         }]);
     }
     value
 }
 
-fn artifact_uri(file: &str) -> String {
-    use std::fmt::Write as _;
+fn artifact_uri(prefix: &str, file: &str) -> String {
+    let mut parts = Vec::new();
+    for part in prefix.split('/').chain(file.split('/')) {
+        match part {
+            "" | "." => (),
+            ".." if parts.last().is_some_and(|p| *p != "..") => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    let file = parts.join("/");
     let mut uri = String::new();
     for byte in file.bytes() {
         if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
@@ -109,17 +137,17 @@ fn rule(id: &str, name: &str, description: &str) -> Value {
     })
 }
 
-fn physical(file: &str, line: usize, column: Option<usize>) -> Value {
+fn physical(prefix: &str, file: &str, line: usize, column: Option<usize>) -> Value {
     let mut region = json!({"startLine": line});
     if let Some(column) = column {
         region["startColumn"] = json!(column);
     }
-    json!({"artifactLocation": {"uri": artifact_uri(file)}, "region": region})
+    json!({"artifactLocation": {"uri": artifact_uri(prefix,file)}, "region": region})
 }
 
-fn result(diagnostic: &Diagnostic) -> Value {
+fn result(prefix: &str, diagnostic: &Diagnostic) -> Value {
     let primary = &diagnostic.primary_location;
-    let mut location = physical(&primary.file, primary.line, Some(primary.column));
+    let mut location = physical(prefix, &primary.file, primary.line, Some(primary.column));
     if let Some(line) = primary.end_line {
         location["region"]["endLine"] = json!(line);
     }
@@ -128,11 +156,15 @@ fn result(diagnostic: &Diagnostic) -> Value {
     }
     let mut value = json!({
         "ruleId": diagnostic.code,
+        "partialFingerprints": {
+            "stratoIntervention/v1":diagnostic.fingerprint,
+            "stratoTerminal/v1":diagnostic.terminal_fingerprint,
+        },
         "level": diagnostic.severity,
         "message": { "text": format!("{}. {}", diagnostic.message, diagnostic.help) },
         "locations": [{"physicalLocation": location}],
         "codeFlows": [{"threadFlows": [{
-            "locations": diagnostic.chain.iter().map(thread_flow_location).collect::<Vec<_>>()
+            "locations": diagnostic.chain.iter().map(|link|thread_flow_location(prefix,link)).collect::<Vec<_>>()
         }]}],
     });
     if let Some(additional) = diagnostic.additional_paths {
@@ -148,7 +180,7 @@ fn result(diagnostic: &Diagnostic) -> Value {
                     json!({
                         "id": index + 1,
                         "message": {"text": site.message},
-                        "physicalLocation": physical(&site.file, site.line, Some(site.column))
+                        "physicalLocation": physical(prefix,&site.file, site.line, Some(site.column))
                     })
                 })
                 .collect(),
@@ -157,10 +189,10 @@ fn result(diagnostic: &Diagnostic) -> Value {
     value
 }
 
-fn thread_flow_location(link: &ReportChainLink) -> Value {
+fn thread_flow_location(prefix: &str, link: &ReportChainLink) -> Value {
     let mut location = json!({"message": {"text": link.function}});
     if let (Some(file), Some(line)) = (&link.file, link.line) {
-        location["physicalLocation"] = physical(file, line, None);
+        location["physicalLocation"] = physical(prefix, file, line, None);
     }
     json!({"location": location})
 }

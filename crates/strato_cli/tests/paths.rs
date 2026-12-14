@@ -31,7 +31,7 @@ fn single_file_obeys_parent_config_and_cli_precedence() {
     fs::write(root.join("src/child/pyproject.toml"), "[tool.other]\n").unwrap();
     fs::write(root.join("src/child/x.py"), BLOCKER).unwrap();
     fs::write(root.join("src/other.py"), BLOCKER).unwrap();
-    let output = check(root, &["src/child/x.py"], 1);
+    let output = check(root, &["src/child/x.py"], 0);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     let findings = report["diagnostics"].as_array().unwrap();
     assert_eq!(findings.len(), 1);

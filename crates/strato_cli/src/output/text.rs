@@ -1,10 +1,7 @@
 //! Human-readable diagnostics with source context.
 
 use std::io::{self, Write};
-use strato_core::{
-    AnalysisOutput,
-    reporter::{ErrorCode, ReportSeverity},
-};
+use strato_core::{AnalysisOutput, reporter::ReportSeverity};
 
 pub(crate) fn count(value: usize, noun: &str) -> String {
     let suffix = if value == 1 { "" } else { "s" };
@@ -17,16 +14,36 @@ pub(crate) fn render(
     quiet: bool,
 ) -> io::Result<()> {
     let report = &analysis.report;
+    let coverage = &analysis.coverage;
     if report.diagnostics.is_empty() && report.warnings.is_empty() && !quiet {
-        writeln!(out, "No blocking issues found")?;
+        writeln!(
+            out,
+            "No unsuppressed blocking issues found across {}",
+            count(coverage.source_files, "source file")
+        )?;
+    }
+    if !quiet && (coverage.unresolved_calls > 0 || !coverage.unresolved_imports.is_empty()) {
+        writeln!(
+            out,
+            "Analysis gaps: {}, {} with missing imports",
+            count(coverage.unresolved_calls, "unresolved call"),
+            count(coverage.unresolved_imports.len(), "file")
+        )?;
+    }
+    if !quiet && (coverage.waived > 0 || coverage.baselined > 0) {
+        writeln!(
+            out,
+            "{} waived, {} in baseline",
+            coverage.waived, coverage.baselined
+        )?;
+    }
+    for failure in &coverage.policy_failures {
+        if *failure != "findings" {
+            writeln!(out, "Analysis failed: {failure}")?;
+        }
     }
     for diagnostic in &report.diagnostics {
-        let code = match diagnostic.code {
-            ErrorCode::Strato001 => "STRATO001",
-            ErrorCode::Strato002 => "STRATO002",
-            ErrorCode::Strato003 => "STRATO003",
-            ErrorCode::Strato004 => "STRATO004",
-        };
+        let code = diagnostic.code.as_str();
         let severity = match diagnostic.severity {
             ReportSeverity::Warning => "warning",
             ReportSeverity::Error => "error",

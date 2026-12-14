@@ -1,9 +1,8 @@
-"""Validate hand-reviewed sites on two pinned source trees without importing them."""
+"""Validate hand-reviewed sites on pinned source trees without importing them."""
 
 import argparse
 import hashlib
 import json
-import re
 import statistics
 import subprocess
 import tempfile
@@ -13,6 +12,7 @@ from pathlib import Path
 # Keys are (terminal filename, line). A positive also requires the correct sink.
 # The file hashes pin all analyzed .py sources, including unlabelled code.
 ASYNCIO = {
+    ("base_events.py", 608): "threading.Thread.join",
     # Socket setup and file metadata queries run in the coroutine.
     ("base_events.py", 1349): "os.stat",
     ("base_events.py", 1350): "os.remove",
@@ -41,7 +41,72 @@ AIOHTTP = {
     # StaticResource._handle offloads path resolution and directory checks.
     ("web_urldispatcher.py", 689): None,
 }
+# HTTPX must only reach fstat via a request with content to encode. Both
+# transports provide a constructed response stream, as do redirect requests.
+HTTPX = {("_utils.py", 104): "os.fstat"}
+FORBIDDEN_HTTPX_ROUTES = {
+    ("_transports/asgi.py", 187),
+    ("_transports/default.py", 398),
+    ("_client.py", 485),
+}
+TORNADO = {
+    ("platform/asyncio.py", 521): "threading.Thread.join",
+    ("platform/asyncio.py", 579): None,  # explicitly nonblocking wake-up socket
+    ("iostream.py", 1238): None,
+    ("netutil.py", 124): "socket.getaddrinfo",
+    ("netutil.py", 322): None,  # AI_NUMERICHOST with numeric port
+    ("netutil.py", 640): "ssl.SSLContext.load_cert_chain",
+    ("netutil.py", 650): "ssl.SSLContext.load_verify_locations",
+    ("tcpserver.py", 143): None,
+    ("tcpserver.py", 147): None,
+    ("web.py", 3272): "os.path.isdir",
+    ("web.py", 3319): "os.stat",
+    ("web.py", 3399): "os.path.realpath",
+    ("web.py", 3405): "os.path.realpath",
+    ("web.py", 3446): "builtins.open",
+    ("web.py", 3457): "_io.BufferedReader.read",
+    ("web.py", 3511): "os.stat",
+}
+UVICORN = {
+    ("config.py", 131): "ssl.SSLContext.load_cert_chain",
+    ("config.py", 134): "ssl.SSLContext.load_verify_locations",
+    ("server.py", 169): "os.path.exists",
+    ("server.py", 170): "os.stat",
+    ("server.py", 174): "os.chmod",
+}
+STARLETTE = {
+    ("datastructures.py", 475): None,  # memory-backed branch
+    ("datastructures.py", 479): None,
+    ("testclient.py", 599): "concurrent.futures._base.Future.result",
+    ("testclient.py", 614): "concurrent.futures._base.Future.result",
+}
+WEBSOCKETS = {
+    ("asyncio/client.py", 633): None,  # asyncio.sleep
+    ("asyncio/server.py", 448): None,
+    ("asyncio/connection.py", 815): None,
+}
+
 CORPUS = {
+    "httpx": (
+        "6b49d3bb7f0aa995da547e8a2532f9b36137d319d952fd507292d6408758040f",
+        HTTPX,
+    ),
+    "tornado": (
+        "6b71092dace9489c05f0f766d91ce2541efed803329dfa3eb985961784106f0d",
+        TORNADO,
+    ),
+    "uvicorn": (
+        "0bea66f7acec47d97a7c0cb0198d1288f214ccdb1155026d950bdeb06557856f",
+        UVICORN,
+    ),
+    "starlette": (
+        "1c8b5d2955c1f4c053a422dcd0ef7b86088ee9738bf1cb8d68ef5eb0afd66a1f",
+        STARLETTE,
+    ),
+    "websockets": (
+        "de24cad02a00a1011d6ec7fca115e8656ac0e54c65c739c38d392c49ef719839",
+        WEBSOCKETS,
+    ),
     "asyncio": (
         "3c7da5cbef7021349f6713452b5f7590cdff7056fced8134d58b568ea348de0a",
         ASYNCIO,
@@ -80,54 +145,67 @@ def analyze(binary, package):
             "json",
             "--python-version",
             "3.12",
-            "-v",
+            "--all-paths",
         ],
         check=False,
         capture_output=True,
         text=True,
     )
     elapsed = 1000 * (time.perf_counter() - start)
-    coverage = re.search(r"(\d+) source files, (\d+) unresolved calls", result.stderr)
-    if result.returncode not in (0, 1) or not coverage:
+    if result.returncode not in (0, 1):
         raise RuntimeError(result.stderr)
     report = json.loads(result.stdout)
-    return elapsed, report, coverage.groups()
+    coverage = report["coverage"]
+    if coverage["failed_files"] or len(coverage["analyzed_files"]) != len(
+        list(package.rglob("*.py"))
+    ):
+        raise RuntimeError(f"Incomplete analysis of {package}")
+    return elapsed, report
 
 
-def terminal_location(item):
-    # Property and dunder reports point primarily to the implicit invocation.
-    for location in item["related_locations"]:
-        if location["message"].startswith("blocking call: "):
-            return location
-    return item["primary_location"]
-
-
-def review(binary, source, name, repeats):
+def review(binary, source, name, repeats, model=None):
     fingerprint, labels = CORPUS[name]
     # Isolate each package from site-packages, checkout configs and siblings.
     with tempfile.TemporaryDirectory() as directory:
         package = Path(directory) / name
         (package.parent / "pyproject.toml").write_text(
-            "[tool.strato]\n", encoding="utf-8"
+            model.read_text(encoding="utf-8") if model else "[tool.strato]\n",
+            encoding="utf-8",
         )
         snapshot(source, package, fingerprint)
-        first, report, coverage = analyze(binary, package)
+        first, report = analyze(binary, package)
+        coverage = report["coverage"]
         times = [first]
         for _ in range(repeats - 1):
-            elapsed, again, counts = analyze(binary, package)
-            if again != report or counts != coverage:
+            elapsed, again = analyze(binary, package)
+            if again != report:
                 raise RuntimeError(f"Non-reproducible output for {name}")
             times.append(elapsed)
+    if model:
+        print(f"Applied {model.name}: {coverage['property_dispatch']}")
     print(
-        f"{name}: {coverage[0]} files, {coverage[1]} unresolved calls, "
+        f"{name}: {coverage['source_files']} files, {coverage['unresolved_calls']} unresolved calls, "
         f"{len(report['warnings'])} warnings, median {statistics.median(times):.0f} ms"
     )
     hits = set()
     false_positives = unreviewed = 0
     for item in report["diagnostics"]:
-        location = terminal_location(item)
+        location = item["terminal_location"]
         site = Path(location["file"]).relative_to(name).as_posix(), location["line"]
         sink = item["chain"][-1]["function"]
+        primary = item["primary_location"]
+        origin = Path(primary["file"]).relative_to(name).as_posix(), primary["line"]
+        if name == "httpx" and origin != ("_client.py", 378):
+            cause = "infeasible" if origin in FORBIDDEN_HTTPX_ROUTES else "unreviewed"
+            print(f"  {cause} HTTPX path via {origin}")
+            false_positives += 1
+        if (
+            model
+            and site == ("payload.py", 560)
+            and (origin != ("web_response.py", 828) or item["code"] != "STRATO003")
+        ):
+            print(f"  unexpected file payload path via {origin}")
+            false_positives += 1
         if site not in labels:
             status = "unreviewed"
             unreviewed += 1
@@ -146,23 +224,55 @@ def review(binary, source, name, repeats):
         f"  hits={len(hits)}, misses={len(misses)}, negative labels={len(labels) - len(positives)}, "
         f"false positives={false_positives}, unreviewed={unreviewed}"
     )
-    known_misses = {("payload.py", 560)} if name == "aiohttp" else set()
+    known_misses = {("payload.py", 560)} if name == "aiohttp" and not model else set()
     return not (misses - known_misses or false_positives or unreviewed)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("asyncio", type=Path, help="CPython 3.12.3 asyncio directory")
-    parser.add_argument("aiohttp", type=Path, help="aiohttp 3.14.5 package directory")
+    parser.add_argument(
+        "asyncio", type=Path, nargs="?", help="CPython 3.12.3 asyncio directory"
+    )
+    parser.add_argument(
+        "--packages",
+        type=Path,
+        help="directory populated from scripts/corpus-requirements.txt",
+    )
+    parser.add_argument(
+        "aiohttp", type=Path, nargs="?", help="aiohttp 3.14.5 package directory"
+    )
     parser.add_argument("--repeats", type=int, default=5)
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("repeats must be positive")
     binary = args.binary.resolve(strict=True)
+    sources = {
+        name: getattr(args, name)
+        for name in ("asyncio", "aiohttp")
+        if getattr(args, name)
+    }
+    if args.packages:
+        sources.update(
+            {name: args.packages / name for name in CORPUS if name != "asyncio"}
+        )
+    if not sources:
+        parser.error("provide source paths or --packages")
     results = [
-        review(binary, getattr(args, name), name, args.repeats) for name in CORPUS
+        review(binary, source, name, args.repeats) for name, source in sources.items()
     ]
+    if "aiohttp" in sources:
+        # The subtype isn't statically recoverable from the dynamic registry.
+        # Require the full path when the deployment supplies the missing fact.
+        results.append(
+            review(
+                binary,
+                sources["aiohttp"],
+                "aiohttp",
+                args.repeats,
+                Path(__file__).with_name("aiohttp-file-payload.toml"),
+            )
+        )
     return 0 if all(results) else 1
 
 

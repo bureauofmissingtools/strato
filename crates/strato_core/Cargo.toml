@@ -11,6 +11,9 @@ documentation.workspace = true
 
 [dependencies]
 globset = "0.4.22"
+ignore = "0.4.35"
+pep440_rs = { version = "0.7.3", default-features = false }
+unicode-ident = "1.0"
 camino.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -18,9 +21,8 @@ strato_cache = { path = "../strato_cache" }
 strato_ty_adapter = { path = "../strato_ty_adapter" }
 thiserror.workspace = true
 toml.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true
+time = { version = "0.3.55", features = ["parsing"] }
 
 [lints]
 workspace = true

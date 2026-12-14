@@ -35,19 +35,19 @@ enum EntrySource {
 
 ### Built-In Entries
 
-> **Decision recap ([Blocking Database](./design-overview.md#blocking-database))**: Strato ships a curated database of 99 entries covering the most common and impactful blocking functions, rather than attempting exhaustive coverage. User extension via config and `@blocking` decorator fills gaps.
+> **Decision recap ([Blocking Database](./design-overview.md#blocking-database))**: Strato ships a curated database of 254 entries covering the most common and impactful blocking functions, rather than attempting exhaustive coverage. User extension via config and `@blocking` decorator fills gaps.
 
-Strato ships with 99 built-in blocking function entries across seven categories. The complete database is provided in [Appendix A](./appendix-a-blocking-function-database.md#appendix-a-blocking-function-database-complete). Representative examples by category:
+Strato ships with 254 built-in blocking function entries across seven categories. The complete database is provided in [Appendix A](./appendix-a-blocking-function-database.md#appendix-a-blocking-function-database-complete). Representative examples by category:
 
 | Category | Count | Examples |
 |----------|-------|----------|
 | **Sleep** | 1 | `time.sleep` |
-| **Network I/O** | 44 | `httpx.Client.get`, `requests.get`, `requests.post`, `urllib.request.urlopen`, `socket.socket.connect`, `http.client.HTTPConnection.request` |
-| **File I/O** | 30 | `pathlib.Path.open`, `builtins.open`, `os.read`, `os.write`, `pathlib.Path.read_text`, `glob.glob`, `shutil.copy` |
-| **Subprocess** | 8 | `subprocess.run`, `subprocess.call`, `subprocess.Popen.wait`, `os.system` |
+| **Network I/O** | 67 | `httpx.Client.get`, `requests.get`, `requests.post`, `urllib.request.urlopen`, `socket.socket.connect`, `http.client.HTTPConnection.request` |
+| **File I/O** | 130 | `pathlib.Path.open`, `builtins.open`, `os.read`, `os.write`, `pathlib.Path.read_text`, `glob.glob`, `shutil.copy` |
+| **Subprocess** | 16 | `subprocess.run`, `subprocess.call`, `subprocess.Popen.wait`, `os.system` |
 | **Database** | 14 | `sqlite3.Connection.execute`, `psycopg2.connect`, `sqlite3.connect`, `pymysql.connect` |
 | **User Input** | 1 | `builtins.input` |
-| **Other** | 1 | `threading.Event.wait` |
+| **Other** | 25 | `threading.Event.wait` |
 
 **Representative entries with help text**:
 

@@ -6,16 +6,34 @@
     "warnings"
   ],
   "output": {
-    "version": "1.0",
+    "version": "1.1",
     "diagnostics": [
       {
+        "fingerprint": "fa37fdda0cf2521ff7ff93aba5d45fd371e2eb8987ad657a8dd1912e1043d034",
+        "terminal_fingerprint": "6d58364df2ccd7e5d3e1389d0bd6f4854b16c3fdeb22fa6b53dd3660c329b6dc",
+        "intervention_location": {
+          "file": "main.py",
+          "line": 4,
+          "column": 5,
+          "end_line": 4,
+          "end_column": 18
+        },
+        "terminal_location": {
+          "file": "main.py",
+          "line": 4,
+          "column": 5,
+          "end_line": 4,
+          "end_column": 18
+        },
         "code": "STRATO001",
         "severity": "error",
         "message": "Direct blocking call to 'time.sleep' in async function 'handler'",
         "primary_location": {
           "file": "main.py",
           "line": 4,
-          "column": 5
+          "column": 5,
+          "end_line": 4,
+          "end_column": 18
         },
         "related_locations": [
           {
@@ -45,6 +63,34 @@
         "intervention_strategy": "first-party-deepest"
       }
     ],
-    "warnings": []
+    "warnings": [],
+    "coverage": {
+      "python_version": "3.9",
+      "source_roots": [
+        "."
+      ],
+      "selected_files": [
+        "main.py"
+      ],
+      "analyzed_files": [
+        "main.py"
+      ],
+      "failed_files": [],
+      "stub_files": [],
+      "skipped": {},
+      "source_files": 1,
+      "unresolved_calls": 0,
+      "unresolved_sites": {},
+      "unresolved_imports": {},
+      "omitted_local_files": {},
+      "warning_count": 0,
+      "waived": 0,
+      "baselined": 0,
+      "findings": 1,
+      "policy_failures": [
+        "findings"
+      ]
+    },
+    "exit_code": 1
   }
 }

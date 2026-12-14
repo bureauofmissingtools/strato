@@ -1,7 +1,11 @@
 //! Stable semantic query facade exposed to `strato_core`.
 
+mod branches;
+mod constructors;
+mod consumers;
 mod execution;
 mod operations;
+mod sockets;
 mod syntax;
 use syntax::SyntaxCollector;
 
@@ -130,6 +134,21 @@ impl StratoTyFacade {
         })
     }
 
+    /// Actual Python comment tokens, excluding strings that look like directives.
+    pub fn comments_in_file(&self, file: FileId) -> FacadeResult<Vec<SourceLocation>> {
+        let Some(project_file) = self.project.project_file(file) else {
+            return Err(FacadeError::UnknownFile(file));
+        };
+        recover(|| {
+            self.load_module(project_file.raw)
+                .tokens(self.project.db())
+                .iter()
+                .filter(|token| token.kind() == ast::token::TokenKind::Comment)
+                .map(|token| SourceLocation::from_range(token.range()))
+                .collect()
+        })
+    }
+
     /// Returns syntax error messages for a file as recoverable warning text.
     pub fn syntax_errors_in_file(&self, file: FileId) -> FacadeResult<Vec<String>> {
         let Some(project_file) = self.project.project_file(file) else {
@@ -163,10 +182,24 @@ impl StratoTyFacade {
                 source: source.as_str(),
                 is_stub: file_info.is_stub(),
                 scope: None,
-                execution_scope: None,
+                execution_scope: Some("<module>@0".into()),
+                startup_imports: BTreeSet::new(),
                 resuming: BTreeSet::new(),
                 unreachable: unreachable_ranges(db, program),
-                unresolved_calls: 0,
+                conditions: vec![],
+                nonblocking: if source.contains("setblocking") || source.contains("settimeout") {
+                    sockets::sites(parsed.suite())
+                } else {
+                    BTreeSet::new()
+                },
+                deferred_annotations: matches!(self.project.python_version(), "3.14" | "3.15")
+                    || parsed.suite().iter().any(|s| {
+                        matches!(s, Stmt::ImportFrom(i)
+                        if i.module.as_ref().is_some_and(|name| name.as_str() == "__future__")
+                        && i.names.iter().any(|a| a.name.as_str() == "annotations"))
+                    }),
+                unselected_definitions: BTreeSet::new(),
+                unresolved_sites: vec![],
                 calls: Vec::new(),
                 unresolved_imports: BTreeSet::new(),
                 bindings: BTreeMap::new(),
@@ -179,7 +212,9 @@ impl StratoTyFacade {
                 module_name: module_name(db, program),
                 path: file_info.path().to_path_buf(),
                 calls: collector.calls,
-                unresolved_calls: collector.unresolved_calls,
+                unresolved_calls: collector.unresolved_sites.len(),
+                unresolved_sites: collector.unresolved_sites,
+                unselected_definitions: collector.unselected_definitions,
                 unresolved_imports: collector.unresolved_imports,
             }
         })
@@ -343,6 +378,11 @@ impl StratoTyFacade {
             } else {
                 resolved = external(alias);
             }
+        }
+        if let ResolvedTarget::ExternalQualifiedNames(names) = &mut resolved
+            && let Some(alias) = crate::nonblocking::file_alias(self, model, expr, names)
+        {
+            names.insert(alias);
         }
         resolved
     }
@@ -568,9 +608,14 @@ struct SemanticCollector<'s, 'db> {
     is_stub: bool,
     scope: Option<String>,
     execution_scope: Option<String>,
+    startup_imports: BTreeSet<File>,
     resuming: BTreeSet<ruff_text_size::TextSize>,
     unreachable: &'db [UnreachableRange],
-    unresolved_calls: usize,
+    conditions: Vec<(String, bool)>,
+    deferred_annotations: bool,
+    nonblocking: BTreeSet<ruff_text_size::TextSize>,
+    unselected_definitions: BTreeSet<std::path::PathBuf>,
+    unresolved_sites: Vec<SourceLocation>,
     calls: Vec<AdapterCallSemantic>,
     unresolved_imports: BTreeSet<String>,
     bindings: BTreeMap<(String, String), Option<Type<'db>>>,
@@ -596,6 +641,11 @@ impl SemanticCollector<'_, '_> {
             module_name(db, db.program_file(file))
         });
         self.calls.push(AdapterCallSemantic {
+            conditions: self.conditions.clone(),
+            bindings: vec![],
+            forwarded: vec![],
+            nonblocking_socket: false,
+            poll_arguments: vec![],
             enclosing_qualified_name: self.execution_scope.clone(),
             expression,
             target,
@@ -661,6 +711,42 @@ impl SemanticCollector<'_, '_> {
         }
     }
 
+    fn imported_module(
+        &mut self,
+        name: Option<&str>,
+        level: u32,
+        range: ruff_text_size::TextRange,
+    ) {
+        let db = self.model.db();
+        let Some(file) = self
+            .model
+            .resolve_module(name, level)
+            .and_then(|module| module.file(db))
+        else {
+            return;
+        };
+        if file.is_stub(db) || self.is_stub || file == self.model.file() {
+            return;
+        }
+        if !self.facade.project.contains_raw_file(file) {
+            if let Some(path) = file.path(db).as_system_path() {
+                self.unselected_definitions
+                    .insert(path.as_std_path().to_owned());
+            }
+            return;
+        }
+        // Reimporting an already loaded module does not run its body again.
+        if self.execution_scope.as_deref() == Some("<module>@0") {
+            self.startup_imports.insert(file);
+        } else if self.startup_imports.contains(&file) {
+            return;
+        }
+        self.push(
+            range,
+            ResolvedTarget::new(DefinitionKey::new(format!("{}:<module>@0", file.path(db)))),
+        );
+    }
+
     fn finish(&mut self) {
         for (index, key, member) in &self.deferred {
             if let Some(Some(ty)) = self.bindings.get(key) {
@@ -673,7 +759,7 @@ impl SemanticCollector<'_, '_> {
                     AdapterCallKind::MethodCall | AdapterCallKind::SuperCall
                 )
             {
-                self.unresolved_calls += 1;
+                self.unresolved_sites.push(call.location);
             }
         }
     }
@@ -728,6 +814,7 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
             Stmt::ClassDef(class) => self.class(class),
             Stmt::Import(import) => {
                 for alias in &import.names {
+                    self.imported_module(Some(alias.name.as_str()), 0, alias.range());
                     if self
                         .model
                         .resolve_module(Some(alias.name.as_str()), 0)
@@ -738,14 +825,35 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                 }
             }
             Stmt::ImportFrom(import) => {
+                self.imported_module(
+                    import.module.as_ref().map(ast::Identifier::as_str),
+                    import.level,
+                    import.range(),
+                );
+                if import.module.is_none() {
+                    for alias in &import.names {
+                        self.imported_module(
+                            Some(alias.name.as_str()),
+                            import.level,
+                            alias.range(),
+                        );
+                    }
+                }
                 self.unresolved_imports
                     .extend(crate::identity::missing_symbols(self.model, import));
             }
             _ if self.is_stub => {}
             _ => {
                 match stmt {
-                    Stmt::With(w) if !w.is_async => {
+                    Stmt::With(w) => {
                         for item in &w.items {
+                            self.consume(&item.context_expr, Use::Context);
+                            if let Some(target) = &item.optional_vars {
+                                self.visit_expr(target);
+                            }
+                            if w.is_async {
+                                continue;
+                            }
                             for member in ["__enter__", "__exit__"] {
                                 self.emit_member(
                                     &item.context_expr,
@@ -755,6 +863,8 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                                 );
                             }
                         }
+                        self.visit_body(&w.body);
+                        return;
                     }
                     Stmt::For(f) => {
                         if !f.is_async {
@@ -766,20 +876,19 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                         self.visit_body(&f.orelse);
                         return;
                     }
-                    Stmt::If(branch) => {
-                        // ty models TYPE_CHECKING as true. At runtime it is false.
-                        if matches!(self.target(&branch.test), ResolvedTarget::ExternalQualifiedNames(names)
-                            if names.contains("typing.TYPE_CHECKING") || names.contains("typing_extensions.TYPE_CHECKING"))
-                        {
-                            let previous = self.unreachable;
-                            self.unreachable = &[];
-                            for clause in &branch.elif_else_clauses {
-                                self.visit_elif_else_clause(clause);
-                            }
-                            self.unreachable = previous;
-                            return;
+                    Stmt::If(branch) => return self.branch(branch),
+                    Stmt::AnnAssign(a)
+                        if self
+                            .scope
+                            .as_ref()
+                            .is_some_and(|scope| self.execution_scope.as_ref() == Some(scope)) =>
+                    {
+                        // Function-local variable annotations are never evaluated.
+                        self.visit_expr(&a.target);
+                        if let Some(value) = &a.value {
+                            self.visit_expr(value);
                         }
-                        self.implicit(&branch.test, "__bool__", branch.test.range());
+                        return;
                     }
                     Stmt::While(branch) => {
                         self.implicit(&branch.test, "__bool__", branch.test.range());
@@ -788,6 +897,12 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                 }
                 walk_stmt(self, stmt);
             }
+        }
+    }
+
+    fn visit_annotation(&mut self, expr: &'a Expr) {
+        if !self.deferred_annotations {
+            self.visit_expr(expr);
         }
     }
 
@@ -804,9 +919,16 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                     .scope
                     .replace(qualify(self.scope.as_deref(), &lambda_name(lambda)));
                 let previous = std::mem::replace(&mut self.execution_scope, self.scope.clone());
+                let conditions = std::mem::take(&mut self.conditions);
                 self.visit_expr(&lambda.body);
+                self.conditions = conditions;
                 self.execution_scope = previous;
                 self.scope = old;
+                return;
+            }
+            Expr::Starred(starred) if starred.ctx == ast::ExprContext::Load => {
+                self.iteration(&starred.value, starred.range(), operations::Iteration::Both);
+                self.consume(&starred.value, Use::Iterate);
                 return;
             }
             Expr::Call(call) => {

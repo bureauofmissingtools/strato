@@ -1,6 +1,9 @@
 //! Deterministic diagnostic reporting from propagated blocking facts.
 
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
@@ -16,7 +19,7 @@ use crate::{
 };
 
 /// JSON schema version emitted by the core reporter.
-pub const REPORT_VERSION: &str = "1.0";
+pub const REPORT_VERSION: &str = "1.1";
 
 /// Complete deterministic JSON-facing report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -40,7 +43,15 @@ impl Report {
 /// A single blocking diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Diagnostic {
-    /// Extra entry paths to this same intervention and terminal site.
+    /// Stable identity for an async intervention and its terminal site.
+    pub fingerprint: String,
+    /// Stable identity shared by all paths to the same blocking site.
+    pub terminal_fingerprint: String,
+    /// Call made by async code, independent of the selected display strategy.
+    pub intervention_location: ReportLocation,
+    /// Terminal blocking operation, independent of the selected display strategy.
+    pub terminal_location: ReportLocation,
+    /// Extra entry paths to this same primary and terminal site.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub additional_paths: Option<std::num::NonZeroUsize>,
     /// Stable Strato diagnostic code.
@@ -162,9 +173,29 @@ pub struct ReportChainLink {
     pub is_first_party: bool,
 }
 
+/// Machine-readable classification for coverage policies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WarningKind {
+    /// Invalid Python source.
+    Syntax,
+    /// Semantic adapter could not complete an analysis.
+    Adapter,
+    /// An import could not be resolved.
+    Import,
+    /// A local file or definition was skipped.
+    Coverage,
+    /// Non-fatal configuration mismatch.
+    Configuration,
+    /// Other recoverable warning.
+    General,
+}
+
 /// A recoverable analysis warning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReportWarning {
+    /// Stable category, separate from the human message.
+    pub kind: WarningKind,
     /// Human-readable warning message.
     pub message: String,
     /// Project-relative file path when known.
@@ -198,40 +229,94 @@ pub struct ReportInput<'a> {
 /// Convert propagated blocking facts into deterministic output-facing diagnostics.
 #[must_use]
 pub fn build_report(input: ReportInput<'_>) -> Report {
-    build_report_with_options(input, false)
+    build_report_with_options(input, false, None, None)
 }
 
-/// Group by both intervention and terminal site before allocating full diagnostics.
-/// This keeps distinct blockers in a shared getter separate.
-pub(crate) fn build_report_with_options(input: ReportInput<'_>, group: bool) -> Report {
+/// Apply policy to individual interventions before grouping. Without a policy,
+/// allocate full diagnostics only for the representatives of each group.
+pub(crate) fn build_report_with_options(
+    input: ReportInput<'_>,
+    group: bool,
+    selection: Option<&BTreeSet<String>>,
+    mut filter: Option<&mut dyn FnMut(&Diagnostic) -> bool>,
+) -> Report {
     let context = ReportContext::new(&input);
+    let selected = selection.map(|files| {
+        input
+            .graph
+            .nodes()
+            .iter()
+            .map(|node| {
+                context
+                    .definitions
+                    .get(&node.identity)
+                    .is_some_and(|d| files.contains(&d.location.file))
+                    || context
+                        .stub_origins
+                        .get(&node.identity)
+                        .is_some_and(|s| files.contains(&s.file))
+            })
+            .collect::<Vec<_>>()
+    });
     let mut diagnostics = Vec::new();
     let mut groups = BTreeMap::new();
-    for (&entry, reasons) in &input.propagation.blocking_reasons {
-        for reason in reasons {
-            if !group {
-                diagnostics.extend(diagnostic_for_reason(entry, reason, &input, &context));
-                continue;
+    input
+        .propagation
+        .visit_reasons(input.graph, selected.as_deref(), |entry, reason| {
+            if !group || filter.is_some() {
+                let Some(diagnostic) = diagnostic_for_reason(entry, reason, &input, &context)
+                else {
+                    return;
+                };
+                if filter.as_mut().is_some_and(|keep| !keep(&diagnostic)) {
+                    return;
+                }
+                if !group {
+                    diagnostics.push(diagnostic);
+                    return;
+                }
             }
             let Some(chain) = async_first_party_chain(reason) else {
-                continue;
+                return;
             };
             let code = classify_error_code(chain);
             let Some(primary) = select_primary_link(chain, code, input.intervention_strategy)
             else {
-                continue;
+                return;
             };
-            let key = (code, primary, chain.last(), reason.root_cause);
-            let (best, sample, count) = groups.entry(key).or_insert((entry, reason, 0));
+            let site = |link: &ChainLink| {
+                (
+                    input.graph.node_id(&link.function_name),
+                    link.call_site_location,
+                )
+            };
+            let key = (
+                code,
+                site(primary),
+                chain.last().map(site),
+                reason.root_cause,
+            );
+            let (best, sample, count) = groups
+                .entry(key)
+                .or_insert_with(|| (entry, reason.clone(), 0));
             *count += 1;
-            if chain.len() < sample.chain_links.len() {
+            // The traversal streams interventions independently in source
+            // order. Break ties by callable name, as in the graph's node order.
+            let node = |link: &ChainLink| input.graph.node_id(&link.function_name);
+            if chain.len() < sample.chain_links.len()
+                || (chain.len() == sample.chain_links.len()
+                    && chain
+                        .iter()
+                        .map(node)
+                        .cmp(sample.chain_links.iter().map(node))
+                        .is_lt())
+            {
                 *best = entry;
-                *sample = reason;
+                sample.clone_from(reason);
             }
-        }
-    }
+        });
     for (entry, reason, count) in groups.into_values() {
-        if let Some(mut diagnostic) = diagnostic_for_reason(entry, reason, &input, &context) {
+        if let Some(mut diagnostic) = diagnostic_for_reason(entry, &reason, &input, &context) {
             diagnostic.additional_paths = std::num::NonZeroUsize::new(count - 1);
             diagnostics.push(diagnostic);
         }
@@ -255,6 +340,7 @@ pub(crate) fn build_report_with_options(input: ReportInput<'_>, group: bool) -> 
 }
 
 struct ReportContext {
+    occurrences: BTreeMap<(SourceLocation, NodeId), usize>,
     definitions: BTreeMap<String, DefinitionLocation>,
     stub_origins: BTreeMap<String, ReportLocation>,
     line_starts: BTreeMap<Utf8PathBuf, Vec<usize>>,
@@ -313,12 +399,81 @@ impl ReportContext {
                 stub_origins.insert(name.to_owned(), location);
             }
         }
+        let occurrences = site_occurrences(input, &definitions);
         Self {
+            occurrences,
             definitions,
             stub_origins,
             line_starts,
         }
     }
+}
+
+/// Number only identical expressions within a qualified name, in source order.
+/// This distinguishes repeated calls while surviving shifted line numbers,
+/// unrelated edits, and relocation of the checkout. Use the lexical name so
+/// repeated definitions or anonymous functions cannot mask each other.
+fn site_occurrences(
+    input: &ReportInput<'_>,
+    definitions: &BTreeMap<String, DefinitionLocation>,
+) -> BTreeMap<(SourceLocation, NodeId), usize> {
+    let mut sites = BTreeMap::new();
+    for edge in input.graph.edges() {
+        sites.insert((edge.location, edge.from), 0);
+        if let Some(site) = edge.via_location.zip(edge.via) {
+            sites.insert(site, 0);
+        }
+    }
+    let mut counts = BTreeMap::new();
+    for (&(location, id), occurrence) in &mut sites {
+        let Some(definition) = definitions.get(&input.graph.nodes()[id.0].identity) else {
+            continue;
+        };
+        let Some(expr) = expression(input, definition, location) else {
+            continue;
+        };
+        let next = counts
+            .entry((&definition.path, definition.lexical_name(), expr))
+            .or_insert(0);
+        *occurrence = *next;
+        *next += 1;
+    }
+    sites
+}
+
+fn expression<'a>(
+    input: &ReportInput<'a>,
+    definition: &DefinitionLocation,
+    site: SourceLocation,
+) -> Option<&'a str> {
+    input
+        .source_text_by_path
+        .get(&definition.path)?
+        .get(site.start as usize..site.end as usize)
+}
+
+fn site_fingerprint(
+    link: &ChainLink,
+    target: &str,
+    input: &ReportInput<'_>,
+    context: &ReportContext,
+) -> Option<String> {
+    let site = link.call_site_location?;
+    let id = input.graph.node_id(&link.function_name)?;
+    let definition = context.definitions.get(&link.function_name)?;
+    let expr = expression(input, definition, site)?;
+    let ordinal = context.occurrences.get(&(site, id))?;
+    let identity = (
+        "strato.site.v1",
+        &definition.location.file,
+        definition.lexical_name(),
+        expr,
+        ordinal,
+        target,
+    );
+    Some(strato_cache::sha256_hex(
+        &serde_json::to_vec(&identity).ok()?,
+    ))
 }
 
 #[derive(Clone)]
@@ -327,6 +482,22 @@ struct DefinitionLocation {
     display_name: String,
     location: ReportLocation,
     is_async: bool,
+}
+
+impl DefinitionLocation {
+    // Lambda identities and some nested names contain source byte offsets.
+    // Keep them in the rendered chain, but never hash the offsets.
+    fn lexical_name(&self) -> std::borrow::Cow<'_, str> {
+        if !self.display_name.contains('@') {
+            return self.display_name.as_str().into();
+        }
+        self.display_name
+            .split('.')
+            .map(|part| part.split_once('@').map_or(part, |(name, _)| name))
+            .collect::<Vec<_>>()
+            .join(".")
+            .into()
+    }
 }
 
 fn diagnostic_for_reason(
@@ -362,11 +533,25 @@ fn diagnostic_for_reason(
         input.blocking_database,
     );
 
+    let terminal = chain.last()?;
+    let intervention = select_async_boundary(chain)?;
+    let sink = input
+        .blocking_database
+        .canonical_name(&root.qualified_name)
+        .unwrap_or(&root.qualified_name);
+    let terminal_fingerprint = site_fingerprint(terminal, sink, input, context)?;
+    let fingerprint = site_fingerprint(intervention, &terminal_fingerprint, input, context)?;
+    let location =
+        |link| location_for_link(link, input.project_root, input.source_text_by_path, context);
     Some(Diagnostic {
+        fingerprint,
+        terminal_fingerprint,
+        intervention_location: location(intervention)?,
+        terminal_location: location(terminal)?,
         additional_paths: None,
         code,
         severity: input.severity.into(),
-        message: message_text(code, &chain[0].function_name, message_subject),
+        message: message_text(code, &intervention.function_name, message_subject),
         primary_location,
         related_locations,
         chain: diagnostic_chain,
@@ -444,7 +629,7 @@ fn classify_error_code(chain: &[ChainLink]) -> ErrorCode {
             _ => {}
         }
     }
-    if chain.len() == 1 && chain[0].is_async {
+    if chain.last().is_some_and(|terminal| terminal.is_async) {
         ErrorCode::Strato001
     } else {
         ErrorCode::Strato002
@@ -713,18 +898,34 @@ fn help_text(code: ErrorCode, root_name: &str, database: &BlockingDatabase) -> S
 
 fn report_warning(warning: &AnalysisWarning, project_root: &Utf8Path) -> ReportWarning {
     match warning {
+        AnalysisWarning::SkippedInput { path, reason } => ReportWarning {
+            kind: WarningKind::Coverage,
+            message: format!("Skipped input: {reason}"),
+            file: Some(relative_path(path, project_root)),
+        },
         AnalysisWarning::SyntaxError { path, error } => {
             let file = relative_path(path, project_root);
             ReportWarning {
+                kind: WarningKind::Syntax,
                 message: format!("Syntax error: {error}"),
                 file: Some(file),
             }
         }
         AnalysisWarning::Adapter { path, error } => ReportWarning {
+            kind: WarningKind::Adapter,
             message: format!("adapter warning: {error}"),
             file: path.as_ref().map(|path| relative_path(path, project_root)),
         },
-        AnalysisWarning::General { path, message } => ReportWarning {
+        AnalysisWarning::Import { path, message }
+        | AnalysisWarning::Coverage { path, message }
+        | AnalysisWarning::Configuration { path, message }
+        | AnalysisWarning::General { path, message } => ReportWarning {
+            kind: match warning {
+                AnalysisWarning::Import { .. } => WarningKind::Import,
+                AnalysisWarning::Coverage { .. } => WarningKind::Coverage,
+                AnalysisWarning::Configuration { .. } => WarningKind::Configuration,
+                _ => WarningKind::General,
+            },
             message: message.clone(),
             file: path.as_ref().map(|path| relative_path(path, project_root)),
         },
@@ -743,12 +944,15 @@ fn location_for(
     let offset = usize::try_from(source_location.start).ok()?;
     let line = starts.partition_point(|start| *start <= offset);
     let column = source.get(starts[line - 1]..offset)?.chars().count() + 1;
+    let end = usize::try_from(source_location.end).ok()?;
+    let end_line = starts.partition_point(|start| *start <= end);
+    let end_column = source.get(starts[end_line - 1]..end)?.chars().count() + 1;
     Some(ReportLocation {
         file: relative_path(path, project_root),
         line,
         column,
-        end_line: None,
-        end_column: None,
+        end_line: Some(end_line),
+        end_column: Some(end_column),
     })
 }
 
@@ -893,6 +1097,9 @@ mod tests {
         location: SourceLocation,
     ) {
         graph.add_edge(CallEdge {
+            conditions: Vec::new(),
+            bindings: Vec::new(),
+            forwarded: Vec::new(),
             from,
             to,
             kind,
@@ -1026,12 +1233,16 @@ mod tests {
         assert_eq!(
             first,
             json!({
-                "version": "1.0",
+                "version": "1.1",
                 "diagnostics": [{
+                    "fingerprint": first["diagnostics"][0]["fingerprint"],
+                    "terminal_fingerprint": first["diagnostics"][0]["terminal_fingerprint"],
+                    "intervention_location": {"file": "main.py", "line": 2, "column": 5, "end_line": 2, "end_column": 13},
+                    "terminal_location": {"file": "main.py", "line": 5, "column": 5, "end_line": 5, "end_column": 18},
                     "code": "STRATO002",
                     "severity": "error",
                     "message": "Transitive blocking call reachable from async context",
-                    "primary_location": {"file": "main.py", "line": 5, "column": 5},
+                    "primary_location": {"file": "main.py", "line": 5, "column": 5, "end_line": 5, "end_column": 18},
                     "related_locations": [
                         {"file": "main.py", "line": 1, "column": 11, "message": "async function handler defined here"},
                         {"file": "main.py", "line": 4, "column": 1, "message": "helper defined here"},
@@ -1116,9 +1327,9 @@ mod tests {
         assert_eq!(
             json["warnings"],
             json!([
-                {"message": "adapter warning: zeta"},
-                {"message": "Syntax error: alpha", "file": "main.py"},
-                {"message": "adapter warning: beta", "file": "main.py"}
+                {"kind": "adapter", "message": "adapter warning: zeta"},
+                {"kind": "syntax", "message": "Syntax error: alpha", "file": "main.py"},
+                {"kind": "adapter", "message": "adapter warning: beta", "file": "main.py"}
             ])
         );
     }

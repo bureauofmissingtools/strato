@@ -33,6 +33,36 @@ pub(crate) enum Command {
         /// Override diagnostic severity.
         #[arg(long, value_enum)]
         severity: Option<Severity>,
+        /// Analyze only the supplied files, without surrounding project sources.
+        #[arg(long)]
+        selected_only: bool,
+        /// Include Git-ignored Python files.
+        #[arg(long)]
+        no_gitignore: bool,
+        /// Report only interventions absent from this Strato baseline.
+        #[arg(long, value_name = "PATH", conflicts_with = "write_baseline")]
+        baseline: Option<PathBuf>,
+        /// Record current interventions and allow existing findings.
+        #[arg(long, value_name = "PATH")]
+        write_baseline: Option<PathBuf>,
+        /// Count findings of at least this severity toward failure (default error).
+        #[arg(long, value_enum)]
+        fail_on: Option<Severity>,
+        /// Fail on analysis warnings, including missing imports.
+        #[arg(long)]
+        fail_on_warning: bool,
+        /// Fail on calls without a proven target.
+        #[arg(long)]
+        fail_on_unresolved: bool,
+        /// Require both warning-free analysis and resolved calls.
+        #[arg(long)]
+        strict: bool,
+        /// Allow up to this many ungrouped findings of qualifying severity.
+        #[arg(long)]
+        max_findings: Option<usize>,
+        /// Enable the opt-in source-bearing syntax cache.
+        #[arg(long, conflicts_with = "no_cache")]
+        cache: bool,
         /// Disable caching for this run.
         #[arg(long)]
         no_cache: bool,
@@ -45,7 +75,7 @@ pub(crate) enum Command {
         /// Override Python version.
         #[arg(long, value_name = "VER")]
         python_version: Option<String>,
-        /// Show each async entry path even when several share the same blocking site.
+        /// Show individual async interventions even when several share the same blocking site.
         #[arg(long)]
         all_paths: bool,
         /// Suppress non-diagnostic output.

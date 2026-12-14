@@ -23,6 +23,16 @@ fn run(cli: Cli) -> i32 {
             output,
             intervention_strategy,
             severity,
+            selected_only,
+            no_gitignore,
+            baseline,
+            write_baseline,
+            fail_on,
+            fail_on_warning,
+            fail_on_unresolved,
+            strict,
+            max_findings,
+            cache,
             no_cache,
             clear_cache,
             first_party,
@@ -36,7 +46,15 @@ fn run(cli: Cli) -> i32 {
                 intervention_strategy: intervention_strategy.map(Into::into),
                 severity: severity.map(Into::into),
                 output_format: output.map(Into::into),
-                cache_enabled: no_cache.then_some(false),
+                cache_enabled: (cache || no_cache).then_some(cache),
+                selected_only,
+                no_gitignore,
+                baseline,
+                write_baseline,
+                fail_on: fail_on.map(Into::into),
+                fail_on_warning: fail_on_warning || strict,
+                fail_on_unresolved: fail_on_unresolved || strict,
+                max_findings,
                 clear_cache,
                 group_by_site: !all_paths,
                 first_party_modules: (!first_party.is_empty()).then_some(first_party),
@@ -56,6 +74,15 @@ fn run(cli: Cli) -> i32 {
                             output::text::count(analysis.unresolved_calls, "unresolved call"),
                             output::text::count(analysis.report.warnings.len(), "analysis warning")
                         );
+                    }
+                    if verbose > 1 && !quiet {
+                        eprintln!(
+                            "Python {}, roots {:?}",
+                            analysis.coverage.python_version, analysis.coverage.source_roots
+                        );
+                        for (path, reason) in &analysis.coverage.skipped {
+                            eprintln!("Skipped {path} ({reason})");
+                        }
                     }
                     match render_output(&analysis, quiet) {
                         Ok(()) => analysis.exit_code,
@@ -78,8 +105,8 @@ fn render_output(analysis: &strato_core::AnalysisOutput, quiet: bool) -> io::Res
     let mut out = io::BufWriter::new(io::stdout().lock());
     match analysis.output_format {
         OutputFormat::Text => output::text::render(&mut out, analysis, quiet)?,
-        OutputFormat::Json => output::json::render(&mut out, &analysis.report)?,
-        OutputFormat::Sarif => output::sarif::render(&mut out, &analysis.report)?,
+        OutputFormat::Json => output::json::render(&mut out, analysis)?,
+        OutputFormat::Sarif => output::sarif::render(&mut out, analysis)?,
     }
     out.flush()
 }

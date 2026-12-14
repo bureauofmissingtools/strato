@@ -125,6 +125,7 @@ impl GraphBuilder<'_> {
                 .map(|module| public_name(module, &function.qualified_name, Some(kind)));
             let configured = public
                 .as_ref()
+                .filter(|_| function.qualified_name != "<module>")
                 .filter(|name| self.blocking_database.matches_configured_target(name));
             let stub = public.as_ref().and_then(|name| self.stubs.get_mut(name));
             let annotation = annotated_status(
@@ -182,6 +183,9 @@ impl GraphBuilder<'_> {
                 .node_id(name)
                 .unwrap_or_else(|| self.ensure_external_node(name, BlockingStatus::Unknown));
             self.graph.add_edge(CallEdge {
+                conditions: call.conditions.clone(),
+                bindings: Vec::new(),
+                forwarded: Vec::new(),
                 from,
                 to,
                 kind: EdgeKind::DirectCall,
@@ -194,7 +198,7 @@ impl GraphBuilder<'_> {
         }
 
         if let SemanticTarget::ExternalQualifiedNames(names) = &call.target
-            && crate::database::uses_only_in_memory_ca_data(names, &call.arguments)
+            && crate::database::is_nonblocking(names, call)
             && !names.iter().any(|name| {
                 self.blocking_database.matches_configured_target(name)
                     || self.stubs.contains_key(name)
@@ -223,6 +227,9 @@ impl GraphBuilder<'_> {
                     && let Some(callback) = self.node_for_target(target)
                 {
                     self.graph.add_edge(CallEdge {
+                        conditions: call.conditions.clone(),
+                        bindings: Vec::new(),
+                        forwarded: Vec::new(),
                         from,
                         to: callback,
                         kind,
@@ -236,6 +243,9 @@ impl GraphBuilder<'_> {
             }
         }
         self.graph.add_edge(CallEdge {
+            conditions: call.conditions.clone(),
+            bindings: call.bindings.clone(),
+            forwarded: call.forwarded.clone(),
             from,
             to,
             kind,
@@ -384,4 +394,71 @@ fn edge_kind(operation: SemanticCallKind, target: CallableKind) -> Option<EdgeKi
         SemanticCallKind::MethodCall => EdgeKind::MethodCall,
         SemanticCallKind::SuperCall => EdgeKind::SuperCall,
     })
+}
+
+/// Add an explicitly modeled subtype only at an existing resolved read.
+/// Preserve the declared edge and its guards. A stale model must never
+/// silently change the results after a refactor or partial selection.
+pub(crate) fn apply_property_dispatch(
+    graph: &mut CallGraph,
+    syntax: &BTreeMap<Utf8PathBuf, FileSyntax>,
+    facts: &SemanticFacts,
+    rules: &BTreeSet<crate::types::PropertyDispatch>,
+) -> Result<(), crate::discovery::DiscoverError> {
+    use crate::discovery::DiscoverError;
+
+    let mut names = BTreeMap::<String, Vec<NodeId>>::new();
+    for (path, file) in syntax {
+        let Some(module) = facts.module_names.get(path) else {
+            continue;
+        };
+        for function in &file.functions {
+            if let Some(id) = graph.node_id(&definition_key(path, function)) {
+                let name = public_name(
+                    module,
+                    &function.qualified_name,
+                    Some(graph.nodes()[id.0].kind),
+                );
+                names.entry(name).or_default().push(id);
+            }
+        }
+    }
+    let resolve = |name: &str, getter: bool| {
+        if let Some([id]) = names.get(name).map(Vec::as_slice)
+            && (!getter || graph.nodes()[id.0].kind == CallableKind::Property)
+        {
+            return Ok(*id);
+        }
+        Err(DiscoverError::Config {
+            message: format!(
+                "property-dispatch cannot resolve a unique {} '{name}' in analyzed sources",
+                if getter { "getter" } else { "caller" }
+            ),
+        })
+    };
+    let mut extra = Vec::new();
+    for rule in rules {
+        let from = resolve(&rule.caller, false)?;
+        let declared = resolve(&rule.declared, true)?;
+        let to = resolve(&rule.implementation, true)?;
+        let start = extra.len();
+        for edge in graph.edges() {
+            if edge.from == from && edge.to == declared && edge.kind == EdgeKind::PropertyAccess {
+                extra.push(CallEdge { to, ..edge.clone() });
+            }
+        }
+        if extra.len() == start {
+            return Err(DiscoverError::Config {
+                message: format!(
+                    "property-dispatch found no read of '{}' in '{}'",
+                    rule.declared, rule.caller
+                ),
+            });
+        }
+    }
+    for edge in extra {
+        graph.add_edge(edge);
+    }
+    graph.finish_edges();
+    Ok(())
 }
