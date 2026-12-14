@@ -9,7 +9,7 @@ use crate::{
     graph::{BlockingStatus, CallEdge, CallGraph, CallableKind, EdgeKind},
     types::{
         BlockingDatabase, CallableParam, ExecutorWrapperConfig, FileKind, FileSyntax,
-        FunctionSyntax, SemanticCall, SemanticFacts, SemanticTarget, SourceLocation,
+        FunctionSyntax, SemanticCall, SemanticFacts, SemanticTarget,
     },
 };
 
@@ -22,27 +22,20 @@ pub fn build_call_graph(
     executor_wrappers: &BTreeMap<String, ExecutorWrapperConfig>,
 ) -> CallGraph {
     let mut builder = GraphBuilder::new(blocking_database, executor_wrappers);
-    builder.register_callable_nodes(syntax_by_path);
-    builder.stub_blocking_targets = stub_blocking_targets(syntax_by_path);
+    builder.register_callable_nodes(syntax_by_path, semantic_facts);
+    builder.stub_blocking_targets = stub_blocking_targets(syntax_by_path, semantic_facts);
     builder.apply_annotations(syntax_by_path, semantic_facts);
     builder.add_semantic_edges(semantic_facts);
+    builder.graph.finish_edges();
     builder.graph
 }
 
 struct GraphBuilder<'a> {
     graph: CallGraph,
-    definition_index: BTreeMap<String, String>,
     decorators_by_function: BTreeMap<String, BTreeSet<String>>,
     blocking_database: &'a BlockingDatabase,
     executor_wrappers: BTreeMap<String, ExecutorWrapperConfig>,
-    protected_ranges_by_function: BTreeMap<String, Vec<SourceRange>>,
     stub_blocking_targets: BTreeSet<String>,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct SourceRange {
-    start: u32,
-    end: u32,
 }
 
 impl<'a> GraphBuilder<'a> {
@@ -52,16 +45,18 @@ impl<'a> GraphBuilder<'a> {
     ) -> Self {
         Self {
             graph: CallGraph::default(),
-            definition_index: BTreeMap::new(),
             decorators_by_function: BTreeMap::new(),
             blocking_database,
             executor_wrappers: executor_wrappers.clone(),
-            protected_ranges_by_function: BTreeMap::new(),
             stub_blocking_targets: BTreeSet::new(),
         }
     }
 
-    fn register_callable_nodes(&mut self, syntax_by_path: &BTreeMap<Utf8PathBuf, FileSyntax>) {
+    fn register_callable_nodes(
+        &mut self,
+        syntax_by_path: &BTreeMap<Utf8PathBuf, FileSyntax>,
+        facts: &SemanticFacts,
+    ) {
         let mut functions = syntax_by_path
             .iter()
             .flat_map(|(path, syntax)| {
@@ -82,12 +77,17 @@ impl<'a> GraphBuilder<'a> {
         for (path, function) in functions {
             let kind = callable_kind(function);
             let identity = callable_identity(&path, &function.qualified_name);
-            let blocking_status = first_party_blocking_status(
-                &path,
-                &function.qualified_name,
-                self.blocking_database,
-            );
-            self.graph.add_node_with_identity(
+            let database_name = facts
+                .module_names
+                .get(&path)
+                .map(|module| format!("{module}.{}", function.qualified_name))
+                .filter(|name| self.blocking_database.matches_blocking_target(name));
+            let blocking_status = if database_name.is_some() {
+                BlockingStatus::KnownBlocking
+            } else {
+                BlockingStatus::Unknown
+            };
+            let id = self.graph.add_node_with_identity(
                 identity.clone(),
                 function.qualified_name.clone(),
                 kind,
@@ -95,13 +95,9 @@ impl<'a> GraphBuilder<'a> {
                 Some(function.location),
                 blocking_status,
             );
-            self.definition_index.insert(
-                format!("{path}:{}", function.qualified_name),
-                identity.clone(),
-            );
-            self.definition_index
-                .entry(format!("{path}:{}", function.name))
-                .or_insert_with(|| identity.clone());
+            if let Some(name) = database_name {
+                self.graph.set_database_name(id, name);
+            }
             self.decorators_by_function.insert(
                 identity,
                 function
@@ -145,27 +141,53 @@ impl<'a> GraphBuilder<'a> {
         let Some(enclosing_name) = call.enclosing_qualified_name.as_deref() else {
             return;
         };
-        let Some(enclosing) = self
-            .definition_index
-            .get(&callable_identity(path, enclosing_name))
-            .cloned()
-        else {
-            return;
-        };
+        let enclosing = callable_identity(path, enclosing_name);
         let Some(from) = self.graph.node_id(&enclosing) else {
             return;
         };
-        let protected = self.is_in_protected_range(&enclosing, call.location);
-
-        if let Some(wrapper_name) = self.executor_wrapper_name(call) {
-            self.add_executor_argument_edge(from, wrapper_name.as_str(), call);
-            self.add_protected_callable_argument_range(&enclosing, wrapper_name.as_str(), call);
+        if let Some((name, param)) = self.executor_wrapper(call) {
+            if let Some((_, target)) = call.arguments.iter().find(|(key, _)| *key == param)
+                && let Some(to) = self.node_for_target(target)
+            {
+                let via = self
+                    .graph
+                    .node_id(&name)
+                    .unwrap_or_else(|| self.ensure_external_node(&name, BlockingStatus::Unknown));
+                self.graph.add_edge(CallEdge {
+                    from,
+                    to,
+                    kind: EdgeKind::DirectCall,
+                    location: call.location,
+                    in_executor: true,
+                    via: Some(via),
+                    protected: true,
+                });
+            }
             return;
         }
 
         let Some(to) = self.node_for_target(&call.target) else {
             return;
         };
+        // A single-step forwarder invokes this particular argument. Attaching
+        // it globally to the forwarder would taint every other caller.
+        if self.graph.nodes()[to.0].blocking_status != BlockingStatus::KnownNonBlocking {
+            for (selector, target) in &call.arguments {
+                if call.invoked.contains(selector)
+                    && let Some(callback) = self.node_for_target(target)
+                {
+                    self.graph.add_edge(CallEdge {
+                        from,
+                        to: callback,
+                        kind: EdgeKind::DirectCall,
+                        location: call.location,
+                        in_executor: false,
+                        via: Some(to),
+                        protected: false,
+                    });
+                }
+            }
+        }
         let is_decorator = self.is_parsed_decorator(&enclosing, call.expression.as_str());
         let Some(kind) = edge_kind(call, self.graph.nodes()[to.0].kind, is_decorator) else {
             return;
@@ -176,106 +198,40 @@ impl<'a> GraphBuilder<'a> {
             to,
             kind,
             location: call.location,
-            in_executor: call.is_event_loop_run_in_executor,
+            in_executor: false,
             via: None,
-            protected,
+            protected: false,
         });
     }
 
-    fn add_executor_argument_edge(
-        &mut self,
-        from: crate::graph::NodeId,
-        wrapper_name: &str,
-        call: &SemanticCall,
-    ) {
-        let Some(callable_argument) = callable_argument(
-            call.expression.as_str(),
-            wrapper_name,
-            &self.executor_wrappers,
-        ) else {
-            return;
-        };
-        let target = SemanticTarget::ExternalQualifiedNames(BTreeSet::from([callable_argument]));
-        let Some(to) = self.node_for_target(&target) else {
-            return;
-        };
-        let via = self.ensure_external_node(wrapper_name, BlockingStatus::Unknown);
-        self.graph.add_edge(CallEdge {
-            from,
-            to,
-            kind: EdgeKind::DirectCall,
-            location: call.location,
-            in_executor: true,
-            via: Some(via),
-            protected: true,
-        });
-    }
-
-    fn executor_wrapper_name(&self, call: &SemanticCall) -> Option<String> {
-        if let SemanticTarget::ExternalQualifiedNames(names) = &call.target
-            && names.iter().any(|name| name == "asyncio.to_thread")
-        {
-            return Some("asyncio.to_thread".to_string());
+    fn executor_wrapper(&self, call: &SemanticCall) -> Option<(String, CallableParam)> {
+        if call.is_to_thread {
+            return Some(("asyncio.to_thread".into(), CallableParam::Position(0)));
         }
         if call.is_event_loop_run_in_executor {
-            let callee = call.expression.split_once('(')?.0.trim();
-            if callee == "asyncio.to_thread" || callee.ends_with(".run_in_executor") {
-                return Some(callee.to_string());
-            }
-            return Some("asyncio.to_thread".to_string());
+            return Some(("loop.run_in_executor".into(), CallableParam::Position(1)));
         }
+        let configured = |name: &str| {
+            self.executor_wrappers
+                .get(name)
+                .map(|wrapper| (name.to_owned(), wrapper.callable_param.clone()))
+        };
         match &call.target {
-            SemanticTarget::ExternalQualifiedNames(names) => names
-                .iter()
-                .find(|name| self.executor_wrappers.contains_key(name.as_str()))
-                .cloned(),
-            SemanticTarget::FirstPartyDefinition(definition) => self
-                .definition_index
-                .get(definition)
-                .filter(|qualified_name| {
-                    self.executor_wrappers.contains_key(qualified_name.as_str())
-                })
-                .cloned(),
+            SemanticTarget::ExternalQualifiedNames(names) => {
+                names.iter().find_map(|name| configured(name))
+            }
+            SemanticTarget::FirstPartyDefinition(key) => configured(key).or_else(|| {
+                let module = call.module_name.as_ref()?;
+                let node = self.graph.node(key)?;
+                configured(&format!("{module}.{}", node.qualified_name))
+            }),
             SemanticTarget::Unknown => None,
         }
     }
 
-    fn add_protected_callable_argument_range(
-        &mut self,
-        enclosing: &str,
-        wrapper_name: &str,
-        call: &SemanticCall,
-    ) {
-        let Some(range) = callable_argument_range(
-            call.expression.as_str(),
-            call.location.start,
-            wrapper_name,
-            &self.executor_wrappers,
-        ) else {
-            return;
-        };
-        self.protected_ranges_by_function
-            .entry(enclosing.to_owned())
-            .or_default()
-            .push(range);
-    }
-
-    fn is_in_protected_range(&self, enclosing: &str, location: SourceLocation) -> bool {
-        self.protected_ranges_by_function
-            .get(enclosing)
-            .is_some_and(|ranges| {
-                ranges
-                    .iter()
-                    .any(|range| location.start >= range.start && location.end <= range.end)
-            })
-    }
-
     fn node_for_target(&mut self, target: &SemanticTarget) -> Option<crate::graph::NodeId> {
         match target {
-            SemanticTarget::FirstPartyDefinition(definition) => self
-                .definition_index
-                .get(definition)
-                .and_then(|qualified_name| self.graph.node_id(qualified_name)),
+            SemanticTarget::FirstPartyDefinition(definition) => self.graph.node_id(definition),
             SemanticTarget::ExternalQualifiedNames(names) => self.external_node_for_aliases(names),
             SemanticTarget::Unknown => None,
         }
@@ -328,13 +284,16 @@ fn callable_identity(path: &camino::Utf8Path, qualified_name: &str) -> String {
     format!("{path}:{qualified_name}")
 }
 
-fn stub_blocking_targets(syntax_by_path: &BTreeMap<Utf8PathBuf, FileSyntax>) -> BTreeSet<String> {
+fn stub_blocking_targets(
+    syntax_by_path: &BTreeMap<Utf8PathBuf, FileSyntax>,
+    facts: &SemanticFacts,
+) -> BTreeSet<String> {
     let mut targets = BTreeSet::new();
     for (path, syntax) in syntax_by_path {
         if syntax.kind != FileKind::Stub {
             continue;
         }
-        let Some(module) = path.file_stem() else {
+        let Some(module) = facts.module_names.get(path) else {
             continue;
         };
         for function in &syntax.functions {
@@ -347,25 +306,6 @@ fn stub_blocking_targets(syntax_by_path: &BTreeMap<Utf8PathBuf, FileSyntax>) -> 
         }
     }
     targets
-}
-
-fn first_party_blocking_status(
-    path: &Utf8PathBuf,
-    qualified_name: &str,
-    blocking_database: &BlockingDatabase,
-) -> BlockingStatus {
-    let stem = path.with_extension("");
-    let module = stem
-        .file_name()
-        .map_or_else(String::new, std::string::ToString::to_string);
-    let module_name = format!("{module}.{qualified_name}");
-    if blocking_database.matches_blocking_target(qualified_name)
-        || blocking_database.matches_blocking_target(&module_name)
-    {
-        BlockingStatus::KnownBlocking
-    } else {
-        BlockingStatus::Unknown
-    }
 }
 
 fn callable_kind(function: &FunctionSyntax) -> CallableKind {
@@ -413,6 +353,9 @@ fn edge_kind(
     if matches!(target_kind, CallableKind::Property) {
         return Some(EdgeKind::PropertyAccess);
     }
+    if call.attribute_read {
+        return None;
+    }
     if is_decorator {
         return Some(EdgeKind::DecoratorCall);
     }
@@ -433,206 +376,4 @@ fn edge_kind(
     } else {
         Some(EdgeKind::DirectCall)
     }
-}
-
-fn callable_argument(
-    expression: &str,
-    wrapper_name: &str,
-    executor_wrappers: &BTreeMap<String, ExecutorWrapperConfig>,
-) -> Option<String> {
-    let (callee, args) = expression.trim().split_once('(')?;
-    if callee.trim() != callable_display_name(wrapper_name) {
-        return None;
-    }
-    let args = args.strip_suffix(')')?;
-    let arguments = split_arguments(args);
-    let argument = if wrapper_name == "asyncio.to_thread" {
-        arguments.first()?.as_str()
-    } else if wrapper_name.ends_with(".run_in_executor") {
-        arguments.get(1)?.as_str()
-    } else {
-        let wrapper = executor_wrappers.get(wrapper_name)?;
-        match &wrapper.callable_param {
-            CallableParam::Position(index) => {
-                arguments.get(usize::try_from(*index).ok()?)?.as_str()
-            }
-            CallableParam::Keyword(keyword) => {
-                arguments
-                    .iter()
-                    .find_map(|argument| {
-                        argument
-                            .split_once('=')
-                            .filter(|(name, _)| name.trim() == keyword)
-                    })?
-                    .1
-            }
-        }
-    };
-    let argument = argument.trim();
-    if argument.is_empty() || argument.contains('(') {
-        None
-    } else {
-        Some(argument.to_string())
-    }
-}
-
-fn callable_argument_range(
-    expression: &str,
-    expression_start: u32,
-    wrapper_name: &str,
-    executor_wrappers: &BTreeMap<String, ExecutorWrapperConfig>,
-) -> Option<SourceRange> {
-    let (callee, args) = expression.trim().split_once('(')?;
-    if callee.trim() != callable_display_name(wrapper_name) {
-        return None;
-    }
-    let args = args.strip_suffix(')')?;
-    let argument_index = if wrapper_name == "asyncio.to_thread" {
-        0
-    } else if wrapper_name.ends_with(".run_in_executor") {
-        1
-    } else {
-        match &executor_wrappers.get(wrapper_name)?.callable_param {
-            CallableParam::Position(index) => usize::try_from(*index).ok()?,
-            CallableParam::Keyword(keyword) => {
-                return keyword_argument_range(expression, expression_start, args, keyword);
-            }
-        }
-    };
-    positional_argument_range(expression, expression_start, args, argument_index)
-}
-
-fn callable_display_name(name: &str) -> &str {
-    name.rsplit_once(':').map_or(name, |(_, display)| display)
-}
-
-fn positional_argument_range(
-    expression: &str,
-    expression_start: u32,
-    args: &str,
-    argument_index: usize,
-) -> Option<SourceRange> {
-    argument_ranges(expression, expression_start, args)
-        .into_iter()
-        .nth(argument_index)
-        .map(|(_, range)| range)
-}
-
-fn keyword_argument_range(
-    expression: &str,
-    expression_start: u32,
-    args: &str,
-    keyword: &str,
-) -> Option<SourceRange> {
-    argument_ranges(expression, expression_start, args)
-        .into_iter()
-        .find_map(|(argument, range)| {
-            let (name, value) = argument.split_once('=')?;
-            if name.trim() != keyword {
-                return None;
-            }
-            let value_offset = argument.len() - value.trim_start().len();
-            let value_offset = u32::try_from(value_offset).ok()?;
-            Some(SourceRange {
-                start: range.start.checked_add(value_offset)?,
-                end: range.end,
-            })
-        })
-}
-
-fn argument_ranges(
-    expression: &str,
-    expression_start: u32,
-    args: &str,
-) -> Vec<(String, SourceRange)> {
-    let Some(args_start) = expression.find('(').map(|index| index + 1) else {
-        return Vec::new();
-    };
-    let mut ranges = Vec::new();
-    let mut depth = 0_u32;
-    let mut start = 0_usize;
-    for (index, ch) in args.char_indices() {
-        match ch {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                push_argument_range(
-                    &mut ranges,
-                    expression_start,
-                    args_start,
-                    args,
-                    start,
-                    index,
-                );
-                start = index + 1;
-            }
-            _ => {}
-        }
-    }
-    if start < args.len() {
-        push_argument_range(
-            &mut ranges,
-            expression_start,
-            args_start,
-            args,
-            start,
-            args.len(),
-        );
-    }
-    ranges
-}
-
-fn push_argument_range(
-    ranges: &mut Vec<(String, SourceRange)>,
-    expression_start: u32,
-    args_start: usize,
-    args: &str,
-    start: usize,
-    end: usize,
-) {
-    let raw = &args[start..end];
-    let leading = raw.len() - raw.trim_start().len();
-    let trailing = raw.trim_end().len();
-    let trimmed_start = start + leading;
-    let trimmed_end = start + trailing;
-    if trimmed_start >= trimmed_end {
-        return;
-    }
-    let Some(relative_start) = u32::try_from(args_start + trimmed_start).ok() else {
-        return;
-    };
-    let Some(relative_end) = u32::try_from(args_start + trimmed_end).ok() else {
-        return;
-    };
-    let Some(start) = expression_start.checked_add(relative_start) else {
-        return;
-    };
-    let Some(end) = expression_start.checked_add(relative_end) else {
-        return;
-    };
-    ranges.push((
-        args[trimmed_start..trimmed_end].to_string(),
-        SourceRange { start, end },
-    ));
-}
-
-fn split_arguments(args: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut depth = 0_u32;
-    let mut start = 0_usize;
-    for (index, ch) in args.char_indices() {
-        match ch {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                parts.push(args[start..index].trim().to_string());
-                start = index + 1;
-            }
-            _ => {}
-        }
-    }
-    if start < args.len() {
-        parts.push(args[start..].trim().to_string());
-    }
-    parts
 }

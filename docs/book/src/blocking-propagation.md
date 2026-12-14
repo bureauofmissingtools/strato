@@ -168,33 +168,10 @@ FUNCTION derive_primary_location(chain: &BlockingReason, strategy: InterventionS
 
 **For `first-party-deepest`**: Walk the chain from the blocking end backward; the deepest first-party link's `call_site_location` is the primary location. In A2 (`handler → helper → time.sleep`), the deepest first-party is `helper` calling `time.sleep` at `helper.py:5`, so primary location = line 5 (the `time.sleep(1)` call site inside `helper`).
 
-**Multiple call sites between same nodes**: When function A calls function B at multiple locations, `BlockingReason` stores the **first** (smallest line, then column) call site. This is deterministic and ensures consistent output across runs.
+**Path selection**. Tarjan visits the graph of edges that transmit blocking, processing sink components first. A component is blocking when it contains a known blocker or reaches a blocking component. Protected edges and calls through a known non-blocking boundary do not transmit blocking.
 
-**Blocking path selection rules**: The path is computed via BFS from the newly-blocked function toward any `KnownBlocking` callee, selecting the **shortest path**. If multiple shortest paths exist, prefer the path whose root cause has the lexicographically smallest `qualified_name`:
-
-```
-FUNCTION select_blocking_reason(func, graph) -> BlockingReason:
-  all_paths = find_all_paths_to_blocking_roots(func, graph)
-
-  // Sort by: (path_length ASC, root_cause.qualified_name ASC)
-  all_paths.sort_by(|a, b|
-    a.len().cmp(&b.len())
-      .then(a.root_cause.qualified_name.cmp(&b.root_cause.qualified_name))
-  )
-
-  RETURN all_paths[0]  // Shortest path, lexicographically first root on ties
-```
+The reporter needs a separate explanation for each reachable terminal call site. For each outer async component, a breadth-first traversal seeds its async members together and records one predecessor per visited node. Stable edge order breaks ties. Two paths that rejoin before the same blocking call yield one explanation. Two distinct calls to the same blocking function remain separate findings. An internal edge in a recursive async component cannot suppress its only finding.
 
 ### Complexity Analysis
 
-| Step | Algorithm | Complexity |
-|------|-----------|------------|
-| SCC decomposition | Tarjan's | O(V + E) |
-| Condensation | Graph contraction | O(V + E) |
-| Topological sort | Kahn's/DFS | O(V + E) |
-| Propagation | Single pass over DAG | O(V + E) |
-| **Total** | **Single pass** | **O(V + E)** |
-
-Where V = number of functions, E = number of call edges.
-
-**This is linear time.** There is no iterative fixpoint – the SCC decomposition eliminates cycles, and the topological ordering ensures each node is processed exactly once. This is critical for performance on large codebases.
+Tarjan reachability takes O(V + E) on the prepared adjacency lists. Sorting and ordered collections add bookkeeping costs. For A reporting components, the explanation traversals cost at most O(A × (V + E)) plus the length of reconstructed chains. No step needs to enumerate every possible path through a branching graph.

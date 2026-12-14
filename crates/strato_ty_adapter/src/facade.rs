@@ -10,11 +10,13 @@ use crate::targets::{
     DunderOperation, FileId, FileInfo, ResolvedTarget, SourceLocation,
 };
 
+use crate::targets::CallableParam;
 use ruff_db::files::File;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_db::source::source_text;
 use ruff_python_ast as ast;
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
+use ruff_python_ast::visitor::source_order::{walk_expr, walk_stmt};
 use ruff_python_ast::{AnyNodeRef, Expr, Stmt};
 use ruff_text_size::Ranged;
 use thiserror::Error;
@@ -24,6 +26,7 @@ use ty_python_semantic::types::ide_support::{
     ImportAliasResolution, ResolvedDefinition, definitions_for_attribute, definitions_for_bin_op,
     definitions_for_name, definitions_for_unary_op,
 };
+use ty_python_semantic::{Db as _, types::TypeDefinition};
 use ty_python_semantic::{HasType, SemanticModel};
 
 /// Recoverable facade result.
@@ -52,7 +55,7 @@ pub struct StratoTyFacade {
     project: StratoProject,
 }
 
-/// Backwards-compatible alias for the scaffold name used before Task 5.
+/// Compatibility alias for the original adapter name.
 pub type TyFacade = StratoTyFacade;
 
 impl StratoTyFacade {
@@ -79,7 +82,7 @@ impl StratoTyFacade {
         let Some(file) = self.project.project_file(file) else {
             return Err(FacadeError::UnknownFile(file));
         };
-        recover(|| Some(parsed_module(self.project.db(), file.raw).load(self.project.db())))
+        recover(|| Some(self.load_module(file.raw)))
     }
 
     /// Returns normalized callable declarations in a file.
@@ -88,7 +91,7 @@ impl StratoTyFacade {
             return Err(FacadeError::UnknownFile(file));
         };
         recover(|| {
-            let module = parsed_module(self.project.db(), project_file.raw).load(self.project.db());
+            let module = self.load_module(project_file.raw);
             let mut visitor = CallableCollector {
                 db: self.project.db(),
                 file: project_file.raw,
@@ -113,11 +116,11 @@ impl StratoTyFacade {
             return Err(FacadeError::UnknownFile(file));
         };
         recover(|| {
-            let parsed = parsed_module(self.project.db(), project_file.raw).load(self.project.db());
+            let parsed = self.load_module(project_file.raw);
             let source = source_text(self.project.db(), project_file.raw);
-            let file_info = self.file_info(file).expect("file id was checked");
+            let file_info = self.project.file_info(file).expect("file id was checked");
             let mut collector = SyntaxCollector::new(source.as_str(), file_info.is_stub());
-            collector.visit_suite(parsed.suite(), None);
+            collector.visit_body(parsed.suite());
             collector.finish(&file_info)
         })
     }
@@ -128,7 +131,7 @@ impl StratoTyFacade {
             return Err(FacadeError::UnknownFile(file));
         };
         recover(|| {
-            let parsed = parsed_module(self.project.db(), project_file.raw).load(self.project.db());
+            let parsed = self.load_module(project_file.raw);
             parsed
                 .errors()
                 .iter()
@@ -143,24 +146,38 @@ impl StratoTyFacade {
             return Err(FacadeError::UnknownFile(file));
         };
         recover(|| {
-            let parsed = parsed_module(self.project.db(), project_file.raw).load(self.project.db());
+            let parsed = self.load_module(project_file.raw);
             let source = source_text(self.project.db(), project_file.raw);
-            let file_info = self.file_info(file).expect("file id was checked");
-            let path = project_file.raw.path(self.project.db()).to_string();
-            let mut collector = SemanticCollector::new(
-                self,
-                file,
-                path.as_str(),
-                source.as_str(),
-                file_info.is_stub(),
-            );
-            collector.visit_suite(parsed.suite(), None);
+            let file_info = self.project.file_info(file).expect("file id was checked");
+            let db = self.project.db();
+            let program = db.program_file(project_file.raw);
+            let model = SemanticModel::new(db, program);
+            let mut collector = SemanticCollector {
+                facade: self,
+                model: &model,
+                source: source.as_str(),
+                is_stub: file_info.is_stub(),
+                scope: None,
+                calls: Vec::new(),
+                unresolved_imports: BTreeSet::new(),
+                bindings: BTreeMap::new(),
+                deferred: Vec::new(),
+            };
+            collector.visit_body(parsed.suite());
+            collector.finish();
             AdapterFileSemantics {
                 file,
+                module_name: module_name(db, program),
                 path: file_info.path().to_path_buf(),
                 calls: collector.calls,
+                unresolved_imports: collector.unresolved_imports,
             }
         })
+    }
+
+    fn load_module(&self, file: File) -> ParsedModuleRef {
+        let db = self.project.db();
+        parsed_module(db, db.program_file(file).python_file(db)).load(db)
     }
 
     /// Resolves a call target using vendored ty facts where they are publicly exposed.
@@ -178,19 +195,7 @@ impl StratoTyFacade {
         file: FileId,
         expr: &Expr,
     ) -> FacadeResult<ResolvedTarget> {
-        self.with_model(file, |facade, model| match expr {
-            Expr::Name(name) => facade.definitions_to_target(definitions_for_name(
-                model,
-                name.id.as_str(),
-                name.into(),
-                ImportAliasResolution::ResolveAliases,
-            )),
-            Expr::Attribute(attribute) => Self::module_attribute_external_target(model, attribute)
-                .unwrap_or_else(|| {
-                    facade.definitions_to_target(definitions_for_attribute(model, attribute))
-                }),
-            _ => ResolvedTarget::Unknown,
-        })
+        self.with_model(file, |facade, model| facade.reference(model, expr))
     }
 
     /// Resolves an attribute target using vendored ty attribute definition facts.
@@ -200,7 +205,7 @@ impl StratoTyFacade {
         attr: &ast::ExprAttribute,
     ) -> FacadeResult<ResolvedTarget> {
         self.with_model(file, |facade, model| {
-            facade.definitions_to_target(definitions_for_attribute(model, attr))
+            facade.target_for_definitions(definitions_for_attribute(model, attr))
         })
     }
 
@@ -219,14 +224,23 @@ impl StratoTyFacade {
         file: FileId,
         operation: DunderOperation<'_>,
     ) -> FacadeResult<Vec<ResolvedTarget>> {
-        self.with_model(file, |facade, model| match operation {
-            DunderOperation::Binary(binary) => definitions_for_bin_op(model, binary)
-                .map(|(definitions, _)| facade.definitions_to_targets(definitions))
-                .unwrap_or_default(),
-            DunderOperation::Unary(unary) => definitions_for_unary_op(model, unary)
-                .map(|(definitions, _)| facade.definitions_to_targets(definitions))
-                .unwrap_or_default(),
-        })
+        self.with_model(file, |facade, model| facade.dunder(model, operation))
+    }
+
+    fn dunder(
+        &self,
+        model: &SemanticModel<'_>,
+        operation: DunderOperation<'_>,
+    ) -> Vec<ResolvedTarget> {
+        let definitions = match operation {
+            DunderOperation::Binary(binary) => definitions_for_bin_op(model, binary),
+            DunderOperation::Unary(unary) => definitions_for_unary_op(model, unary),
+        };
+        definitions
+            .map(|(defs, _)| self.target_for_definitions(defs))
+            .filter(|target| !target.is_unknown())
+            .into_iter()
+            .collect()
     }
 
     /// Returns true only when vendored ty can identify the call as event-loop `run_in_executor`.
@@ -235,11 +249,8 @@ impl StratoTyFacade {
         file: FileId,
         call: &ast::ExprCall,
     ) -> FacadeResult<bool> {
-        let Some(_) = self.project.project_file(file) else {
-            return Err(FacadeError::UnknownFile(file));
-        };
-        let _ = call;
-        Ok(false)
+        self.resolve_call_target(file, call)
+            .map(|target| is_executor(&target))
     }
 
     fn with_model<T>(
@@ -251,104 +262,258 @@ impl StratoTyFacade {
             return Err(FacadeError::UnknownFile(file));
         };
         recover(|| {
-            let model = SemanticModel::new(self.project.db(), project_file.raw);
+            let model = SemanticModel::new(
+                self.project.db(),
+                self.project.db().program_file(project_file.raw),
+            );
             query(self, &model)
         })
     }
 
-    fn file_info(&self, file: FileId) -> Option<FileInfo> {
-        self.files().into_iter().find(|info| info.id() == file)
-    }
-
-    fn module_attribute_external_target(
-        model: &SemanticModel<'_>,
-        attribute: &ast::ExprAttribute,
-    ) -> Option<ResolvedTarget> {
-        let lhs_ty = attribute.value.inferred_type(model)?;
-        let names = module_names(model.db(), lhs_ty)
-            .map(|module| format!("{module}.{attr}", attr = attribute.attr.as_str()))
-            .collect::<BTreeSet<_>>();
-        (!names.is_empty()).then_some(ResolvedTarget::ExternalQualifiedNames(names))
-    }
-
-    fn definitions_to_targets(
-        &self,
-        definitions: Vec<ResolvedDefinition<'_>>,
-    ) -> Vec<ResolvedTarget> {
-        definitions
-            .into_iter()
-            .map(|definition| self.resolved_definition_to_target(&definition))
-            .collect()
-    }
-
-    fn definitions_to_target(&self, definitions: Vec<ResolvedDefinition<'_>>) -> ResolvedTarget {
-        let mut targets = self.definitions_to_targets(definitions);
-        match targets.len() {
-            0 => ResolvedTarget::Unknown,
-            1 => targets.pop().expect("length checked"),
-            _ => {
-                let names = targets
-                    .into_iter()
-                    .filter_map(|target| match target {
-                        ResolvedTarget::FirstPartyDefinition(definition) => {
-                            Some(definition.as_str().to_owned())
-                        }
-                        ResolvedTarget::ExternalQualifiedNames(names) => {
-                            Some(names.into_iter().collect::<Vec<_>>().join("|"))
-                        }
-                        ResolvedTarget::Unknown => None,
-                    })
-                    .collect::<BTreeSet<_>>();
-                if names.is_empty() {
-                    ResolvedTarget::Unknown
-                } else {
-                    ResolvedTarget::ExternalQualifiedNames(names)
-                }
+    fn reference(&self, model: &SemanticModel<'_>, expr: &Expr) -> ResolvedTarget {
+        let db = model.db();
+        let mut resolved = match expr {
+            Expr::Name(name) => self.target_for_definitions(definitions_for_name(
+                model,
+                name.id.as_str(),
+                name.into(),
+                ImportAliasResolution::ResolveAliases,
+            )),
+            Expr::Attribute(attr) => {
+                self.target_for_definitions(definitions_for_attribute(model, attr))
+            }
+            _ => ResolvedTarget::Unknown,
+        };
+        if matches!(resolved, ResolvedTarget::FirstPartyDefinition(_)) {
+            return resolved;
+        }
+        if resolved.is_unknown()
+            && let Some(ty) = expr.inferred_type(model)
+        {
+            if let Some(TypeDefinition::Function(def)) =
+                ty.definition(db, &model.program_environment())
+            {
+                resolved = self.definition_target(def);
+            } else if matches!(ty, Type::NominalInstance(_)) {
+                resolved = self.member(model, ty, "__call__");
             }
         }
-    }
-
-    fn resolved_definition_to_target(&self, definition: &ResolvedDefinition<'_>) -> ResolvedTarget {
-        match definition {
-            ResolvedDefinition::Definition(definition) => self.definition_to_target(*definition),
-            ResolvedDefinition::Module(file) => self.file_to_external_target(*file),
-            ResolvedDefinition::FileWithRange(range) => self.file_to_external_target(range.file()),
+        if matches!(resolved, ResolvedTarget::FirstPartyDefinition(_)) {
+            return resolved;
         }
+        // Public import identities take precedence over implementation detail
+        // re-exports. For instance methods prefer the actual receiver type.
+        if let Some(public) = imported_symbol(model, expr, false) {
+            return external(public);
+        }
+        // Re-exported constructors may expose a class through a different
+        // module than the one defining its methods. Preserve both identities.
+        if expr.is_attribute_expr()
+            && let Some(alias) = imported_symbol(model, expr, true)
+        {
+            if let ResolvedTarget::ExternalQualifiedNames(names) = &mut resolved {
+                names.insert(alias);
+            } else {
+                return external(alias);
+            }
+        }
+        resolved
     }
 
-    fn definition_to_target(&self, definition: Definition<'_>) -> ResolvedTarget {
-        let db = self.project.db();
+    fn member(&self, model: &SemanticModel<'_>, ty: Type<'_>, name: &str) -> ResolvedTarget {
+        let db = model.db();
+        let env = model.program_environment();
         if !matches!(
-            definition.kind(db),
-            DefinitionKind::Function(_)
-                | DefinitionKind::Class(_)
-                | DefinitionKind::Import(_)
-                | DefinitionKind::ImportFrom(_)
-                | DefinitionKind::ImportFromSubmodule(_)
-                | DefinitionKind::StarImport(_)
+            ty,
+            Type::NominalInstance(_) | Type::ClassLiteral(_) | Type::GenericAlias(_)
         ) {
             return ResolvedTarget::Unknown;
         }
-        let file = definition.file(db);
-        let name = definition
-            .name(db)
-            .unwrap_or_else(|| "<anonymous>".to_owned());
-        let path = file.path(db).to_string();
-        let key = DefinitionKey::new(format!("{path}:{name}"));
-        if self.project.contains_raw_file(file) {
-            ResolvedTarget::FirstPartyDefinition(key)
-        } else {
-            ResolvedTarget::ExternalQualifiedNames(BTreeSet::from([key.as_str().to_owned()]))
+        let Some(TypeDefinition::StaticClass(def)) = ty.definition(db, &env) else {
+            return ResolvedTarget::Unknown;
+        };
+        if !self.project.contains_raw_file(def.file(db)) {
+            return ResolvedTarget::Unknown;
+        }
+        if let Some(TypeDefinition::Function(method)) =
+            ty_python_semantic::types::list_members::all_members(db, &env, ty)
+                .into_iter()
+                .find(|member| member.name.as_str() == name)
+                .and_then(|member| member.ty.definition(db, &env))
+        {
+            return self.definition_target(method);
+        }
+        // Descriptor access exposes the return type. Inspect only the exact
+        // class selected by ty, never an unrelated same-named declaration.
+        let DefinitionKind::Class(class) = def.kind(db) else {
+            return ResolvedTarget::Unknown;
+        };
+        let module = self.load_module(def.file(db));
+        if class
+            .node(&module)
+            .body
+            .iter()
+            .any(|s| matches!(s,Stmt::FunctionDef(f) if f.name.as_str()==name))
+        {
+            return self.qualified_target(def, &format!("{}.{name}", qualified_name(db, def)));
+        }
+        ResolvedTarget::Unknown
+    }
+
+    fn target_for_definitions(&self, definitions: Vec<ResolvedDefinition<'_>>) -> ResolvedTarget {
+        let mut target = None;
+        for def in definitions {
+            let ResolvedDefinition::Definition(def) = def else {
+                return ResolvedTarget::Unknown;
+            };
+            let candidate = self.definition_target(def);
+            if target.as_ref().is_some_and(|prev| *prev != candidate) {
+                return ResolvedTarget::Unknown;
+            }
+            target = Some(candidate);
+        }
+        target.unwrap_or(ResolvedTarget::Unknown)
+    }
+
+    fn definition_target(&self, definition: Definition<'_>) -> ResolvedTarget {
+        let db = self.project.db();
+        match definition.kind(db) {
+            DefinitionKind::Function(_) => {
+                self.qualified_target(definition, &qualified_name(db, definition))
+            }
+            DefinitionKind::Class(_) if !self.project.contains_raw_file(definition.file(db)) => {
+                self.qualified_target(definition, &qualified_name(db, definition))
+            }
+            DefinitionKind::Class(class) if self.project.contains_raw_file(definition.file(db)) => {
+                let module = self.load_module(definition.file(db));
+                if class
+                    .node(&module)
+                    .body
+                    .iter()
+                    .any(|s| matches!(s,Stmt::FunctionDef(f) if f.name.as_str()=="__init__"))
+                {
+                    self.qualified_target(
+                        definition,
+                        &format!("{}.__init__", qualified_name(db, definition)),
+                    )
+                } else {
+                    ResolvedTarget::Unknown
+                }
+            }
+            _ => ResolvedTarget::Unknown,
         }
     }
 
-    fn file_to_external_target(&self, file: File) -> ResolvedTarget {
-        ResolvedTarget::ExternalQualifiedNames(BTreeSet::from([file
-            .path(self.project.db())
-            .to_string()]))
+    fn qualified_target(&self, definition: Definition<'_>, name: &str) -> ResolvedTarget {
+        let db = self.project.db();
+        let file = definition.file(db);
+        if self.project.contains_raw_file(file) && !file.is_stub(db) {
+            ResolvedTarget::new(DefinitionKey::new(format!("{}:{name}", file.path(db))))
+        } else {
+            module_name(db, definition.program_file(db)).map_or(ResolvedTarget::Unknown, |module| {
+                external(format!("{module}.{name}"))
+            })
+        }
     }
 }
 
+fn qualified_name<'db>(db: &'db dyn ty_python_semantic::Db, def: Definition<'db>) -> String {
+    use ty_python_core::scope::ScopeKind;
+    let mut parts = vec![def.name(db).unwrap_or_default()];
+    let mut scope = def.scope(db);
+    let parsed = parsed_module(db, def.python_file(db)).load(db);
+    while let Some(parent) = scope.scope(db).parent() {
+        if matches!(
+            scope.scope(db).kind(),
+            ScopeKind::Class | ScopeKind::Function
+        ) {
+            parts.push(scope.name(db, &parsed).to_owned());
+        }
+        scope = parent.to_scope_id(db, def.program_file(db));
+    }
+    parts.reverse();
+    parts.join(".")
+}
+
+fn module_name<'db>(
+    db: &'db dyn ty_python_semantic::Db,
+    file: ty_python_core::ProgramFile<'db>,
+) -> Option<String> {
+    ty_module_resolver::file_to_module(db, file.resolver_file(db))
+        .map(|module| module.name(db).to_string())
+}
+
+fn external(name: String) -> ResolvedTarget {
+    ResolvedTarget::ExternalQualifiedNames(BTreeSet::from([name]))
+}
+
+fn is_executor(target: &ResolvedTarget) -> bool {
+    let ResolvedTarget::ExternalQualifiedNames(names) = target else {
+        return false;
+    };
+    names.iter().any(|name| {
+        matches!(
+            name.as_str(),
+            "asyncio.events.AbstractEventLoop.run_in_executor"
+                | "asyncio.base_events.BaseEventLoop.run_in_executor"
+                | "asyncio.AbstractEventLoop.run_in_executor"
+                | "asyncio.BaseEventLoop.run_in_executor"
+        )
+    })
+}
+
+fn imported_symbol(model: &SemanticModel<'_>, expr: &Expr, allow_instance: bool) -> Option<String> {
+    let db = model.db();
+    match expr {
+        Expr::Call(constructor) if allow_instance => {
+            imported_symbol(model, &constructor.func, false)
+        }
+        Expr::Attribute(attr) => {
+            let prefix = if let Some(Type::ModuleLiteral(module)) = attr.value.inferred_type(model)
+            {
+                let module = module.module(db);
+                module.name(db).to_string()
+            } else {
+                imported_symbol(model, &attr.value, allow_instance)?
+            };
+            Some(format!("{prefix}.{}", attr.attr))
+        }
+        Expr::Name(name) => {
+            let reaching = model.reaching_definitions(name)?;
+            let [def] = reaching.definitions() else {
+                return None;
+            };
+            let parsed = parsed_module(db, def.python_file(db)).load(db);
+            match def.kind(db) {
+                DefinitionKind::Assignment(assignment)
+                    if allow_instance && def.file(db) == model.file() =>
+                {
+                    let Expr::Call(constructor) = assignment.value(&parsed) else {
+                        return None;
+                    };
+                    imported_symbol(model, &constructor.func, false)
+                }
+                DefinitionKind::Import(import) => {
+                    let alias = import.alias(&parsed);
+                    Some(if alias.asname.is_some() {
+                        alias.name.to_string()
+                    } else {
+                        name.id.to_string()
+                    })
+                }
+                DefinitionKind::ImportFrom(import) if import.import(&parsed).level == 0 => {
+                    Some(format!(
+                        "{}.{}",
+                        import.import(&parsed).module.as_ref()?,
+                        import.alias(&parsed).name
+                    ))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
 fn recover<T>(query: impl FnOnce() -> T) -> FacadeResult<T> {
     catch_unwind(AssertUnwindSafe(query)).map_err(|payload| {
         let message = payload.downcast_ref::<&str>().map_or_else(
@@ -357,24 +522,6 @@ fn recover<T>(query: impl FnOnce() -> T) -> FacadeResult<T> {
         );
         FacadeError::VendoredPanic(message)
     })
-}
-
-fn module_names<'db>(
-    db: &'db dyn ty_python_semantic::Db,
-    ty: Type<'db>,
-) -> Box<dyn Iterator<Item = String> + 'db> {
-    match ty {
-        Type::ModuleLiteral(module_literal) => Box::new(std::iter::once(
-            module_literal.module(db).name(db).to_string(),
-        )),
-        Type::Union(union) => Box::new(
-            union
-                .elements(db)
-                .iter()
-                .flat_map(move |ty| module_names(db, *ty)),
-        ),
-        _ => Box::new(std::iter::empty()),
-    }
 }
 
 struct CallableCollector<'db> {
@@ -398,128 +545,37 @@ impl<'a> SourceOrderVisitor<'a> for CallableCollector<'_> {
     }
 }
 
-struct SyntaxCollector<'source> {
-    source: &'source str,
+struct SyntaxCollector<'s> {
+    source: &'s str,
     is_stub: bool,
+    scope: Option<String>,
     functions: Vec<AdapterFunctionSyntax>,
     classes: Vec<AdapterClassSyntax>,
     imports: Vec<AdapterImportSyntax>,
     call_sites: Vec<AdapterCallSiteSyntax>,
 }
 
-impl<'source> SyntaxCollector<'source> {
-    fn new(source: &'source str, is_stub: bool) -> Self {
+impl<'s> SyntaxCollector<'s> {
+    fn new(source: &'s str, is_stub: bool) -> Self {
         Self {
             source,
             is_stub,
-            functions: Vec::new(),
-            classes: Vec::new(),
-            imports: Vec::new(),
-            call_sites: Vec::new(),
+            scope: None,
+            functions: vec![],
+            classes: vec![],
+            imports: vec![],
+            call_sites: vec![],
         }
     }
-
-    fn visit_suite(&mut self, suite: &[Stmt], scope: Option<&str>) {
-        for statement in suite {
-            self.visit_statement(statement, scope);
-        }
-    }
-
-    fn visit_statement(&mut self, statement: &Stmt, scope: Option<&str>) {
-        match statement {
-            Stmt::FunctionDef(function) => {
-                let qualified_name = qualify(scope, function.name.as_str());
-                self.functions.push(AdapterFunctionSyntax {
-                    name: function.name.as_str().to_owned(),
-                    qualified_name: qualified_name.clone(),
-                    is_async: function.is_async,
-                    decorators: decorators(self.source, &function.decorator_list),
-                    location: SourceLocation::from_range(function.name.range()),
-                });
-                if !self.is_stub {
-                    self.collect_calls(&function.body, Some(&qualified_name));
-                    self.visit_suite(&function.body, Some(&qualified_name));
-                }
-            }
-            Stmt::ClassDef(class) => {
-                let qualified_name = qualify(scope, class.name.as_str());
-                let bases = class
-                    .arguments
-                    .as_ref()
-                    .map(|arguments| {
-                        arguments
-                            .args
-                            .iter()
-                            .map(|base| snippet(self.source, base.range()))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                self.classes.push(AdapterClassSyntax {
-                    name: class.name.as_str().to_owned(),
-                    qualified_name: qualified_name.clone(),
-                    bases,
-                    decorators: decorators(self.source, &class.decorator_list),
-                    location: SourceLocation::from_range(class.range()),
-                });
-                self.visit_suite(&class.body, Some(&qualified_name));
-            }
-            Stmt::Import(import) => {
-                self.imports
-                    .extend(import.names.iter().map(|alias| AdapterImportSyntax {
-                        module: Some(alias.name.as_str().to_owned()),
-                        name: None,
-                        alias: alias.asname.as_ref().map(|name| name.as_str().to_owned()),
-                        level: 0,
-                        location: SourceLocation::from_range(alias.range()),
-                    }));
-            }
-            Stmt::ImportFrom(import) => {
-                self.imports.extend(import.names.iter().map(|alias| {
-                    AdapterImportSyntax {
-                        module: import
-                            .module
-                            .as_ref()
-                            .map(|module| module.as_str().to_owned()),
-                        name: Some(alias.name.as_str().to_owned()),
-                        alias: alias.asname.as_ref().map(|name| name.as_str().to_owned()),
-                        level: import.level,
-                        location: SourceLocation::from_range(alias.range()),
-                    }
-                }));
-            }
-            _ if !self.is_stub => self.collect_calls(std::slice::from_ref(statement), scope),
-            _ => {}
-        }
-    }
-
-    fn collect_calls(&mut self, suite: &[Stmt], scope: Option<&str>) {
-        let mut collector = CallSyntaxCollector {
-            source: self.source,
-            enclosing_qualified_name: scope.map(str::to_owned),
-            calls: Vec::new(),
-        };
-        for statement in suite {
-            collector.visit_stmt(statement);
-        }
-        self.call_sites.extend(collector.calls);
-    }
-
-    fn finish(mut self, file_info: &FileInfo) -> AdapterFileSyntax {
+    fn finish(mut self, file: &FileInfo) -> AdapterFileSyntax {
         self.functions
-            .sort_by(|left, right| left.qualified_name.cmp(&right.qualified_name));
+            .sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name));
         self.classes
-            .sort_by(|left, right| left.qualified_name.cmp(&right.qualified_name));
-        self.imports.sort_by(|left, right| {
-            left.module
-                .cmp(&right.module)
-                .then_with(|| left.name.cmp(&right.name))
-                .then_with(|| left.alias.cmp(&right.alias))
-        });
-        self.call_sites.sort_by_key(|call| call.location.start);
+            .sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name));
         AdapterFileSyntax {
-            file: file_info.id(),
-            path: file_info.path().to_path_buf(),
-            is_stub: file_info.is_stub(),
+            file: file.id(),
+            path: file.path().to_path_buf(),
+            is_stub: self.is_stub,
             functions: self.functions,
             classes: self.classes,
             imports: self.imports,
@@ -528,568 +584,490 @@ impl<'source> SyntaxCollector<'source> {
     }
 }
 
-struct CallSyntaxCollector<'source> {
-    source: &'source str,
-    enclosing_qualified_name: Option<String>,
-    calls: Vec<AdapterCallSiteSyntax>,
+fn lambda_name(lambda: &ast::ExprLambda) -> String {
+    format!("<lambda>@{}", u32::from(lambda.start()))
 }
-
-impl<'a> SourceOrderVisitor<'a> for CallSyntaxCollector<'_> {
-    fn enter_node(&mut self, node: AnyNodeRef<'a>) -> TraversalSignal {
-        if let AnyNodeRef::ExprCall(call) = node {
-            self.calls.push(AdapterCallSiteSyntax {
-                enclosing_qualified_name: self.enclosing_qualified_name.clone(),
-                expression: snippet(self.source, call.range()),
-                location: SourceLocation::from_range(call.range()),
+impl<'a> SourceOrderVisitor<'a> for SyntaxCollector<'_> {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        match stmt {
+            Stmt::FunctionDef(f) => {
+                let name = qualify(self.scope.as_deref(), f.name.as_str());
+                self.functions.push(AdapterFunctionSyntax {
+                    name: f.name.to_string(),
+                    qualified_name: name.clone(),
+                    is_async: f.is_async,
+                    decorators: decorators(self.source, &f.decorator_list),
+                    location: SourceLocation::from_range(f.name.range()),
+                });
+                if !self.is_stub {
+                    self.visit_parameters(&f.parameters);
+                    let old = self.scope.replace(name);
+                    self.visit_body(&f.body);
+                    self.scope = old;
+                }
+            }
+            Stmt::ClassDef(c) => {
+                let name = qualify(self.scope.as_deref(), c.name.as_str());
+                let bases = c
+                    .arguments
+                    .iter()
+                    .flat_map(|a| a.args.iter())
+                    .map(|e| snippet(self.source, e.range()))
+                    .collect();
+                self.classes.push(AdapterClassSyntax {
+                    name: c.name.to_string(),
+                    qualified_name: name.clone(),
+                    bases,
+                    decorators: decorators(self.source, &c.decorator_list),
+                    location: SourceLocation::from_range(c.range()),
+                });
+                let old = self.scope.replace(name);
+                self.visit_body(&c.body);
+                self.scope = old;
+            }
+            Stmt::Import(i) => {
+                self.imports
+                    .extend(i.names.iter().map(|alias| AdapterImportSyntax {
+                        module: Some(alias.name.to_string()),
+                        name: None,
+                        alias: alias.asname.as_ref().map(ToString::to_string),
+                        level: 0,
+                        location: SourceLocation::from_range(alias.range()),
+                    }));
+            }
+            Stmt::ImportFrom(i) => {
+                self.imports
+                    .extend(i.names.iter().map(|alias| AdapterImportSyntax {
+                        module: i.module.as_ref().map(ToString::to_string),
+                        name: Some(alias.name.to_string()),
+                        alias: alias.asname.as_ref().map(ToString::to_string),
+                        level: i.level,
+                        location: SourceLocation::from_range(alias.range()),
+                    }));
+            }
+            _ => walk_stmt(self, stmt),
+        }
+    }
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        if self.is_stub {
+            return;
+        }
+        if let Expr::Lambda(lambda) = expr {
+            if let Some(params) = &lambda.parameters {
+                self.visit_parameters(params);
+            }
+            let name = lambda_name(lambda);
+            let qualified_name = qualify(self.scope.as_deref(), &name);
+            self.functions.push(AdapterFunctionSyntax {
+                name,
+                qualified_name: qualified_name.clone(),
+                is_async: false,
+                decorators: vec![],
+                location: SourceLocation::from_range(lambda.range()),
+            });
+            let old = self.scope.replace(qualified_name);
+            self.visit_expr(&lambda.body);
+            self.scope = old;
+            return;
+        }
+        if expr.is_call_expr() {
+            self.call_sites.push(AdapterCallSiteSyntax {
+                enclosing_qualified_name: self.scope.clone(),
+                expression: snippet(self.source, expr.range()),
+                location: SourceLocation::from_range(expr.range()),
             });
         }
-        TraversalSignal::Traverse
+        walk_expr(self, expr);
     }
 }
 
-struct SemanticCollector<'facade, 'source> {
-    facade: &'facade StratoTyFacade,
-    file: FileId,
-    file_path: &'source str,
-    source: &'source str,
+struct SemanticCollector<'s, 'db> {
+    facade: &'db StratoTyFacade,
+    model: &'s SemanticModel<'db>,
+    source: &'s str,
     is_stub: bool,
+    scope: Option<String>,
     calls: Vec<AdapterCallSemantic>,
-    member_targets: BTreeMap<String, DefinitionKey>,
-    imported_symbols: BTreeMap<String, String>,
-    stub_blocking_function_targets: BTreeSet<String>,
-    module_imports: BTreeSet<String>,
-    shadowed_names: BTreeSet<String>,
-    strato_annotation_aliases: BTreeMap<String, String>,
+    unresolved_imports: BTreeSet<String>,
+    bindings: BTreeMap<(String, String), Option<Type<'db>>>,
+    deferred: Vec<(usize, (String, String), String)>,
 }
 
-impl<'facade, 'source> SemanticCollector<'facade, 'source> {
-    fn new(
-        facade: &'facade StratoTyFacade,
-        file: FileId,
-        file_path: &'source str,
-        source: &'source str,
-        is_stub: bool,
-    ) -> Self {
-        Self {
-            facade,
-            file,
-            file_path,
-            source,
-            is_stub,
-            calls: Vec::new(),
-            member_targets: facade.stub_blocking_member_targets(),
-            imported_symbols: BTreeMap::new(),
-            stub_blocking_function_targets: facade.stub_blocking_function_targets(),
-            module_imports: BTreeSet::new(),
-            shadowed_names: BTreeSet::new(),
-            strato_annotation_aliases: BTreeMap::new(),
+impl SemanticCollector<'_, '_> {
+    fn target(&self, expr: &Expr) -> ResolvedTarget {
+        if let Expr::Lambda(lambda) = expr {
+            return ResolvedTarget::new(DefinitionKey::new(format!(
+                "{}:{}",
+                self.model.file_path(),
+                qualify(self.scope.as_deref(), &lambda_name(lambda))
+            )));
         }
+        self.facade.reference(self.model, expr)
     }
-
-    fn visit_suite(&mut self, suite: &[Stmt], scope: Option<&str>) {
-        for statement in suite {
-            self.visit_statement(statement, scope);
-        }
-    }
-
-    fn visit_import_from(&mut self, import: &ast::StmtImportFrom) {
-        if import.level != 0 {
-            return;
-        }
-        let Some(module) = import
-            .module
-            .as_ref()
-            .map(ruff_python_ast::Identifier::as_str)
-        else {
-            return;
-        };
-        for alias in &import.names {
-            let local = alias
-                .asname
-                .as_ref()
-                .map_or_else(|| alias.name.as_str(), ruff_python_ast::Identifier::as_str);
-            let target = format!("{module}.{}", alias.name.as_str());
-            if self.stub_blocking_function_targets.contains(&target) {
-                self.imported_symbols.insert(local.to_owned(), target);
-            }
-        }
-        self.record_annotation_import_from(
-            module,
-            import.names.iter().map(|alias| {
-                (
-                    alias.name.as_str(),
-                    alias
-                        .asname
-                        .as_ref()
-                        .map(ruff_python_ast::Identifier::as_str),
-                )
-            }),
-        );
-    }
-
-    fn visit_statement(&mut self, statement: &Stmt, scope: Option<&str>) {
-        match statement {
-            Stmt::Import(import) => {
-                for alias in &import.names {
-                    let local = alias.asname.as_ref().map_or_else(
-                        || {
-                            alias
-                                .name
-                                .as_str()
-                                .split('.')
-                                .next()
-                                .expect("module has head")
-                        },
-                        ruff_python_ast::Identifier::as_str,
-                    );
-                    self.module_imports.insert(local.to_owned());
-                }
-                self.record_annotation_imports(import.names.iter().map(|alias| {
-                    (
-                        alias.name.as_str(),
-                        alias
-                            .asname
-                            .as_ref()
-                            .map(ruff_python_ast::Identifier::as_str),
-                    )
-                }));
-            }
-            Stmt::ImportFrom(import) => self.visit_import_from(import),
-            Stmt::Assign(assign) => {
-                for target in &assign.targets {
-                    if let Expr::Name(name) = target {
-                        self.shadowed_names.insert(name.id.as_str().to_owned());
-                    }
-                }
-            }
-            Stmt::FunctionDef(function) => {
-                let qualified_name = qualify(scope, function.name.as_str());
-                for decorator in &function.decorator_list {
-                    self.collect_decorator(&qualified_name, decorator);
-                }
-                if !self.is_stub {
-                    self.collect_calls(&function.body, Some(&qualified_name));
-                    self.visit_suite(&function.body, Some(&qualified_name));
-                }
-            }
-            Stmt::ClassDef(class) => {
-                let qualified_name = qualify(scope, class.name.as_str());
-                for statement in &class.body {
-                    if let Stmt::FunctionDef(function) = statement {
-                        self.member_targets.insert(
-                            function.name.as_str().to_owned(),
-                            DefinitionKey::new(format!(
-                                "{}:{}",
-                                self.file_path,
-                                qualify(Some(&qualified_name), function.name.as_str())
-                            )),
-                        );
-                    }
-                }
-                for statement in &class.body {
-                    if let Stmt::FunctionDef(function) = statement {
-                        let member_name = qualify(Some(&qualified_name), function.name.as_str());
-                        for decorator in &function.decorator_list {
-                            self.collect_decorator(&member_name, decorator);
-                        }
-                    }
-                }
-                if !self.is_stub {
-                    for statement in &class.body {
-                        if let Stmt::FunctionDef(function) = statement {
-                            let member_name =
-                                qualify(Some(&qualified_name), function.name.as_str());
-                            self.collect_calls(&function.body, Some(&member_name));
-                            self.visit_suite(&function.body, Some(&member_name));
-                        }
-                    }
-                }
-            }
-            _ if !self.is_stub => self.collect_calls(std::slice::from_ref(statement), scope),
-            _ => {}
-        }
-    }
-
-    fn collect_calls(&mut self, suite: &[Stmt], scope: Option<&str>) {
-        let mut collector = SemanticCallCollector {
-            facade: self.facade,
-            file: self.file,
-            source: self.source,
-            enclosing_qualified_name: scope.map(str::to_owned),
-            member_targets: &self.member_targets,
-            imported_symbols: &self.imported_symbols,
-            module_imports: &self.module_imports,
-            shadowed_names: &self.shadowed_names,
-            calls: Vec::new(),
-        };
-        for statement in suite {
-            collector.visit_stmt(statement);
-        }
-        self.calls.extend(collector.calls);
-    }
-
-    fn collect_decorator(&mut self, enclosing: &str, decorator: &ast::Decorator) {
-        let target = self
-            .strato_decorator_target(&decorator.expression)
-            .unwrap_or_else(|| match &decorator.expression {
-                Expr::Call(call) => self
-                    .facade
-                    .resolve_call_target(self.file, call)
-                    .unwrap_or(ResolvedTarget::Unknown),
-                expression => self
-                    .facade
-                    .resolve_callable_reference(self.file, expression)
-                    .unwrap_or(ResolvedTarget::Unknown),
-            });
-        self.calls.push(AdapterCallSemantic {
-            enclosing_qualified_name: Some(enclosing.to_owned()),
-            expression: snippet(self.source, decorator.expression.range()),
-            target,
-            is_event_loop_run_in_executor: false,
-            location: SourceLocation::from_range(decorator.expression.range()),
-        });
-    }
-
-    fn record_annotation_imports<'a>(
-        &mut self,
-        aliases: impl Iterator<Item = (&'a str, Option<&'a str>)>,
-    ) {
-        for (module, alias) in aliases {
-            if module == "strato" || module == "strato._annotations" {
-                let local_name =
-                    alias.unwrap_or(module.rsplit('.').next().expect("module has a name"));
-                self.strato_annotation_aliases
-                    .insert(local_name.to_owned(), module.to_owned());
-            }
-        }
-    }
-
-    fn record_annotation_import_from<'a>(
-        &mut self,
-        module: &str,
-        aliases: impl Iterator<Item = (&'a str, Option<&'a str>)>,
-    ) {
-        if module != "strato" && module != "strato._annotations" {
-            return;
-        }
-        for (name, alias) in aliases {
-            if is_strato_annotation_name(name) {
-                self.strato_annotation_aliases
-                    .insert(alias.unwrap_or(name).to_owned(), format!("{module}.{name}"));
-            }
-        }
-    }
-
-    fn strato_decorator_target(&self, expression: &Expr) -> Option<ResolvedTarget> {
-        let candidate = match expression {
-            Expr::Call(call) => call.func.as_ref(),
-            expression => expression,
-        };
-        let qualified_name = match candidate {
-            Expr::Name(name) => self
-                .strato_annotation_aliases
-                .get(name.id.as_str())?
-                .clone(),
-            Expr::Attribute(attribute) if is_strato_annotation_name(attribute.attr.as_str()) => {
-                let Expr::Name(module_alias) = attribute.value.as_ref() else {
-                    return None;
-                };
-                let module = self
-                    .strato_annotation_aliases
-                    .get(module_alias.id.as_str())?;
-                if module != "strato" && module != "strato._annotations" {
-                    return None;
-                }
-                format!("{module}.{attr}", attr = attribute.attr.as_str())
-            }
-            _ => return None,
-        };
-        Some(ResolvedTarget::ExternalQualifiedNames(BTreeSet::from([
-            qualified_name,
-        ])))
-    }
-}
-
-fn is_strato_annotation_name(name: &str) -> bool {
-    matches!(name, "blocking" | "non_blocking" | "unblocker")
-}
-
-impl StratoTyFacade {
-    fn stub_blocking_function_targets(&self) -> BTreeSet<String> {
-        let mut targets = BTreeSet::new();
-        for file in self.files().into_iter().filter(FileInfo::is_stub) {
-            let Ok(Some(module)) = self.parsed_module(file.id()) else {
-                continue;
-            };
-            let Some(project_file) = self.project.project_file(file.id()) else {
-                continue;
-            };
-            let source = source_text(self.project.db(), project_file.raw);
-            let module_name = module_name_for_stub_path(file.path());
-            for statement in module.suite() {
-                let Stmt::FunctionDef(function) = statement else {
-                    continue;
-                };
-                if function.decorator_list.iter().any(|decorator| {
-                    snippet(&source, decorator.range())
-                        .trim()
-                        .trim_start_matches('@')
-                        .trim()
-                        == "blocking"
-                }) {
-                    targets.insert(format!("{module_name}.{}", function.name.as_str()));
-                }
-            }
-        }
-        targets
-    }
-
-    fn stub_blocking_member_targets(&self) -> BTreeMap<String, DefinitionKey> {
-        let mut targets = BTreeMap::new();
-        for file in self.files().into_iter().filter(FileInfo::is_stub) {
-            let Ok(Some(module)) = self.parsed_module(file.id()) else {
-                continue;
-            };
-            let Some(project_file) = self.project.project_file(file.id()) else {
-                continue;
-            };
-            let source = source_text(self.project.db(), project_file.raw);
-            let module_name = module_name_for_stub_path(file.path());
-            for statement in module.suite() {
-                let Stmt::ClassDef(class) = statement else {
-                    continue;
-                };
-                for member in &class.body {
-                    let Stmt::FunctionDef(function) = member else {
-                        continue;
-                    };
-                    if function.decorator_list.iter().any(|decorator| {
-                        snippet(&source, decorator.range())
-                            .trim()
-                            .trim_start_matches('@')
-                            .trim()
-                            == "blocking"
-                    }) {
-                        targets.insert(
-                            function.name.as_str().to_owned(),
-                            DefinitionKey::new(format!(
-                                "{module_name}.{}.{name}",
-                                class.name.as_str(),
-                                name = function.name.as_str()
-                            )),
-                        );
-                    }
-                }
-            }
-        }
-        targets
-    }
-}
-
-fn module_name_for_stub_path(path: &std::path::Path) -> String {
-    path.file_stem()
-        .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or_default()
-        .to_owned()
-}
-
-struct SemanticCallCollector<'facade, 'source> {
-    facade: &'facade StratoTyFacade,
-    file: FileId,
-    source: &'source str,
-    enclosing_qualified_name: Option<String>,
-    member_targets: &'facade BTreeMap<String, DefinitionKey>,
-    imported_symbols: &'facade BTreeMap<String, String>,
-    module_imports: &'facade BTreeSet<String>,
-    shadowed_names: &'facade BTreeSet<String>,
-    calls: Vec<AdapterCallSemantic>,
-}
-
-impl<'a> SourceOrderVisitor<'a> for SemanticCallCollector<'_, '_> {
-    fn enter_node(&mut self, node: AnyNodeRef<'a>) -> TraversalSignal {
-        match node {
-            AnyNodeRef::ExprCall(call) => {
-                let expression = snippet(self.source, call.range());
-                let target = self
-                    .synthetic_call_target(expression.as_str())
-                    .unwrap_or_else(|| {
-                        self.facade
-                            .resolve_call_target(self.file, call)
-                            .unwrap_or(ResolvedTarget::Unknown)
-                    });
-                let is_event_loop_run_in_executor = self
-                    .facade
-                    .resolves_to_event_loop_run_in_executor(self.file, call)
-                    .unwrap_or(false);
-                self.push_call(call.range(), target, is_event_loop_run_in_executor);
-            }
-            AnyNodeRef::ExprAttribute(attribute) if !self.attribute_is_call_function(attribute) => {
-                let target = self
-                    .synthetic_attribute_target(attribute.attr.as_str())
-                    .or_else(|| self.imported_module_attribute_target(attribute))
-                    .unwrap_or_else(|| {
-                        self.facade
-                            .resolve_property_getter(self.file, attribute)
-                            .unwrap_or(ResolvedTarget::Unknown)
-                    });
-                self.push_call_with_expression(
-                    attribute.range(),
-                    attribute.attr.range(),
-                    target,
-                    false,
-                );
-            }
-            AnyNodeRef::ExprBinOp(binary) => {
-                if let Some(target) = self.synthetic_attribute_target("__add__") {
-                    self.push_call(binary.range(), target, false);
-                } else {
-                    for target in self
-                        .facade
-                        .resolve_dunder_target(self.file, DunderOperation::Binary(binary))
-                        .unwrap_or_default()
-                    {
-                        self.push_call(binary.range(), target, false);
-                    }
-                }
-            }
-            AnyNodeRef::ExprCompare(compare) => {
-                if let Some(target) = self.synthetic_attribute_target("__lt__") {
-                    self.push_call(compare.range(), target, false);
-                }
-            }
-            AnyNodeRef::ExprFString(fstring) => {
-                if let Some(target) = self.synthetic_attribute_target("__format__") {
-                    self.push_call(fstring.range(), target, false);
-                }
-            }
-            AnyNodeRef::ExprSubscript(subscript) => {
-                if let Some(target) = self.synthetic_attribute_target("__getitem__") {
-                    self.push_call(subscript.range(), target, false);
-                }
-            }
-            AnyNodeRef::StmtWith(with_stmt) => {
-                if let Some(target) = self.synthetic_attribute_target("__enter__") {
-                    self.push_call(with_stmt.range(), target, false);
-                }
-            }
-            AnyNodeRef::StmtFor(for_stmt) => {
-                if let Some(target) = self.synthetic_attribute_target("__iter__") {
-                    self.push_call(for_stmt.range(), target, false);
-                }
-            }
-            AnyNodeRef::ExprUnaryOp(unary) => {
-                for target in self
-                    .facade
-                    .resolve_dunder_target(self.file, DunderOperation::Unary(unary))
-                    .unwrap_or_default()
-                {
-                    self.push_call(unary.range(), target, false);
-                }
-            }
-            _ => {}
-        }
-        TraversalSignal::Traverse
-    }
-}
-
-impl SemanticCallCollector<'_, '_> {
-    fn push_call_with_expression(
-        &mut self,
-        expression_range: ruff_text_size::TextRange,
-        location_range: ruff_text_size::TextRange,
-        target: ResolvedTarget,
-        is_event_loop_run_in_executor: bool,
-    ) {
-        self.calls.push(AdapterCallSemantic {
-            enclosing_qualified_name: self.enclosing_qualified_name.clone(),
-            expression: snippet(self.source, expression_range),
-            target,
-            is_event_loop_run_in_executor,
-            location: SourceLocation::from_range(location_range),
-        });
-    }
-
-    fn push_call(
+    fn push(
         &mut self,
         range: ruff_text_size::TextRange,
         target: ResolvedTarget,
-        is_event_loop_run_in_executor: bool,
+    ) -> &mut AdapterCallSemantic {
+        let expression = snippet(self.source, range);
+        let is_to_thread = !matches!(self.facade.project.python_version(), "3.7" | "3.8")
+            && matches!(&target,ResolvedTarget::ExternalQualifiedNames(names) if names.contains("asyncio.to_thread"));
+        let is_event_loop_run_in_executor = is_executor(&target);
+        let module_name = target.definition().and_then(|def| {
+            let (path, _) = def.as_str().rsplit_once(':')?;
+            let db = self.model.db();
+            let file =
+                ruff_db::files::system_path_to_file(db, ruff_db::system::SystemPath::new(path))
+                    .ok()?;
+            module_name(db, db.program_file(file))
+        });
+        self.calls.push(AdapterCallSemantic {
+            enclosing_qualified_name: self.scope.clone(),
+            expression,
+            target,
+            module_name,
+            is_event_loop_run_in_executor,
+            is_to_thread,
+            invoked: vec![],
+            attribute_read: false,
+            arguments: vec![],
+            callable_param: None,
+            location: SourceLocation::from_range(range),
+        });
+        self.calls.last_mut().expect("just pushed")
+    }
+
+    // Resolve an unannotated parameter only if every concrete local invocation
+    // supplies the same type. Conflicting or unknown arguments cancel the fact.
+    fn bind_local_arguments(&mut self, call: &ast::ExprCall, target: &ResolvedTarget) {
+        if target.definition().is_none() {
+            return;
+        }
+        let Expr::Name(name) = &*call.func else {
+            return;
+        };
+        let db = self.model.db();
+        let defs = definitions_for_name(
+            self.model,
+            name.id.as_str(),
+            name.into(),
+            ImportAliasResolution::ResolveAliases,
+        );
+        let [ResolvedDefinition::Definition(def)] = defs.as_slice() else {
+            return;
+        };
+        if def.file(db) != self.model.file() {
+            return;
+        }
+        let DefinitionKind::Function(f) = def.kind(db) else {
+            return;
+        };
+        let parsed = self.facade.load_module(self.model.file());
+        let f = f.node(&parsed);
+        let qualified = qualified_name(db, *def);
+        for (index, param) in f.parameters.iter_non_variadic_params().enumerate() {
+            if param.parameter.annotation.is_some() {
+                continue;
+            }
+            let parameter = param.parameter.name.to_string();
+            let ty = call
+                .arguments
+                .find_keyword(&parameter)
+                .map(|kw| &kw.value)
+                .or_else(|| call.arguments.find_positional(index))
+                .and_then(|arg| arg.inferred_type(self.model));
+            self.bindings
+                .entry((qualified.clone(), parameter))
+                .and_modify(|previous| {
+                    if *previous != ty {
+                        *previous = None;
+                    }
+                })
+                .or_insert(ty);
+        }
+    }
+
+    fn finish(&mut self) {
+        for (index, key, member) in &self.deferred {
+            if let Some(Some(ty)) = self.bindings.get(key) {
+                self.calls[*index].target = self.facade.member(self.model, *ty, member);
+            }
+        }
+    }
+
+    fn emit_member(
+        &mut self,
+        receiver: &Expr,
+        member: &str,
+        range: ruff_text_size::TextRange,
+        known: ResolvedTarget,
     ) {
+        let target = if known.is_unknown() {
+            receiver
+                .inferred_type(self.model)
+                .map_or(ResolvedTarget::Unknown, |ty| {
+                    self.facade.member(self.model, ty, member)
+                })
+        } else {
+            known
+        };
+        if target.is_unknown() {
+            let (Expr::Name(name), Some(scope)) = (receiver, &self.scope) else {
+                return;
+            };
+            let defs = definitions_for_name(
+                self.model,
+                name.id.as_str(),
+                name.into(),
+                ImportAliasResolution::PreserveAliases,
+            );
+            if !matches!(defs.as_slice(),[ResolvedDefinition::Definition(def)] if matches!(def.kind(self.model.db()),DefinitionKind::Parameter(_)))
+            {
+                return;
+            }
+            self.deferred.push((
+                self.calls.len(),
+                (scope.clone(), name.id.to_string()),
+                member.to_owned(),
+            ));
+        }
+        self.push(range, target);
+    }
+    fn callback(&self, arg: &Expr) -> ResolvedTarget {
+        match arg {
+            Expr::Name(_) | Expr::Lambda(_) | Expr::Attribute(_) => self.target(arg),
+            Expr::Call(partial) if matches!(self.target(&partial.func),ResolvedTarget::ExternalQualifiedNames(names) if names.contains("functools.partial")) => {
+                partial
+                    .arguments
+                    .find_positional(0)
+                    .map_or(ResolvedTarget::Unknown, |func| self.target(func))
+            }
+            _ => ResolvedTarget::Unknown,
+        }
+    }
+    fn call(&mut self, call: &ast::ExprCall) {
+        let target = self.target(&call.func);
+        self.bind_local_arguments(call, &target);
+        if matches!(&target,ResolvedTarget::ExternalQualifiedNames(names) if names.contains("builtins.str"))
+            && let Some(receiver) = call.arguments.find_positional(0)
+        {
+            self.emit_member(receiver, "__str__", call.range(), ResolvedTarget::Unknown);
+        }
         if target.is_unknown() {
             return;
         }
-        self.calls.push(AdapterCallSemantic {
-            enclosing_qualified_name: self.enclosing_qualified_name.clone(),
-            expression: snippet(self.source, range),
-            target,
-            is_event_loop_run_in_executor,
-            location: SourceLocation::from_range(range),
-        });
-    }
-
-    fn synthetic_attribute_target(&self, attr: &str) -> Option<ResolvedTarget> {
-        self.member_targets.get(attr).cloned().map(|target| {
-            if target.as_str().contains(':') {
-                ResolvedTarget::FirstPartyDefinition(target)
-            } else {
-                ResolvedTarget::ExternalQualifiedNames(BTreeSet::from([target.as_str().to_owned()]))
+        let mut args = vec![];
+        for (i, arg) in call.arguments.args.iter().enumerate() {
+            if arg.is_starred_expr() {
+                break;
             }
-        })
-    }
-
-    fn synthetic_call_target(&self, expression: &str) -> Option<ResolvedTarget> {
-        let callee = expression.split_once('(')?.0.trim();
-        if callee.chars().next().is_some_and(char::is_uppercase) {
-            return None;
+            let value = self.callback(arg);
+            if !value.is_unknown() {
+                args.push((CallableParam::Position(i as u64), value));
+            }
         }
-        if let Some((module, attr)) = callee.split_once('.')
-            && self.module_imports.contains(module)
-            && !self.shadowed_names.contains(module)
-        {
-            return Some(ResolvedTarget::ExternalQualifiedNames(BTreeSet::from([
-                format!("{module}.{attr}"),
-            ])));
+        for kw in &call.arguments.keywords {
+            if let Some(name) = &kw.arg {
+                let value = self.callback(&kw.value);
+                if !value.is_unknown() {
+                    args.push((CallableParam::Keyword(name.to_string()), value));
+                }
+            }
         }
-        if !callee.contains('.')
-            && !self.shadowed_names.contains(callee)
-            && let Some(target) = self.imported_symbols.get(callee)
-        {
-            return Some(ResolvedTarget::ExternalQualifiedNames(BTreeSet::from([
-                target.clone(),
-            ])));
-        }
-        let member = if callee == "str" {
-            "__str__"
-        } else if callee.contains('.') {
-            callee.rsplit('.').next()?
+        let invoked = if args.is_empty() || target.definition().is_none() {
+            Vec::new()
         } else {
-            "__call__"
+            crate::callbacks::invoked(self.model, call)
         };
-        self.synthetic_attribute_target(member)
-    }
-
-    fn imported_module_attribute_target(
-        &self,
-        attribute: &ast::ExprAttribute,
-    ) -> Option<ResolvedTarget> {
-        let Expr::Name(module) = attribute.value.as_ref() else {
-            return None;
-        };
-        let module = module.id.as_str();
-        if !self.module_imports.contains(module) || self.shadowed_names.contains(module) {
-            return None;
-        }
-        Some(ResolvedTarget::ExternalQualifiedNames(BTreeSet::from([
-            format!("{module}.{attr}", attr = attribute.attr.as_str()),
-        ])))
-    }
-
-    fn attribute_is_call_function(&self, attribute: &ast::ExprAttribute) -> bool {
-        let end = usize::from(attribute.range().end());
-        self.source[end..].chars().find(|ch| !ch.is_whitespace()) == Some('(')
+        let fact = self.push(call.range(), target);
+        fact.invoked = invoked;
+        fact.arguments = args;
     }
 }
 
+impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        match stmt {
+            Stmt::FunctionDef(f) => {
+                let name = qualify(self.scope.as_deref(), f.name.as_str());
+                if !self.is_stub {
+                    self.visit_parameters(&f.parameters);
+                }
+                let old = self.scope.replace(name);
+                for decorator in &f.decorator_list {
+                    let (func, selector) = if let Expr::Call(call) = &decorator.expression {
+                        let param = call
+                            .arguments
+                            .find_keyword("callable_param")
+                            .and_then(|kw| match &kw.value {
+                                Expr::StringLiteral(s) => {
+                                    Some(CallableParam::Keyword(s.value.to_str().to_owned()))
+                                }
+                                Expr::NumberLiteral(n) => match &n.value {
+                                    ast::Number::Int(i) => {
+                                        i.as_usize().map(|v| CallableParam::Position(v as u64))
+                                    }
+                                    _ => None,
+                                },
+                                _ => None,
+                            });
+                        (&*call.func, param)
+                    } else {
+                        (&decorator.expression, None)
+                    };
+                    self.push(decorator.expression.range(), self.target(func))
+                        .callable_param = selector;
+                }
+                if !self.is_stub {
+                    self.visit_body(&f.body);
+                }
+                self.scope = old;
+            }
+            Stmt::ClassDef(c) => {
+                let old = self
+                    .scope
+                    .replace(qualify(self.scope.as_deref(), c.name.as_str()));
+                self.visit_body(&c.body);
+                self.scope = old;
+            }
+            Stmt::Import(import) => {
+                for alias in &import.names {
+                    if self
+                        .model
+                        .resolve_module(Some(alias.name.as_str()), 0)
+                        .is_none()
+                    {
+                        self.unresolved_imports.insert(alias.name.to_string());
+                    }
+                }
+            }
+            Stmt::ImportFrom(import) => {
+                let name = import.module.as_ref().map(ast::Identifier::as_str);
+                if self.model.resolve_module(name, import.level).is_none() {
+                    self.unresolved_imports.insert(format!(
+                        "{}{}",
+                        ".".repeat(import.level as usize),
+                        name.unwrap_or_default()
+                    ));
+                }
+            }
+            _ if self.is_stub => {}
+            _ => {
+                match stmt {
+                    Stmt::With(w) if !w.is_async => {
+                        for item in &w.items {
+                            for member in ["__enter__", "__exit__"] {
+                                self.emit_member(
+                                    &item.context_expr,
+                                    member,
+                                    w.range(),
+                                    ResolvedTarget::Unknown,
+                                );
+                            }
+                        }
+                    }
+                    Stmt::For(f) if !f.is_async => {
+                        self.emit_member(&f.iter, "__iter__", f.range(), ResolvedTarget::Unknown);
+                    }
+                    _ => {}
+                }
+                walk_stmt(self, stmt);
+            }
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        if self.is_stub {
+            return;
+        }
+        match expr {
+            Expr::Lambda(lambda) => {
+                if let Some(params) = &lambda.parameters {
+                    self.visit_parameters(params);
+                }
+                let old = self
+                    .scope
+                    .replace(qualify(self.scope.as_deref(), &lambda_name(lambda)));
+                self.visit_expr(&lambda.body);
+                self.scope = old;
+                return;
+            }
+            Expr::Call(call) => {
+                self.call(call);
+                self.visit_arguments(&call.arguments);
+                if let Expr::Attribute(attr) = &*call.func {
+                    self.visit_expr(&attr.value);
+                } else {
+                    self.visit_expr(&call.func);
+                }
+                return;
+            }
+            Expr::Attribute(attr) if attr.ctx == ast::ExprContext::Load => {
+                let target = self
+                    .facade
+                    .target_for_definitions(definitions_for_attribute(self.model, attr));
+                let index = self.calls.len();
+                self.emit_member(&attr.value, attr.attr.as_str(), attr.attr.range(), target);
+                if let Some(fact) = self.calls.get_mut(index) {
+                    fact.attribute_read = true;
+                    fact.expression = snippet(self.source, attr.range());
+                }
+            }
+            Expr::BinOp(binary) => {
+                for target in self
+                    .facade
+                    .dunder(self.model, DunderOperation::Binary(binary))
+                {
+                    self.push(expr.range(), target);
+                }
+            }
+            Expr::UnaryOp(unary) => {
+                for target in self
+                    .facade
+                    .dunder(self.model, DunderOperation::Unary(unary))
+                {
+                    self.push(expr.range(), target);
+                }
+            }
+            Expr::Compare(compare) => {
+                use ast::CmpOp;
+                for (op, pair) in compare.ops.iter().zip(compare.operands.windows(2)) {
+                    let (receiver, name) = match op {
+                        CmpOp::Lt => (&pair[0], "__lt__"),
+                        CmpOp::LtE => (&pair[0], "__le__"),
+                        CmpOp::Gt => (&pair[0], "__gt__"),
+                        CmpOp::GtE => (&pair[0], "__ge__"),
+                        CmpOp::Eq => (&pair[0], "__eq__"),
+                        CmpOp::NotEq => (&pair[0], "__ne__"),
+                        CmpOp::In | CmpOp::NotIn => (&pair[1], "__contains__"),
+                        _ => continue,
+                    };
+                    self.emit_member(receiver, name, expr.range(), ResolvedTarget::Unknown);
+                }
+            }
+            Expr::FString(f) => {
+                for elt in f.value.elements() {
+                    if let ast::InterpolatedStringElement::Interpolation(element) = elt {
+                        self.emit_member(
+                            &element.expression,
+                            "__format__",
+                            expr.range(),
+                            ResolvedTarget::Unknown,
+                        );
+                    }
+                }
+            }
+            Expr::Subscript(s) if s.ctx == ast::ExprContext::Load => self.emit_member(
+                &s.value,
+                "__getitem__",
+                expr.range(),
+                ResolvedTarget::Unknown,
+            ),
+            _ => {}
+        }
+        walk_expr(self, expr);
+    }
+}
 fn decorators(source: &str, decorators: &[ast::Decorator]) -> Vec<String> {
     decorators
         .iter()
@@ -1190,7 +1168,7 @@ def main():
         let dunder_targets = facade
             .resolve_dunder_target(file, DunderOperation::Binary(dunder))
             .unwrap();
-        assert!(!dunder_targets.is_empty());
+        assert_eq!(dunder_targets.len(), 1);
 
         assert!(
             !facade
@@ -1233,11 +1211,11 @@ def main(dynamic):
                 .unwrap()
                 .is_unknown()
         );
-        assert!(
+        assert_eq!(
             facade
                 .resolve_dunder_target(file, DunderOperation::Binary(dynamic_dunder))
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            Vec::<ResolvedTarget>::new()
         );
     }
 

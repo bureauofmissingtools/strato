@@ -372,6 +372,8 @@ pub struct CallSiteSyntax {
 /// In-memory semantic facts for one analysis run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticFacts {
+    /// Canonical module by file, including configured stubs.
+    pub module_names: BTreeMap<Utf8PathBuf, String>,
     /// Resolved call facts by path.
     pub calls_by_path: BTreeMap<Utf8PathBuf, Vec<SemanticCall>>,
     /// Recoverable warnings encountered while querying semantics.
@@ -381,12 +383,24 @@ pub struct SemanticFacts {
 /// Semantic call fact normalized through the adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticCall {
+    /// An attribute read may invoke a descriptor but does not call a bound method.
+    pub attribute_read: bool,
     /// Enclosing declaration qualified path, if any.
     pub enclosing_qualified_name: Option<String>,
     /// Raw call expression.
     pub expression: String,
     /// Resolved call target.
     pub target: SemanticTarget,
+    /// First-party target module, when known.
+    pub module_name: Option<String>,
+    /// Resolved callable arguments at their actual AST positions.
+    pub arguments: Vec<(CallableParam, SemanticTarget)>,
+    /// Parameters invoked inline by the resolved implementation.
+    pub invoked: Vec<CallableParam>,
+    /// Explicit annotation argument selector.
+    pub callable_param: Option<CallableParam>,
+    /// Recognized `to_thread` for this Python target.
+    pub is_to_thread: bool,
     /// Whether this call is the event-loop executor escape hatch.
     pub is_event_loop_run_in_executor: bool,
     /// Source location.

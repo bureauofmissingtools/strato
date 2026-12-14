@@ -36,7 +36,7 @@ Strato builds a **static call graph** by analyzing function bodies. It cannot re
 
 | Limitation | Impact | Mitigation | Status |
 |-----------|--------|------------|--------|
-| **Callbacks passed as arguments** | `def process(callback): callback()` – `callback` unresolvable. | Use `@blocking` on functions that invoke callbacks. | v1 – unresolvable |
+| **Callbacks passed as arguments** | Simple direct callback forwarding is modeled at its call site. Arbitrary callback flow remains unresolved. | Use `@blocking` on functions that invoke callbacks. | v1 – partial |
 | **Higher-order functions returning callables** | `handler = get_handler(); handler()` – unresolvable. | Annotate returned callables with `@blocking`. | v1 – unresolvable |
 | **Decorator chains that transform signatures** | Decorators that replace functions with wrappers – Strato analyzes the original function. | Annotate wrappers with `@blocking`. | v1 – original function only |
 | **Monkey-patching** | `MyClass.method = some_other_function` – runtime reassignment invisible. | Avoid monkey-patching in async contexts. | v1 – original definition only |
@@ -67,7 +67,7 @@ Strato follows a **high-precision policy** ([Precision Policy](./design-overview
 | **Unresolvable import** | Dynamic import, import hook, runtime path mutation, or missing module → no binding | Cannot analyze what is not available through static filesystem-backed import semantics |
 | **Star import with severe syntax errors** | Target module cannot provide a safe export set → no bindings from star import | Cannot enumerate symbols without reliable declarations |
 | **Decorator replacing function** | Original function analyzed, not wrapper | Decorators not executed statically |
-| **Callback parameter invoked** | `callback()` inside function → unresolvable | Higher-order requires interprocedural analysis |
+| **Callback parameter invoked** | Callback escapes a simple forwarding function | Higher-order requires interprocedural analysis |
 | **Conditional import branch not resolved by ty** | Binding unavailable to Strato | Best-effort static semantics |
 | **Star import not statically enumerable** | Exported names unavailable to Strato | Avoid guessing imported names |
 | **Monkey-patched method** | Original method analyzed, not patched replacement | Runtime reassignments invisible to static analysis |

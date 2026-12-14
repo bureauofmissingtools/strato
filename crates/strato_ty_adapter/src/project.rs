@@ -1,11 +1,16 @@
-//! Project database scaffolding for the vendored ty integration boundary.
+//! Project database for the vendored ty integration boundary.
 
 use std::path::{Path, PathBuf};
 
 use camino::Utf8PathBuf;
 use ruff_db::files::{File, system_path_to_file};
 use ruff_db::system::{OsSystem, SystemPathBuf};
-use ruff_python_ast::name::Name;
+use ruff_ranged_value::RangedValue;
+use std::collections::HashSet;
+use ty_project::metadata::{
+    Options, options::EnvironmentOptions, python_version::SupportedPythonVersion,
+    value::RelativePathBuf,
+};
 use ty_project::{ProjectDatabase, ProjectMetadata};
 
 use crate::facade::{FacadeError, FacadeResult};
@@ -17,6 +22,8 @@ pub struct StratoProject {
     root: PathBuf,
     db: ProjectDatabase,
     files: Vec<ProjectFile>,
+    raw_files: HashSet<File>,
+    python_version: String,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -38,9 +45,42 @@ impl StratoProject {
         root: impl AsRef<Path>,
         paths: impl IntoIterator<Item = impl AsRef<Path>>,
     ) -> FacadeResult<Self> {
+        Self::from_paths_with_settings(root, paths, &[], &[], "3.9")
+    }
+
+    /// Pass discovery's import search paths and target interpreter to ty.
+    pub fn from_paths_with_settings(
+        root: impl AsRef<Path>,
+        paths: impl IntoIterator<Item = impl AsRef<Path>>,
+        source_roots: &[Utf8PathBuf],
+        stub_paths: &[Utf8PathBuf],
+        python_version: &str,
+    ) -> FacadeResult<Self> {
         let root = root.as_ref().to_path_buf();
         let system_root = system_path(&root)?;
-        let metadata = ProjectMetadata::new(Name::new("strato"), system_root.clone());
+        let mut metadata = ProjectMetadata::new("strato", system_root.clone());
+        let as_paths = |paths: &[Utf8PathBuf]| {
+            paths
+                .iter()
+                .map(|path| system_path(path.as_std_path()).map(RelativePathBuf::cli))
+                .collect::<FacadeResult<Vec<_>>>()
+        };
+        let version = python_version
+            .parse::<SupportedPythonVersion>()
+            .map_err(|error| FacadeError::ProjectSetup(error.to_string()))?;
+        metadata.set_override_options(Options {
+            environment: Some(EnvironmentOptions {
+                root: if source_roots.is_empty() {
+                    None
+                } else {
+                    Some(as_paths(source_roots)?)
+                },
+                extra_paths: Some(as_paths(stub_paths)?),
+                python_version: Some(RangedValue::cli(version)),
+                ..EnvironmentOptions::default()
+            }),
+            ..Options::default()
+        });
         let system = OsSystem::new(&system_root);
         let mut db = ProjectDatabase::fallible(metadata, system)
             .map_err(|error| FacadeError::ProjectSetup(error.to_string()))?;
@@ -63,7 +103,31 @@ impl StratoProject {
             });
         }
 
-        Ok(Self { root, db, files })
+        let raw_files = files.iter().map(|file| file.raw).collect();
+        Ok(Self {
+            root,
+            db,
+            files,
+            raw_files,
+            python_version: python_version.to_owned(),
+        })
+    }
+
+    /// Configured Python target.
+    #[must_use]
+    pub fn python_version(&self) -> &str {
+        &self.python_version
+    }
+
+    /// Get metadata without rebuilding the entire project inventory.
+    #[must_use]
+    pub fn file_info(&self, id: FileId) -> Option<FileInfo> {
+        let file = self.project_file(id)?;
+        Some(FileInfo::new(
+            id,
+            PathBuf::from(file.raw.path(&self.db).to_string()),
+            file.raw.is_stub(&self.db),
+        ))
     }
 
     /// Returns the project root.
@@ -84,7 +148,7 @@ impl StratoProject {
     }
 
     pub(crate) fn contains_raw_file(&self, file: File) -> bool {
-        self.files.iter().any(|candidate| candidate.raw == file)
+        self.raw_files.contains(&file)
     }
 
     /// Returns deterministic file metadata for all project Python files.

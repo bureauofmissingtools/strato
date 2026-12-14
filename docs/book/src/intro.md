@@ -35,7 +35,7 @@ def load_profile():
     return requests.get("https://api.example.com/profile").json()
 ```
 
-`load_profile()` is valid synchronous Python. The bug is calling it from an async context without offloading it. Strato follows the call graph and reports the async call site that introduced the blocking path:
+`load_profile()` is valid synchronous Python. The bug is calling it from an async context without offloading it. Strato follows the call graph and shows how the handler reaches blocking I/O. By default the primary location is the deepest first-party call. Use `--intervention-strategy async-boundary` to highlight the async caller instead.
 
 ```text
 STRATO002: transitive blocking call reachable from async context
@@ -50,8 +50,8 @@ Strato uses semantic resolution from Astral's [`ty`](https://docs.astral.sh/ty/)
 1. marks known blocking functions from a curated database,
 2. builds a call graph for first-party project code,
 3. propagates a blocking effect through ordinary sync helpers,
-4. stops propagation at known offload boundaries such as `asyncio.to_thread`, `loop.run_in_executor`, and `anyio.to_thread.run_sync`,
-5. reports async call sites that reach blocking I/O without an offload boundary.
+4. stops propagation at known offload boundaries such as `asyncio.to_thread` and `loop.run_in_executor`,
+5. reports blocking paths reachable from async code without an offload boundary.
 
 The goal is not to replace Ruff, `flake8-async`, runtime `asyncio` debug mode, or APM. Those tools cover adjacent layers. Strato targets the transitive static layer: the hidden sync call path that makes async code look correct while silently destroying concurrency.
 

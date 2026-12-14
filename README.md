@@ -27,7 +27,7 @@ def load_profile():
     return requests.get("https://api.example.com/profile").json()
 ```
 
-`load_profile()` is a perfectly valid synchronous function. The bug is calling it from an async context without offloading it. Strato follows the call graph and reports the async call site that introduced the blocking path:
+`load_profile()` is a perfectly valid synchronous function. The bug is calling it from an async context without offloading it. Strato follows the call graph and shows how the handler reaches blocking I/O. By default the primary location is the deepest first-party call. Use `--intervention-strategy async-boundary` to highlight the async caller instead.
 
 ```text
 STRATO002: transitive blocking call reachable from async context
@@ -44,14 +44,20 @@ Strato statically analyzes your first-party Python code and:
 - marks known blocking functions from a curated database,
 - builds a project call graph using semantic resolution from Astral's [`ty`](https://docs.astral.sh/ty/),
 - propagates the blocking effect through ordinary sync helpers,
-- suppresses propagation through known executor wrappers such as `asyncio.to_thread`, `loop.run_in_executor`, and `anyio.to_thread.run_sync`,
-- reports async call sites that reach blocking I/O without an offload boundary.
+- suppresses propagation through known executor wrappers such as `asyncio.to_thread` and `loop.run_in_executor`,
+- reports blocking paths reachable from async code without an offload boundary.
 
 It is complementary to Ruff and `flake8-async`: they catch direct async footguns; Strato targets the transitive call paths that require whole-project analysis.
 
 ## Quickstart
 
-Run Strato against a Python project or directory:
+From a checkout with rustup installed, fetch the pinned Ruff submodule and run the CLI. The first build downloads the toolchain and compiles ty.
+
+```bash
+git submodule update --init --depth 1 vendor/ruff
+```
+
+Pass a project, a directory, or individual files. Strato analyzes the selected files together. Include the modules containing the helpers you want it to follow.
 
 ```bash
 cargo run -p strato_cli -- check path/to/project

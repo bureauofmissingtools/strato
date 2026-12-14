@@ -11,39 +11,23 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.93"
+rust-version = "1.100"
 authors = ["Krishna Penukonda <krishna@penukonda.me>"]
-homepage = "https://strato.penukonda.me"
 documentation = "https://strato.penukonda.me"
 license = "MIT"
 repository = "https://github.com/tasercake/strato"
 
 [workspace.dependencies]
-anyhow = "1.0.102"
-assert_cmd = "2.2.1"
-camino = { version = "1.2.2", features = ["serde1"] }
-clap = { version = "4.6.1", features = ["derive"] }
-ignore = "0.4.25"
+assert_cmd = "2.2.2"
+camino = { version = "1.2.6", features = ["serde1"] }
+clap = { version = "4.6.10", features = ["derive"] }
 hex = "0.4.3"
-insta = "1.47.2"
-miette = { version = "7.6.0", features = ["fancy"] }
-petgraph = "0.8.3"
-predicates = "3.1.4"
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.149"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 tempfile = "3.27.0"
-thiserror = "2.0.18"
-toml = "1.1.2"
-tracing = "0.1.43"
-sha2 = "0.11.0"
-ruff_cache = { path = "vendor/ruff/crates/ruff_cache" }
-ruff_annotate_snippets = { path = "vendor/ruff/crates/ruff_annotate_snippets" }
-ruff_macros = { path = "vendor/ruff/crates/ruff_macros" }
-ruff_python_ast = { path = "vendor/ruff/crates/ruff_python_ast" }
-ruff_python_parser = { path = "vendor/ruff/crates/ruff_python_parser" }
-ruff_python_trivia = { path = "vendor/ruff/crates/ruff_python_trivia" }
-ruff_source_file = { path = "vendor/ruff/crates/ruff_source_file" }
-ruff_text_size = { path = "vendor/ruff/crates/ruff_text_size" }
+thiserror = "2.0.21"
+toml = "1.2.3"
+sha2 = "0.11.3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -35,7 +35,7 @@ OPTIONS:
 
   --clear-cache              Clear the cache before analysis.
 
-  --first-party <MODULES>    Override first-party module detection.
+  --first-party <MODULES>    Limit analysis to dotted module prefixes.
                              Comma-separated top-level package names.
 
   --python-version <VER>     Override Python version.
@@ -95,7 +95,7 @@ Strato loads configuration from `pyproject.toml` under the `[tool.strato]` secti
 
 #### Configuration Discovery
 
-The `--config` flag accepts an explicit path to `pyproject.toml`. If omitted, strato walks up the directory tree from the current working directory until it finds a `pyproject.toml` containing a `[tool.strato]` section. If no config is found, all settings use defaults.
+The `--config` flag accepts an explicit path to `pyproject.toml`. If omitted, strato walks up the directory tree from the common directory of the selected paths until it finds a `pyproject.toml` containing a `[tool.strato]` section. If no config is found, all settings use defaults.
 
 #### Configuration Validation
 
@@ -138,21 +138,11 @@ struct CachedFileResult {
 - **ty semantic results**: Vendored ty uses Salsa for incremental computation, which maintains its own in-memory cache. Salsa's cache is not serialized by Strato and is designed for single-session use.
 - **Resolved semantic facts**: Module/name/type/call/property/dunder results from the Strato ty facade are rebuilt or re-queried each run.
 - **Call edges and call graph structure**: Rebuilt each run because edge targets depend on current semantic facts.
-- **Blocking propagation**: Always rerun. Linear-time O(V+E), completes in milliseconds.
+- **Blocking propagation**: Recompute reachability and reconstruct selected diagnostic chains on every run.
 
 #### Cache Location and Format
 
-Default: `.strato_cache/` in the project root. Binary format using `bincode` for fast serialization.
-
-```
-.strato_cache/
-├── manifest.bin         # Maps file paths to content hashes
-├── files/
-│   ├── {hash1}.bin      # CachedFileResult for file 1
-│   ├── {hash2}.bin      # CachedFileResult for file 2
-│   └── ...
-└── version              # Cache format version (invalidate on upgrade)
-```
+Strato uses `.strato_cache/strato-v2/` by default. A marker identifies the namespace. Each file has a format header and JSON payload. The key digest includes the complete path and artifact kind. Reads validate identity, kind and content hash. Missing or malformed cached data triggers fresh extraction. Writes use an atomic rename. Clearing the cache preserves unrelated files and older namespaces.
 
 #### Cache Invalidation
 
@@ -163,7 +153,7 @@ Default: `.strato_cache/` in the project root. Binary format using `bincode` for
 | File deleted | Remove from call graph, re-propagate |
 | Config changed | Full re-analysis |
 | strato version changed | Full invalidation |
-| `--clear-cache` flag | Delete cache directory |
+| `--clear-cache` flag | Remove only owned artifacts in the current cache namespace |
 
 #### Caching Flow
 
@@ -197,7 +187,7 @@ Always recompute (not cached):
 |-------|-----------|----------------------|
 | Parse + syntax extraction | ~60% | Reuse Ruff parsed modules; cache Strato-owned extraction |
 | Semantic setup/queries (Ruff/ty facade) | ~25% | Salsa in-run incremental computation |
-| Propagation | ~10% | SCC-based linear-time algorithm |
+| Propagation | ~10% | SCC reachability and shortest-chain selection |
 | Reporting | ~5% | Minimal graph traversal |
 
 #### Performance Complicating Factors

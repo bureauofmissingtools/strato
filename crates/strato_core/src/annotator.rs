@@ -66,7 +66,8 @@ pub fn classify_annotations(
             if !decorators.contains(&expression) {
                 continue;
             }
-            let Some(annotation) = annotation_kind(&call.target, expression.as_str()) else {
+            let Some(annotation) = annotation_kind(&call.target, call.callable_param.as_ref())
+            else {
                 continue;
             };
             match annotation {
@@ -97,7 +98,10 @@ fn definition_key(path: &Utf8Path, qualified_name: &str) -> String {
     format!("{path}:{qualified_name}")
 }
 
-fn annotation_kind(target: &SemanticTarget, expression: &str) -> Option<AnnotationKind> {
+fn annotation_kind(
+    target: &SemanticTarget,
+    param: Option<&CallableParam>,
+) -> Option<AnnotationKind> {
     let annotation_name = match target {
         SemanticTarget::ExternalQualifiedNames(names) => names.iter().find_map(|name| {
             ["blocking", "non_blocking", "unblocker"]
@@ -111,7 +115,7 @@ fn annotation_kind(target: &SemanticTarget, expression: &str) -> Option<Annotati
         "blocking" => Some(AnnotationKind::Blocking),
         "non_blocking" => Some(AnnotationKind::NonBlocking),
         "unblocker" => Some(AnnotationKind::Unblocker {
-            callable_param: unblocker_callable_param(expression),
+            callable_param: param.cloned().unwrap_or(CallableParam::Position(0)),
         }),
         _ => None,
     }
@@ -123,78 +127,4 @@ fn is_strato_annotation(name: &str, annotation: &str) -> bool {
 
 fn normalize_decorator_expression(expression: &str) -> String {
     expression.trim().trim_start_matches('@').trim().to_string()
-}
-
-fn unblocker_callable_param(expression: &str) -> CallableParam {
-    let Some((_, args)) = expression.split_once('(') else {
-        return CallableParam::Position(0);
-    };
-    let Some(args) = args.strip_suffix(')') else {
-        return CallableParam::Position(0);
-    };
-    for argument in split_arguments(args) {
-        let Some((name, value)) = argument.split_once('=') else {
-            continue;
-        };
-        if name.trim() != "callable_param" {
-            continue;
-        }
-        let value = value.trim();
-        if let Ok(index) = value.parse::<u64>() {
-            return CallableParam::Position(index);
-        }
-        if let Some(keyword) = unquote(value) {
-            return CallableParam::Keyword(keyword.to_string());
-        }
-    }
-    CallableParam::Position(0)
-}
-
-fn unquote(value: &str) -> Option<&str> {
-    value
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-        .or_else(|| {
-            value
-                .strip_prefix('\'')
-                .and_then(|value| value.strip_suffix('\''))
-        })
-}
-
-fn split_arguments(args: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut depth = 0_u32;
-    let mut start = 0_usize;
-    for (index, ch) in args.char_indices() {
-        match ch {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                parts.push(args[start..index].trim().to_string());
-                start = index + 1;
-            }
-            _ => {}
-        }
-    }
-    if start < args.len() {
-        parts.push(args[start..].trim().to_string());
-    }
-    parts
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unblocker_param_defaults_and_parses_keyword() {
-        assert_eq!(
-            unblocker_callable_param("unblocker"),
-            CallableParam::Position(0)
-        );
-        assert_eq!(
-            unblocker_callable_param("unblocker(callable_param=\"target\")"),
-            CallableParam::Keyword("target".to_string())
-        );
-    }
 }

@@ -65,6 +65,12 @@ fn call(
         expression: expression.to_string(),
         target,
         is_event_loop_run_in_executor: in_executor,
+        arguments: vec![],
+        invoked: vec![],
+        attribute_read: false,
+        callable_param: None,
+        module_name: None,
+        is_to_thread: false,
         location: loc(start),
     }
 }
@@ -110,6 +116,7 @@ fn graph_builder_registers_callable_kinds_and_first_party_edges() {
         ],
     );
     let semantic_facts = SemanticFacts {
+        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
@@ -123,28 +130,28 @@ fn graph_builder_registers_callable_kinds_and_first_party_edges() {
                 call(
                     "handler",
                     "worker.method()",
-                    first_party(&path, "method"),
+                    first_party(&path, "Worker.method"),
                     false,
                     110,
                 ),
                 call(
                     "handler",
                     "worker.data",
-                    first_party(&path, "data"),
+                    first_party(&path, "Worker.data"),
                     false,
                     120,
                 ),
                 call(
                     "handler",
                     "str(worker)",
-                    first_party(&path, "__str__"),
+                    first_party(&path, "Worker.__str__"),
                     false,
                     130,
                 ),
                 call(
                     "handler",
                     "super().method()",
-                    first_party(&path, "method"),
+                    first_party(&path, "Worker.method"),
                     false,
                     140,
                 ),
@@ -200,6 +207,7 @@ fn graph_builder_materializes_only_known_external_phantoms_and_skips_unknowns() 
     let path = Utf8PathBuf::from("/workspace/app.py");
     let syntax_by_path = syntax(&path, vec![function("handler", "handler", true, &[], 1)]);
     let semantic_facts = SemanticFacts {
+        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path,
             vec![
@@ -264,6 +272,7 @@ fn graph_builder_skips_unknown_dynamic_call_property_and_dunder_without_artifact
     let path = Utf8PathBuf::from("/workspace/app.py");
     let syntax_by_path = syntax(&path, vec![function("handler", "handler", true, &[], 1)]);
     let semantic_facts = SemanticFacts {
+        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path,
             vec![
@@ -312,7 +321,8 @@ fn graph_builder_marks_decorator_and_executor_wrapper_edges() {
             function("handler", "handler", true, &["decorator"], 10),
         ],
     );
-    let semantic_facts = SemanticFacts {
+    let mut semantic_facts = SemanticFacts {
+        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
@@ -327,7 +337,7 @@ fn graph_builder_marks_decorator_and_executor_wrapper_edges() {
                     "handler",
                     "asyncio.to_thread(time.sleep, 1)",
                     externals(&["asyncio.to_thread"]),
-                    true,
+                    false,
                     20,
                 ),
                 call(
@@ -341,6 +351,12 @@ fn graph_builder_marks_decorator_and_executor_wrapper_edges() {
         )]),
         warnings: Vec::new(),
     };
+    let calls = semantic_facts.calls_by_path.get_mut(&path).unwrap();
+    calls[1].is_to_thread = true;
+    for call in &mut calls[1..] {
+        call.arguments
+            .push((CallableParam::Position(0), externals(&["time.sleep"])));
+    }
     let wrappers = BTreeMap::from([(
         "mylib.offload".to_string(),
         ExecutorWrapperConfig {
@@ -371,6 +387,7 @@ fn graph_builder_uses_parsed_decorators_to_classify_decorator_edges() {
         ],
     );
     let semantic_facts = SemanticFacts {
+        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
@@ -416,6 +433,7 @@ fn graph_builder_is_deterministic_across_repeated_builds() {
         ],
     );
     let semantic_facts = SemanticFacts {
+        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
@@ -441,4 +459,61 @@ fn graph_builder_is_deterministic_across_repeated_builds() {
 
     assert_eq!(first.node_snapshots(), second.node_snapshots());
     assert_eq!(first.edge_snapshots(), second.edge_snapshots());
+}
+
+#[test]
+fn real_executor_arguments_have_protected_edges_only_when_recognized() {
+    use strato_core::{
+        AnalysisOptions, discovery::discover_project, parser::parse_project,
+        semantics::analyze_semantics,
+    };
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    for (fixture, target, configured) in [
+        ("a03_executor_safe", "time.sleep", false),
+        ("a04_to_thread_safe", "time.sleep", false),
+        ("a15_executor_wrapper_config", "time.sleep", true),
+        ("a19_alias_wrapper", "time.sleep", true),
+        ("a32_partial_executor_wrapper", "time.sleep", false),
+        ("a42_keyword_executor_wrapper", "slow", true),
+    ] {
+        let manifest =
+            discover_project(fixtures.join(fixture), &AnalysisOptions::defaults()).unwrap();
+        let parsed = parse_project(&manifest).unwrap();
+        let facts = analyze_semantics(&parsed).unwrap();
+        let build = |wrappers: &BTreeMap<String, ExecutorWrapperConfig>| {
+            build_call_graph(
+                &parsed.syntax_by_path,
+                &facts,
+                &manifest.blocking_database,
+                wrappers,
+            )
+        };
+        let graph = build(&manifest.escape_hatch_config.executor_wrappers);
+        assert!(
+            graph.edges().iter().any(|edge| {
+                edge.in_executor
+                    && edge.protected
+                    && edge.via.is_some()
+                    && graph.nodes()[edge.to.0].qualified_name == target
+            }),
+            "{fixture}: {:#?}",
+            graph.edge_snapshots()
+        );
+        if configured {
+            let control = build(&BTreeMap::new());
+            assert!(
+                control
+                    .edges()
+                    .iter()
+                    .any(|edge| !edge.protected
+                        && control.nodes()[edge.to.0].qualified_name == target),
+                "{fixture} should invoke the callback inline without the configured offload policy: {:?}",
+                control.edge_snapshots()
+            );
+            assert!(
+                !control.edges().iter().any(|edge| edge.protected),
+                "{fixture}"
+            );
+        }
+    }
 }

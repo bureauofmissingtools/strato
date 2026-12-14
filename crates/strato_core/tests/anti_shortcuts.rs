@@ -126,7 +126,7 @@ fn validate_expected_json(expected: &Value) -> Result<(), Error> {
 #[test]
 fn current_fixture_loader_schema_guards_remain_intact() {
     let loader_text =
-        std::fs::read_to_string(repo_root().join("crates/strato_core/tests/test_fixtures.rs"))
+        std::fs::read_to_string(repo_root().join("crates/strato_cli/tests/test_fixtures/mod.rs"))
             .expect("read fixture loader");
 
     let violations = fixture_schema_guard_violations(&loader_text);
@@ -300,7 +300,7 @@ fn fixture_schema_guard_violations(loader_text: &str) -> Vec<Violation> {
     .into_iter()
     .filter(|(_, needle)| !loader_text.contains(needle))
     .map(|(guard, _)| Violation {
-        path: Utf8PathBuf::from("crates/strato_core/tests/test_fixtures.rs"),
+        path: Utf8PathBuf::from("crates/strato_cli/tests/test_fixtures/mod.rs"),
         line: 1,
         message: format!("fixture schema guard for {guard} is missing"),
     })

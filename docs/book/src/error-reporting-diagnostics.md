@@ -409,7 +409,7 @@ diagnostics.sort();
 
 #### Blocking Reason Path Selection
 
-When a function has **multiple paths** to different blocking roots, store the **shortest path**. If multiple paths have the same length, select the path whose root cause has the lexicographically smallest `qualified_name`.
+Keep one shortest chain per distinct terminal blocking call site, breaking ties by stable edge order.
 
 #### BTreeMap Usage
 
