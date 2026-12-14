@@ -5,7 +5,6 @@ window.addEventListener('DOMContentLoaded', function () {
 
     window.mermaid.initialize({
         startOnLoad: true,
-        securityLevel: 'loose',
-        theme: document.documentElement.classList.contains('dark') ? 'dark' : 'default'
+        theme: 'default'
     });
 });

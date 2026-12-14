@@ -1,0 +1,62 @@
+/* Leave search, keyboard controls and sidebar layout to mdBook. */
+:root {
+    --content-max-width: 48em;
+    --mono-font: ui-monospace, "DejaVu Sans Mono", monospace;
+}
+.light {
+    --bg: #fcfbf8;
+    --fg: #253043;
+    --sidebar-bg: #f3f2ec;
+    --sidebar-fg: #273246;
+    --sidebar-active: #0647c9;
+    --links: #0647c9;
+    --inline-code-color: #194393;
+    --icons: #505965;
+}
+body {
+    font-family: "IA Writer Quattro S", system-ui, sans-serif;
+}
+.content main :is(p, li, td) {
+    line-height: 1.65;
+}
+.content main :is(h1, h2, h3), .menu-title {
+    font-family: Lora, Georgia, serif;
+    font-weight: 600;
+}
+.content main :is(h1, h2, h3) { line-height: 1.25; }
+#mdbook-searchresults { overflow-wrap: anywhere; }
+.content main h1 {
+    margin-block: 1em 0.6em;
+    color: var(--links);
+}
+.content main h2 {
+    margin-block: 1.7em 0.7em;
+    padding-bottom: 0.35em;
+    border-bottom: 1px solid var(--table-border-color);
+}
+.content main h3 { margin-block: 1.5em 0.6em; }
+.content main a:not(.header) {
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+}
+.content main pre { line-height: 1.5; }
+.content main table {
+    width: 100%;
+    text-align: left;
+    font-size: 0.925em;
+}
+.content main :is(td, th) {
+    vertical-align: top;
+    padding: 0.45em 0.7em;
+    overflow-wrap: anywhere;
+}
+.content main .mermaid {
+    background: white;
+    text-align: center;
+}
+@media (max-width: 600px) {
+    .content main h1 { font-size: 1.7em; }
+    .content main h2 { font-size: 1.35em; }
+    .content main :is(td, th) { padding: 0.4em; }
+    .content main :is(p, li, td, th) code { overflow-wrap: anywhere; }
+}

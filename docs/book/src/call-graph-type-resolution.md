@@ -1,26 +1,24 @@
-# Call Graph & Type Resolution
+# Call graph and type resolution
 
-> **Decision recap:** The call graph is the central data structure for propagation analysis. We chose a node-per-callable model (rather than node-per-statement) to keep graph size manageable and enable efficient traversal. Module, name, and type semantics come from a Strato facade over vendored Ruff/ty; Strato consumes only normalized semantic facts and owns the blocking-specific graph, annotation, propagation, and reporting layers. See [Semantic Substrate](./design-overview.md#semantic-substrate) for the full tradeoff analysis.
+## Graph data model
 
-### Graph Data Model
-
-#### Nodes
+### Nodes
 
 Each executable definition receives its own node. The local key includes the canonical file path, qualified name and definition offset. This separates redefinitions and same-named accessors. The graph stores the accessor role separately. A stub contributes declaration metadata and can designate a matching implementation. An external node holds a library identity and has no executable source location.
 
-#### Edges
+### Edges
 
 A `CallEdge` records the caller, callee, operation kind and byte range. The adapter classifies the AST operation independently of source text. A callback edge can additionally carry the forwarding function in `via` and the actual invocation range in `via_location`. Executor edges mark just the offloaded argument as protected.
 
-### Call Edge Visitor
+## Building call edges
 
-#### `CallEdgeVisitor` Pseudocode
+### Construction pseudocode
 
 The adapter visits source in execution context. The graph builder consumes the resulting facts in stable order.
 
 ```text
 register stubs and local definitions
-for each selected source file:
+for each analyzed source file:
     for each semantic operation in execution scope:
         resolve the enclosing definition by exact key
         add protected callback edges for known executor arguments
@@ -33,53 +31,53 @@ Decorator evaluation, default expressions and class bodies execute in the enclos
 
 Creating a coroutine or generator evaluates its arguments. Its body waits for an appropriate consumer. For a generator expression, creation also evaluates its outer iterable and obtains the iterator. The adapter recognizes direct awaits, common asyncio schedulers, loops, and consumers such as `next` and `list`. It can resume a suspended value from a single reaching assignment. Unconsumed generators and closed coroutines do not create body-execution paths. A coroutine can still have an independently reportable async body. Unreachable statements are skipped where control-flow facts establish that they cannot run.
 
-#### Callee Resolution
+### Callee resolution
 
 The adapter follows resolved definitions, re-exports and inherited members, including inherited initializers. A single reaching assignment can identify a lambda or `functools.partial`. Inline callback forwarding uses the invoked parameter and its call site, so logging before invocation does not break the chain. Consistent local arguments can supply a missing receiver type. Conflicting bindings are left unresolved.
 
-### Semantic Resolution via Vendored Ruff/ty
+## Semantic resolution with Ruff and ty
 
-#### Facts consumed by graph construction
+### Facts consumed by graph construction
 
-`strato_ty_adapter` exposes local definition identities, external aliases and unknown targets. It retains operation kinds and resolved annotation facts for declarations in both source and stub files. See [Phase 3](./analysis-pipeline.md#phase-3-semantics-strato-ty-facade).
+`strato_ty_adapter` exposes local definition identities, external aliases and unknown targets. It retains operation kinds and resolved annotation facts for declarations in both source and stub files. See [semantic resolution](./analysis-pipeline.md#semantic-resolution).
 
-#### Required facade-backed helpers
+### Queries used by the adapter
 
 The current pin needs no vendor patches. The adapter uses ty name and attribute definitions, the semantic model's type and reaching-definition queries, static descriptor slots, member lookup and operator definitions. Public import aliases complement implementation names. The patch ledger in `vendor/ruff-strato-patches.md` records the pin and upgrade checks.
 
-#### What Strato does not consume from ty
+### What Strato does not consume from ty
 
 The core owns blocking classifications, executor policy, graph propagation and diagnostics. The syntax cache excludes the semantic database, resolved targets and graph.
 
-#### Graceful Degradation
+### Missing information
 
 A supported query with an unknown target produces no speculative blocking edge. The verbose summary counts unresolved calls. Unresolved modules and missing imported symbols can generate warnings. Known external rules allow some calls to be classified without a local installation.
 
-#### Ruff/ty Facade Failures and Panics
+### Adapter failures and panics
 
 The facade catches recoverable unwinding panics at query boundaries. The caller records a warning and can continue on other files. This cannot recover from process aborts or fatal setup errors.
 
-### External Symbol Modeling (Phantom Nodes)
+## External symbols
 
-#### Phantom Node Creation
+### Creating phantom nodes
 
 A resolved external alias may identify a selected implementation via a stub. Otherwise blocking stub annotations and the effective database can introduce an external root. External wrapper nodes can also record attribution for a protected edge. Source nodes use explicit annotations and configured rules. An unrelated class named `time` cannot intercept an import of the standard library.
 
-#### External Qualification
+### Resolving aliases
 
 Aliases include public spellings and available implementation names. For example, `requests.get` can resolve through `requests.api.get`. Recognition of a method such as `Session.get` depends on the receiver. An arbitrary method named `get` carries no network classification.
 
-#### Invisible Externals
+### Unmodeled libraries
 
 Strato analyzes selected project bodies. For an external function with no known blocking effect, it has no blocking path to propagate. Use a stub, a configured entry or a module prefix to add knowledge about that library.
 
-### Properties & Dunder Methods
+## Properties and dunder methods
 
-#### Property Detection
+### Property detection
 
 Descriptor access selects a getter, setter or deleter according to the AST context. Reading a property on a class returns the descriptor. An instance read may invoke a resolved `@property` or `functools.cached_property` getter. Strato cannot determine whether an instance cache is already populated at runtime.
 
-#### Dunder Method Mapping
+### Dunder method mapping
 
 These are the main supported operations. The adapter requires a resolved receiver and method. Dynamic dispatch, reflected operands, custom descriptors and arbitrary iterator factories can leave gaps.
 
@@ -93,14 +91,14 @@ These are the main supported operations. The adapter requires a resolved receive
 | `iter(x)`, `next(x)`, iteration | `__iter__` on the iterable and `__next__` on a known iterator |
 | `format(x)`, f-strings | `__format__` or plain-field string fallback. Explicit `!r` and `!a` use `__repr__` and `!s` uses string conversion. |
 
-#### Context Manager Detection
+### Context manager detection
 
 A synchronous `with` statement can call both `__enter__` and `__exit__`. The adapter also recognizes known context managers that return the same receiver, including Requests sessions and synchronous HTTPX clients.
 
-### Qualified Name Conventions
+## Qualified names
 
 A display name is for explanations. Graph construction never looks up an edge by a first-party display name. Source positions survive through the reporter even when two links have identical names.
 
-#### Module Path Derivation
+### Module paths
 
 Use ty's resolved module for joining stubs and implementations and for applying configured rules. Display source paths relative to the project root, including `..` for a sibling stub directory. The reporter receives the actual stub location from graph construction.

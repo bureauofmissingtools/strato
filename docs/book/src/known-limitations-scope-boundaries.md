@@ -1,90 +1,51 @@
-# Known Limitations & Scope Boundaries
+# What a clean run means
 
-**Tags**: everyone
+Exit 0 means the configured policy passed. Advisory findings, accepted debt and gaps in analysis can all coexist with a passing run. Even `--strict` only checks the gaps Strato can count.
 
-### Type System Limitations
+## A missed call with perfect counters
 
-Strato's semantic resolution depends on the Strato facade over vendored Ruff/ty for module, name, type, call, property, and dunder facts. When a supported facade query returns `Unknown` for an individual expression, the call is skipped per the [Precision Policy](./design-overview.md#precision-policy).
+Save this as `main.py` in an empty directory and run `strato check . --strict -v`.
 
-| Limitation | Impact | Mitigation | Status |
-|-----------|--------|------------|--------|
-| **No-annotation dynamic types** | Variables whose type cannot be inferred by ty have unknown type. Method calls on those values are unresolvable. | Add type hints or use `@blocking` decorator. | v1 – by design |
-| **Heavily metaprogrammed code** | Classes generated via metaclasses, `type()`, or `__init_subclass__` are invisible to static analysis. | Annotate generated methods with `@blocking`. | v1 – out of scope |
-| **Runtime type construction** | `type(name, bases, dict)` creates classes at runtime. Strato cannot resolve calls to methods defined this way. | Avoid runtime class construction in async contexts. | v1 – out of scope |
-| **Plugin-based systems** | Frameworks loading callables via entry points or plugin registries are invisible. | Manually annotate plugin callables with `@blocking`. | v1 – out of scope |
-| **Generic type parameters** | `T` in `def process(x: T) -> T` is not resolved. Method calls on `x` are unresolvable. | Use concrete types or `@blocking` annotations. | v1 – no generics support |
-| **Union types** | `x: Union[A, B]` – Strato does not track which branch is active. | Refactor to avoid unions in async contexts. | v1 – no union tracking |
+```python
+import time
 
-### Import System Limitations
+class RemoteObject:
+    def __str__(self):
+        time.sleep(1)
+        return "remote"
 
-Strato relies on vendored Ruff/ty for static import semantics under configured source roots, Python version, and stub paths mapped to ty `environment.extra-paths`. Dynamic or runtime-modified imports remain outside Strato's guarantees.
+async def log_status(obj):
+    print(str(obj))
+```
 
-| Limitation | Impact | Mitigation | Status |
-|-----------|--------|------------|--------|
-| **Dynamic imports** | `importlib.import_module(name)` where `name` is computed at runtime. | Use static imports in async contexts. | v1 – unresolvable |
-| **Runtime import calls even with literal strings** | Strato does not special-case `importlib.import_module("myapp.utils")` as a static import. | Refactor to `import myapp.utils`. | v1 – not implemented |
-| **`.pth` files** | `site-packages/*.pth` files modify `sys.path` at runtime. | Use explicit source roots in config. | v1 – out of scope |
-| **Import hooks** | Custom `sys.meta_path` or `sys.path_hooks` importers. | Use standard filesystem-based imports. | v1 – out of scope |
-| **Conditional imports** | Resolution follows ty's static semantics; Strato does not execute both runtime branches. | Use a single canonical import. | v1 – best-effort |
-| **Star imports** | Supported only in happy-path cases where ty can statically enumerate the exported names. | Use explicit imports. | v1 – best-effort |
-| **Namespace packages (PEP 420)** | Happy-path first-party namespace packages can resolve under configured source roots; support otherwise depends on ty and stub/source-root configuration. External namespace packages are not a Strato guarantee. | Add `__init__.py` or explicit source roots where possible. | v1 – partial |
-| **Circular imports** | Symbols registered before bodies walked, but runtime `ImportError` not detected. | Refactor to eliminate circular imports. | v1 – no runtime validation |
+**Exit 0, no warnings, zero unresolved calls.** Strato can resolve `str`. It has no evidence that `obj` is a `RemoteObject`, so it skips the implicit call to that class's `__str__`. If the real caller passes a `RemoteObject`, this will block.
 
-### Call Graph Limitations
+Change only the signature to `async def log_status(obj: RemoteObject):` and run the same command. Now STRATO004 points at `str(obj)` on line 9 and the command exits 1. Only add a type hint that reflects the real input.
 
-Strato builds a **static call graph** by analyzing function bodies. Runtime state and indirect higher-order patterns can obscure the target.
+## Investigate a missing finding
 
-| Limitation | Impact | Mitigation | Status |
-|-----------|--------|------------|--------|
-| **Callbacks passed as arguments** | Simple direct callback forwarding is modeled at its call site. Arbitrary callback flow remains unresolved. | Use `@blocking` on functions that invoke callbacks. | v1 – partial |
-| **Higher-order functions returning callables** | `handler = get_handler(); handler()` – unresolvable. | Annotate returned callables with `@blocking`. | v1 – unresolvable |
-| **Decorator chains that transform signatures** | Simple returned wrappers can be followed. Dynamically selected replacements and arbitrary decorator stacks may be missed. | Annotate wrappers with `@blocking`. | v1 – partial |
-| **Monkey-patching** | `MyClass.method = some_other_function` – runtime reassignment invisible. | Avoid monkey-patching in async contexts. | v1 – original definition only |
-| **Generators and `yield`** | Explicit iteration and familiar consumers are modeled. Escaping generators and custom consumers may hide execution. | Annotate blocking generators with `@blocking`. | v1 – partial support |
-| **`eval()` / `exec()`** | String-based code execution invisible. | Avoid in async contexts. | v1 – out of scope |
-| **`getattr()` / `setattr()`** | Dynamic attribute access unresolvable. | Use explicit attribute access. | v1 – unresolvable |
-| **General `functools.partial` flow** | A local partial with a single reaching assignment can be followed. Container and arbitrary alias flows can be lost. | Use direct calls or annotate/configure the wrapper that receives the callable. | v1 – limited support |
+Run `strato check . --output json -vv`. Compare `coverage.selected_files` with `analyzed_files`. Look at `failed_files`, `skipped`, `stub_files` and `omitted_local_files` before interpreting counts. Check the target Python version, package roots, Git ignores and installed dependencies. [Selection rules](./appendix-d-configuration-schema.md#source-selection-and-python-version) explain why a helper may be missing.
 
-### Scope Limitations
+For otherwise clean inputs under the default policy, these are separate situations.
 
-| Limitation | Impact | Mitigation | Status |
-|-----------|--------|------------|--------|
-| **asyncio-only** | trio, curio, and anyio framework semantics are not modeled in v1. Built-in escape hatches are asyncio-only. | Use asyncio for v1, or mark project-specific safe boundaries explicitly. | v1 – asyncio only ([Async Library Support](./design-overview.md#async-library-support)) |
-| **No runtime analysis** | Cannot detect blocking calls conditionally skipped at runtime. | Use runtime profiling tools to complement. | v1 – static only |
-| **No inter-process analysis** | Blocking calls in subprocesses invisible. | Subprocess code is isolated from event loop. | v1 – out of scope |
-| **Single-project only** | Does not traverse into installed third-party packages. | Extend blocking database via config. | v1 – first-party focus |
-| **No cross-package analysis** | Monorepo packages analyzed separately. | Run Strato on each package independently. | v1 – single-project only |
+| Example | Evidence in the JSON report | Exit with `--strict` |
+|---|---|---|
+| Import from a missing module (A51) | `unresolved_imports` and an import warning, even with zero unresolved calls | 1 |
+| Call an untyped callback (A31) | `unresolved_calls` and `unresolved_sites`, no warning required | 1 |
+| Resolve an external API without a blocking rule, such as `time.time()` | No blocking edge or gap required | 0 |
+| Implicit method on an unknown receiver, as above | The implicit edge may be missing from all counters | 0 |
 
-### "Skip Silently" Behavior
+Use [the fixture index](./appendix-b-acceptance-test-cases.md) to reproduce A31 and A51. Default checks of both fixtures exit 0.
 
-The [precision policy](./design-overview.md#precision-policy) skips unknown callees. JSON includes an inventory of unresolved calls and missing imports. Those counts cannot measure every missing edge. Runtime choices such as a registry returning one of several subclasses can hide a blocking property. Concrete annotations and `isinstance` checks can narrow a receiver. An abstract file interface can represent an in-memory stream. The built-in database therefore targets concrete file types.
+## Give the analyzer the missing fact
 
-| Case | Behavior | Rationale |
-|------|----------|-----------|
-| **Unresolvable callee** | Facade has no callable target → no call edge created | Unknown != Blocking |
-| **Unknown semantic target → no property/dunder edge** | The facade cannot resolve the property or dunder target → access not checked | Cannot prove which callable would run |
-| **External symbol not in DB** | Third-party symbol without database entry → no phantom node | Only known-blocking third-party functions tracked |
-| **Unresolvable import** | Static missing modules and symbols can produce warnings. Runtime imports can remain invisible. | Cannot analyze what is not available through static filesystem-backed import semantics |
-| **Star import with severe syntax errors** | Target module cannot provide a safe export set → no bindings from star import | Cannot enumerate symbols without reliable declarations |
-| **Decorator replacing function** | Opaque wrapper behavior can be lost | Decorators not executed statically |
-| **Callback parameter invoked** | Callback escapes a simple forwarding function | Higher-order requires interprocedural analysis |
-| **Conditional import branch not resolved by ty** | Binding unavailable to Strato | Best-effort static semantics |
-| **Star import not statically enumerable** | Exported names unavailable to Strato | Avoid guessing imported names |
-| **Monkey-patched method** | Original method analyzed, not patched replacement | Runtime reassignments invisible to static analysis |
-| **`eval()` / `exec()` / `getattr()`** | String-based execution/access invisible | Cannot statically analyze runtime-constructed code |
+- **Unknown receiver.** Use a truthful type annotation, construct a known implementation or narrow a union with `isinstance`. An abstract file interface may also represent an in-memory stream.
+- **Known target, opaque behavior.** Add a [rule](./appendix-d-configuration-schema.md#blocking-rules) or [annotated stub](./blocking-function-database-annotations.md#stub-file-support-pyi). A decorator can classify a resolved target. Decorating a plugin implementation cannot connect an unknown `registry[key]()` call to it. If every use blocks, annotate a wrapper the caller can actually resolve.
+- **Runtime subtype.** For a verified registry mapping only, consider [property dispatch](./appendix-d-configuration-schema.md#runtime-property-dispatch). Recheck the assumption after upgrades.
+- **Runtime-only behavior.** Profile representative inputs. Imports through hooks, monkey patches, generated classes, opaque decorators, unfamiliar generator consumers and callbacks escaping simple forwarders can hide work.
 
-**User guidance:** If Strato misses a blocking call, users can: (1) add type hints to improve resolution, (2) use `@blocking` to manually annotate, (3) refactor dynamic patterns to explicit calls.
+## Scope
 
-### Future Work (v2+)
+Strato follows first-party code across packages within a project. It uses resolved names, stubs and configured rules for external dependencies. Analyze independent projects with their own settings. Built-in executor handling targets asyncio. Trio, AnyIO and Curio scheduling semantics are outside this scope.
 
-| Feature | Description | Priority | Complexity |
-|---------|-------------|----------|------------|
-| **trio/anyio/curio support** | Recognize framework-specific escape hatches | High | Medium |
-| **Framework integration** | Django `sync_to_async`, FastAPI thread offloading, Celery task dispatch | High | High |
-| **Dynamic analysis integration** | Runtime profiling + static call graph correlation | Medium | High |
-| **Auto-fix suggestions** | Generate `asyncio.to_thread` wrapping or suggest async alternatives | Medium | Medium |
-| **IDE plugin / LSP server** | Real-time diagnostics in editors | Medium | High |
-| **Cross-package analysis** | Traverse into installed third-party packages | Medium | High |
-| **Incremental graph updates** | Only rebuild affected subgraph on file change | Low | High |
-| **Watch mode** | Continuous analysis on file save | Low | Low |
-| **Full trace visualization** | Interactive HTML report with call graph | Low | Medium |
+A reported path indicates a potentially blocking operation. Runtime guards, cached values and resource state can affect whether it runs. [Report a missed call or false positive](./appendix-e-repository-structure-implementation-plan.md#report-a-problem).

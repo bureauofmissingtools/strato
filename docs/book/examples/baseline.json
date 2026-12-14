@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "findings": {
+    "12cc7d209cab0dc4a0f08480b11c36c2ef8fabd7898367d1bea8444640239329": {
+      "file": "main.py",
+      "line": 10,
+      "code": "STRATO002",
+      "target": "time.sleep"
+    },
+    "1b2aa15411d6c0c26299bbc9b7c9cc3ecc8892cafc90a4df414baa1ae0f88fbb": {
+      "file": "main.py",
+      "line": 7,
+      "code": "STRATO002",
+      "target": "time.sleep"
+    }
+  }
+}

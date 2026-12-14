@@ -109,6 +109,15 @@ fn grouped_reports_expand_to_the_original_entry_paths() {
     assert!(text.contains("def work(): time.sleep(1)"));
     assert!(text.contains('^'));
     assert!(text.contains("--all-paths"));
+    assert!(text.contains("2 findings in 1 group"), "{text}");
+}
+
+#[test]
+fn intermediate_property_displays_the_waivable_boundary() {
+    let src = include_str!("../../../tests/fixtures/a16_intermediate_property/main.py");
+    let text = run(src, "", "text", 1);
+    assert!(text.contains("main.py:12:20: error STRATO003"), "{text}");
+    assert!(text.contains("main.py:16:5: async boundary"), "{text}");
 }
 
 #[test]

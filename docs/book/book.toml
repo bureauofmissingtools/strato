@@ -11,12 +11,12 @@ create-missing = false
 
 [output.html]
 default-theme = "light"
-preferred-dark-theme = "dark"
+preferred-dark-theme = "navy"
 smart-punctuation = true
 git-repository-url = "https://github.com/tasercake/strato"
 no-section-label = true
-additional-css = ["theme/page-toc.css", "theme/highlight.css"]
-additional-js = ["theme/page-toc.js", "theme/mermaid.min.js", "theme/mermaid-init.js"]
+additional-css = ["theme/strato.css"]
+additional-js = ["theme/shortcuts.js", "theme/mermaid.min.js", "theme/mermaid-init.js"]
 
 [preprocessor.mermaid]
 command = "mdbook-mermaid"
@@ -38,3 +38,6 @@ page-break = true
 [output.html.fold]
 enable = true
 level = 0
+
+[output.html.redirect]
+"open-questions-reviewers.html" = "appendix-e-repository-structure-implementation-plan.html#report-a-problem"

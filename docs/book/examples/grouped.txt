@@ -1,0 +1,10 @@
+main.py:4:5: error STRATO002: Transitive blocking call reachable from async context
+  4 |     time.sleep(1)
+    |     ^
+  chain: handler_a -> helper -> time.sleep
+  1 more path to this site (use --all-paths to expand)
+  main.py:6:11: async function handler_a defined here
+  main.py:3:1: helper defined here
+  main.py:7:5: async boundary: helper
+  help: Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()
+2 findings in 1 group, 0 warnings across 1 source file

@@ -1,121 +1,35 @@
-# Error Reporting & Diagnostics
+# Read diagnostics
 
-> **Decision recap:** [Error Reporting](./design-overview.md#error-reporting) established the intervention point strategy (first-party-deepest vs async-boundary) to guide users to the most actionable fix location. [Determinism Contract](./design-overview.md#determinism-contract) mandates deterministic output ordering for test stability and reproducible CI runs.
+Start at the highlighted expression, then follow `chain` from the async entry to the operation that can block. The first useful fix may be several frames away from the highlighted line.
 
-[async] [tooling]
+## Error codes
 
-### Error Codes
+**STRATO001 · Direct call.** An async function calls a blocking root directly. This includes a call to a function marked `@blocking`. An outer coroutine awaiting the async function does not turn the inner call into STRATO002.
 
-Strato emits four error codes, each corresponding to a distinct pattern of blocking call reachability from async contexts:
+**STRATO002 · Transitive call.** A synchronous helper connects the async boundary to the blocking operation. [Move the helper to a worker](./problem-statement-motivation.md#pass-the-function-to-the-worker) or make the entire path asynchronous.
 
-| Code | Meaning | Severity | Trigger Condition |
-|------|---------|----------|-------------------|
-| `STRATO001` | Direct blocking call in async function | Error | Async function directly calls a blocking function with no intermediary call edges |
-| `STRATO002` | Transitive blocking call reachable from async context | Error | Async function reaches a blocking function through one or more non-special call edges |
-| `STRATO003` | Blocking `@property` accessed in async context | Error | A property read, write or deletion reaches a blocker |
-| `STRATO004` | Blocking dunder method invoked in async context | Error | Implicit dunder method call (e.g., `str(obj)`, `x + y`) transitively blocks |
+**STRATO003 · Property.** A getter, setter or deleter reaches a blocker. Move I/O to an explicit method or obtain the value before reading the property.
 
-#### Message Templates
+**STRATO004 · Implicit method.** A protocol operation such as `str(obj)`, iteration or a synchronous context manager reaches a blocker. Keep conversions cheap and make expensive initialization or loading explicit.
 
-The text renderer shows source context, a chain, related locations and a suggested fix. See [Appendix C](./appendix-c-output-format-specifications.md#text-format) for output from a real fixture. Use structured fields for programmatic comparisons.
+All four default to error severity. The first property or implicit protocol operation on a selected path determines its special code, even inside an intermediate helper.
 
-#### Wrapper Attribution
+## Intervention point strategy
 
-An inline callback invocation retains the forwarding function and its invocation location. A protected executor callback does not generate a diagnostic. Blocking setup inside the wrapper can still appear on an ordinary call path.
+The CLI displays the deepest first-party call site by default. For ordinary calls, `--intervention-strategy async-boundary` moves the highlight to the transition from async code into synchronous work. If there is no first-party transition, Strato uses the final call site. STRATO003 and STRATO004 always highlight the relevant property or implicit operation.
 
-### Error Code Classification Algorithm
+A16 shows why the primary, intervention and terminal locations can all differ. From the repository root, run `strato check tests/fixtures/a16_intermediate_property`.
 
-The first special edge on the selected chain determines STRATO003 (property) or STRATO004 (implicit protocol invocation). For ordinary calls, a blocker called directly by the innermost async function remains STRATO001 even when another coroutine awaits it. A synchronous helper between that boundary and the blocker yields STRATO002.
-
-### Intervention Point Strategy
-
-The primary location is the suggested place to intervene. For STRATO003 and STRATO004 it is always the first property or implicit protocol operation. The following choice applies to ordinary calls.
-
-#### Strategy: `first-party-deepest` (Default)
-
-Select the deepest first-party link with a call site. This identifies the expression closest to the blocking operation.
-
-#### Strategy: `async-boundary`
-
-Choose the first transition from an async caller to a synchronous helper. If no pair of first-party links crosses this boundary, use the final call site.
-
-#### Example Comparison
-
-```python
-import time
-
-async def handle():
-    await process()
-
-async def process():
-    validate()
-
-def validate():
-    time.sleep(1)
+```text
+{{#include ../examples/property.txt}}
 ```
 
-The default points at `time.sleep(1)`. With `--intervention-strategy async-boundary` the primary location moves to `validate()` inside `process`. The chain retains both async frames and the synchronous helper.
+Here the property read lives in a sync helper. To waive just the caller, [use the boundary on line 16](./suppressions.md#choose-the-line). A waiver on the highlighted line 12 has no effect.
 
-#### Tie-Breaking Rules
+## Blocking reason path selection
 
-Stable traversal chooses a shortest path before selecting the primary link. [A55](./appendix-b-acceptance-test-cases.md#a40a55-additional-executable-cases) exercises two equal-length alternatives and one longer detour.
+Strato keeps a shortest explanation for each async intervention and terminal call, breaking ties in stable graph order. Calling the same helper twice on different lines creates two interventions. Different blockers in one getter remain distinct. Inline callback chains retain the forwarder and its invocation site.
 
-### Diagnostic Structure
+The CLI groups results sharing code, primary location, terminal site and root cause. The summary counts findings before grouping. `--all-paths` expands those findings, without enumerating longer detours through cycles. [See a two-caller example](./suppressions.md#how-many-findings-count).
 
-The typed `Report` carries a version, diagnostics and recoverable warnings. The [JSON example](./appendix-c-output-format-specifications.md#json-format) shows the diagnostic fields. A grouped result can also include `additional_paths`.
-
-#### Location Derivation from Ruff AST
-
-Use definition and call-site byte ranges from the same snapshot as the parser. The reporter indexes line starts for coordinate conversion. A resolved stub can provide a related declaration even if a library has no analyzed body.
-
-#### Column Convention (End-to-End)
-
-Lines and columns are one-based. Columns count Unicode code points. SARIF specifies `unicodeCodePoints`.
-
-### Related Locations
-
-#### Related Location Rules by Error Code
-
-Each diagnostic includes the async entry definition when known. STRATO002 can add intermediate definitions and the async boundary. STRATO003 and STRATO004 include the accessor or protocol definition. All three preserve the terminal call site, including when two blockers occur in one accessor. A known source or stub root can supply another definition. The text renderer avoids repeating the primary coordinate.
-
-#### Example: STRATO002 with Related Locations
-
-For `handler → helper → time.sleep`, the default points at `time.sleep` inside `helper`. The reader can follow related locations to the definitions of `handler` and `helper` and to the call at the async boundary.
-
-### Deterministic Output Rules
-
-#### Diagnostic Ordering
-
-Order diagnostics by primary file, line, column, code, chain, message and related locations. Sort warnings by file and message.
-
-#### Blocking Reason Path Selection
-
-Retain a shortest explanation per async intervention and terminal site, breaking ties by stable graph order. Two calls to one helper at different locations are distinct interventions. The CLI streams these explanations through selection, waiver and baseline checks, then groups by code, primary location, terminal and root cause. Each group shows a shortest representative and counts additional paths. Use `--all-paths` for individual interventions. Cyclic detours are omitted.
-
-#### BTreeMap Usage
-
-Ordered maps and sets keep graph registration, stub joins and grouping deterministic.
-
-#### Determinism Contract
-
-The same selected files, environment, configuration and version should produce the same report regardless of worker completion order. Timings are measured separately.
-
-### Output Formats
-
-Strato supports three output formats:
-
-| Format | Use Case | Audience |
-|--------|----------|----------|
-| **Text** | Terminal output, CI logs | Developers reading diagnostics directly |
-| **JSON** | Programmatic consumption, IDE integration | Tools parsing Strato output |
-| **SARIF** | GitHub Code Scanning, IDE integration | Security/quality platforms |
-
-Format is controlled by the `--output` CLI flag:
-
-```bash
-strato check . --output text    # Default
-strato check . --output json
-strato check . --output sarif
-```
-
-Full specifications for each output format are provided in [Appendix C: Output Format Specifications](./appendix-c-output-format-specifications.md#appendix-c-output-format-specifications).
+Diagnostics sort by primary file, line, column and code, then chain, message and related locations. Warnings sort by file and message. Use [structured output](./appendix-c-output-format-specifications.md) for automation.

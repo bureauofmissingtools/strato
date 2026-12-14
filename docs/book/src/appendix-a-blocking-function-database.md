@@ -1,18 +1,18 @@
-# Appendix A: Blocking Function Database (Complete)
+# Blocking functions
 
-These 254 public names are the built-in entries from `strato_core/src/database.rs`. Implementation aliases can resolve to the same rule. The [configuration](./blocking-function-database-annotations.md#user-configuration) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
+These 254 public names come from [the blocking database](https://github.com/tasercake/strato/blob/main/crates/strato_core/src/database.rs). The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
 
 The rules identify APIs that can block. Strato exempts recognized polling forms such as `q.get(block=False)`, `event.wait(0)`, `lock.acquire(blocking=False)` and `future.result(timeout=0)`. A literal zero in an unrelated parameter, such as the item in `q.put(0)`, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A `typing.BinaryIO` or `typing.TextIO` annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.
 
 Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a literal integer port because it needs no DNS or service-name lookup.
 
-### Sleep
+## Sleep
 
 | Public name | Suggested fix |
 |---|---|
 | `time.sleep` | Use asyncio.sleep() |
 
-### Network I/O
+## Network I/O
 
 | Public name | Suggested fix |
 |---|---|
@@ -84,7 +84,7 @@ Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a litera
 | `urllib.request.urlopen` | Use aiohttp |
 | `urllib.request.urlretrieve` | Use aiohttp |
 
-### File I/O
+## File I/O
 
 | Public name | Suggested fix |
 |---|---|
@@ -219,7 +219,7 @@ Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a litera
 | `tempfile.mkdtemp` | Offload file creation and access |
 | `tempfile.mkstemp` | Offload file creation and access |
 
-### Subprocess
+## Subprocess
 
 | Public name | Suggested fix |
 |---|---|
@@ -231,8 +231,8 @@ Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a litera
 | `os.waitid` | Wait for the child process asynchronously |
 | `os.waitpid` | Wait for the child process asynchronously |
 | `subprocess.Popen` | Use asyncio.create_subprocess_exec() |
-| `subprocess.Popen.communicate` | Use asyncio.create_subprocess_exec() |
-| `subprocess.Popen.wait` | Use asyncio.create_subprocess_exec() |
+| `subprocess.Popen.communicate` | Use an asyncio subprocess and await process.communicate() |
+| `subprocess.Popen.wait` | Use an asyncio subprocess and await process.wait() |
 | `subprocess.call` | Use asyncio.create_subprocess_exec() |
 | `subprocess.check_call` | Use asyncio.create_subprocess_exec() |
 | `subprocess.check_output` | Use asyncio.create_subprocess_exec() |
@@ -240,7 +240,7 @@ Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a litera
 | `subprocess.getstatusoutput` | Use asyncio.create_subprocess_exec() |
 | `subprocess.run` | Use asyncio.create_subprocess_exec() |
 
-### Database
+## Database
 
 | Public name | Suggested fix |
 |---|---|
@@ -259,13 +259,13 @@ Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a litera
 | `sqlite3.Cursor.fetchone` | Use aiosqlite |
 | `sqlite3.connect` | Use aiosqlite |
 
-### User Input
+## User Input
 
 | Public name | Suggested fix |
 |---|---|
 | `builtins.input` | Use async input library or run_in_executor |
 
-### Other
+## Other
 
 | Public name | Suggested fix |
 |---|---|

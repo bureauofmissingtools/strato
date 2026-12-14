@@ -1,0 +1,10 @@
+main.py:12:20: error STRATO003: Async function 'handler' accesses blocking property 'DataFetcher.data'
+  12 |     return fetcher.data
+     |                    ^
+  chain: handler -> helper -> DataFetcher.data -> load_remote -> requests.get
+  main.py:14:11: async function handler defined here
+  main.py:5:9: property accessor defined here
+  main.py:9:12: blocking call: requests.get
+  main.py:16:5: async boundary
+  help: Avoid blocking I/O in property accessors used from async code. Use aiohttp or httpx.AsyncClient
+1 finding, 0 warnings across 1 source file
