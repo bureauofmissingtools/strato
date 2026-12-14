@@ -8,8 +8,8 @@ use strato_core::{
     graph::BlockingStatus,
     graph_builder::build_call_graph,
     types::{
-        BlockingCategory, BlockingConfig, BlockingEntry, FileKind, FileSyntax, FunctionSyntax,
-        SemanticCall, SemanticFacts, SemanticTarget, SourceLocation,
+        BlockingCategory, BlockingConfig, BlockingEntry, CallableParam, FileKind, FileSyntax,
+        FunctionSyntax, SemanticCall, SemanticFacts, SemanticTarget, SourceLocation,
     },
 };
 
@@ -75,12 +75,19 @@ fn call(
         expression: expression.to_string(),
         target,
         is_event_loop_run_in_executor: in_executor,
+        arguments: vec![],
+        invoked: vec![],
+        attribute_read: false,
+        callable_param: None,
+        module_name: None,
+        is_to_thread: false,
         location: loc(start),
     }
 }
 
 fn semantic_facts(path: &Utf8PathBuf, calls: Vec<SemanticCall>) -> SemanticFacts {
     SemanticFacts {
+        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(path.clone(), calls)]),
         warnings: Vec::new(),
     }
@@ -254,7 +261,7 @@ fn annotator_turns_resolved_unblocker_into_protected_executor_edge() {
             function("handler", "handler", true, &[], 10),
         ],
     );
-    let semantic_facts = semantic_facts(
+    let mut semantic_facts = semantic_facts(
         &path,
         vec![
             call(
@@ -274,6 +281,12 @@ fn annotator_turns_resolved_unblocker_into_protected_executor_edge() {
         ],
     );
 
+    let calls = semantic_facts.calls_by_path.get_mut(&path).unwrap();
+    let keyword = CallableParam::Keyword("target".to_owned());
+    calls[0].callable_param = Some(keyword.clone());
+    calls[1]
+        .arguments
+        .push((keyword, externals(&["time.sleep"])));
     let graph = build_call_graph(
         &syntax_by_path,
         &semantic_facts,
@@ -289,7 +302,7 @@ fn annotator_turns_resolved_unblocker_into_protected_executor_edge() {
 fn event_loop_run_in_executor_marks_callable_argument_edge_protected() {
     let path = Utf8PathBuf::from("/workspace/app.py");
     let syntax_by_path = syntax(&path, vec![function("handler", "handler", true, &[], 1)]);
-    let semantic_facts = semantic_facts(
+    let mut semantic_facts = semantic_facts(
         &path,
         vec![call(
             "handler",
@@ -300,6 +313,9 @@ fn event_loop_run_in_executor_marks_callable_argument_edge_protected() {
         )],
     );
 
+    semantic_facts.calls_by_path.get_mut(&path).unwrap()[0]
+        .arguments
+        .push((CallableParam::Position(1), externals(&["time.sleep"])));
     let graph = build_call_graph(
         &syntax_by_path,
         &semantic_facts,

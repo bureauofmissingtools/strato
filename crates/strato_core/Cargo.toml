@@ -6,18 +6,18 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+authors.workspace = true
+documentation.workspace = true
 
 [dependencies]
+globset = "0.4.22"
 camino.workspace = true
-miette.workspace = true
-petgraph.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 strato_cache = { path = "../strato_cache" }
 strato_ty_adapter = { path = "../strato_ty_adapter" }
 thiserror.workspace = true
 toml.workspace = true
-tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

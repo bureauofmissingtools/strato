@@ -1,11 +1,11 @@
 //! Strato command-line entry point.
 
 mod args;
-mod config;
 mod output;
 
 use args::{Cli, Command};
 use clap::Parser;
+use strato_core::types::OutputFormat;
 use strato_core::{AnalysisError, AnalysisOptions, ConfigSource, discovery::DiscoverError};
 
 fn main() {
@@ -33,14 +33,29 @@ fn run(cli: Cli) -> i32 {
                 config: config.map_or(ConfigSource::Defaults, ConfigSource::Path),
                 intervention_strategy: intervention_strategy.map(Into::into),
                 severity: severity.map(Into::into),
-                output_format: Some(output.into()),
+                output_format: output.map(Into::into),
                 cache_enabled: no_cache.then_some(false),
                 clear_cache,
                 first_party_modules: (!first_party.is_empty()).then_some(first_party),
                 python_version,
             };
-            match analyze_paths(&paths, &options, verbose, quiet) {
-                Ok(analysis) => match render_output(output, &analysis.json) {
+            if verbose > 0 && !quiet {
+                for path in &paths {
+                    eprintln!("Analyzing {}", path.display());
+                }
+            }
+            match strato_core::analyze_paths_with_options(&paths, &options) {
+                Ok(analysis)
+                    if quiet
+                        && analysis.output_format == OutputFormat::Text
+                        && analysis.exit_code == 0
+                        && analysis.json["warnings"]
+                            .as_array()
+                            .is_some_and(Vec::is_empty) =>
+                {
+                    0
+                }
+                Ok(analysis) => match render_output(analysis.output_format, &analysis.json) {
                     Ok(rendered) => {
                         print!("{rendered}");
                         analysis.exit_code
@@ -56,54 +71,14 @@ fn run(cli: Cli) -> i32 {
     }
 }
 
-fn analyze_paths(
-    paths: &[std::path::PathBuf],
-    options: &AnalysisOptions,
-    verbose: u8,
-    quiet: bool,
-) -> Result<strato_core::AnalysisOutput, AnalysisError> {
-    let mut diagnostics = Vec::new();
-    let mut warnings = Vec::new();
-    let mut exit_code = 0;
-    for path in paths {
-        if verbose > 0 && !quiet {
-            eprintln!("Analyzing {}", path.display());
-        }
-        let analysis = strato_core::analyze_path_with_options(path, options)?;
-        exit_code = exit_code.max(analysis.exit_code);
-        diagnostics.extend(
-            analysis.json["diagnostics"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .cloned(),
-        );
-        warnings.extend(
-            analysis.json["warnings"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .cloned(),
-        );
-    }
-    Ok(strato_core::AnalysisOutput {
-        exit_code,
-        json: serde_json::json!({
-            "version": "1.0",
-            "diagnostics": diagnostics,
-            "warnings": warnings,
-        }),
-    })
-}
-
 fn render_output(
-    output: args::OutputFormat,
+    output: OutputFormat,
     report: &serde_json::Value,
 ) -> Result<String, serde_json::Error> {
     match output {
-        args::OutputFormat::Text => Ok(output::text::render(report)),
-        args::OutputFormat::Json => output::json::render(report),
-        args::OutputFormat::Sarif => output::sarif::render(report),
+        OutputFormat::Text => Ok(output::text::render(report)),
+        OutputFormat::Json => output::json::render(report),
+        OutputFormat::Sarif => output::sarif::render(report),
     }
 }
 

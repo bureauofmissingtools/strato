@@ -980,7 +980,7 @@ args = ["check", ".", "--output", "json"]
                 valid_expected_file(),
                 "unknown field `id`",
             ),
-            (r#""#, valid_expected_file(), "missing field `run`"),
+            ("", valid_expected_file(), "missing field `run`"),
             (
                 r#"[run]
 name = "default"

@@ -54,7 +54,7 @@
             "is_first_party": false
           }
         ],
-        "help": "Avoid blocking I/O in dunder methods invoked from async code",
+        "help": "Avoid blocking I/O in dunder methods invoked from async code. Use aiohttp or httpx",
         "intervention_strategy": "first-party-deepest"
       }
     ],

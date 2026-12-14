@@ -37,7 +37,7 @@
     ],
     "warnings": [
       {
-        "message": "Syntax error in invalid.py",
+        "message": "Syntax error: unexpected EOF while parsing at byte range 46..46",
         "file": "invalid.py"
       }
     ]

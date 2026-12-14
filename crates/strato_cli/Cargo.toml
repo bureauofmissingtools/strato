@@ -6,22 +6,24 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+authors.workspace = true
+documentation.workspace = true
 
 [[bin]]
 name = "strato"
 path = "src/main.rs"
 
 [dependencies]
-anyhow.workspace = true
 clap.workspace = true
-miette.workspace = true
 serde_json.workspace = true
 strato_core = { path = "../strato_core" }
-tracing.workspace = true
 
 [dev-dependencies]
+camino.workspace = true
+serde.workspace = true
+toml.workspace = true
+thiserror.workspace = true
 assert_cmd.workspace = true
-predicates.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 

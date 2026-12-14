@@ -20,6 +20,8 @@ pub enum SemanticError {
 
 /// Query normalized semantic facts through the adapter facade.
 pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, SemanticError> {
+    let database = crate::database::effective_database(&crate::types::BlockingConfig::default());
+    let mut module_names = BTreeMap::new();
     let mut calls_by_path = BTreeMap::new();
     let mut warnings = Vec::new();
 
@@ -28,6 +30,9 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
         match parsed.facade.semantic_facts_in_file(file.id()) {
             Ok(semantics) => {
                 let path = utf8_path(&semantics.path);
+                if let Some(module) = semantics.module_name {
+                    module_names.insert(path.clone(), module);
+                }
                 let calls = semantics
                     .calls
                     .into_iter()
@@ -37,6 +42,25 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
                     .syntax_by_path
                     .get(&path)
                     .is_some_and(|syntax| syntax.kind == FileKind::Stub);
+                if !is_stub {
+                    for module in semantics.unresolved_imports {
+                        let prefix = format!("{module}.");
+                        let known = calls.iter().any(|call| {
+                            let SemanticTarget::ExternalQualifiedNames(names) = &call.target else {
+                                return false;
+                            };
+                            names.iter().any(|name| {
+                                name.starts_with(&prefix) && database.matches_blocking_target(name)
+                            })
+                        });
+                        if !known && !matches!(module.as_str(), "strato" | "strato._annotations") {
+                            warnings.push(AnalysisWarning::General {
+                                path: Some(path.clone()),
+                                message: format!("Unresolvable import: {module}"),
+                            });
+                        }
+                    }
+                }
                 if !calls.is_empty() && !is_stub {
                     calls_by_path.insert(path, calls);
                 }
@@ -49,6 +73,7 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
     }
 
     Ok(SemanticFacts {
+        module_names,
         calls_by_path,
         warnings,
     })
@@ -58,9 +83,26 @@ fn convert_call(call: adapter::AdapterCallSemantic) -> SemanticCall {
     SemanticCall {
         enclosing_qualified_name: call.enclosing_qualified_name,
         expression: call.expression,
+        attribute_read: call.attribute_read,
+        module_name: call.module_name,
+        arguments: call
+            .arguments
+            .into_iter()
+            .map(|(param, target)| (convert_param(param), convert_target(target)))
+            .collect(),
+        invoked: call.invoked.into_iter().map(convert_param).collect(),
+        callable_param: call.callable_param.map(convert_param),
+        is_to_thread: call.is_to_thread,
         target: convert_target(call.target),
         is_event_loop_run_in_executor: call.is_event_loop_run_in_executor,
         location: convert_location(call.location),
+    }
+}
+
+fn convert_param(param: adapter::CallableParam) -> crate::types::CallableParam {
+    match param {
+        adapter::CallableParam::Position(index) => crate::types::CallableParam::Position(index),
+        adapter::CallableParam::Keyword(name) => crate::types::CallableParam::Keyword(name),
     }
 }
 

@@ -22,7 +22,7 @@ use crate::{
     },
 };
 
-const CACHE_FORMAT_VERSION: u32 = 1;
+const CACHE_FORMAT_VERSION: u32 = 2;
 
 /// Output from Phase 2 parsing.
 pub struct ParsedProject {
@@ -60,9 +60,12 @@ fn parse_project_inner(
     manifest: &FileManifest,
     storage: Option<&CacheStorage>,
 ) -> Result<ParsedProject, ParseError> {
-    let project = StratoProject::from_paths(
+    let project = StratoProject::from_paths_with_settings(
         manifest.config.root.as_std_path(),
         manifest.files.iter().map(|file| file.path.as_std_path()),
+        &manifest.source_roots,
+        &manifest.config.stub_paths,
+        &manifest.config.python_version,
     )?;
     let facade = StratoTyFacade::new(project);
     let kinds_by_path = manifest
@@ -109,9 +112,13 @@ fn parse_project_inner(
                 error: error.to_string(),
             }),
         }
-        if let Some(syntax) =
-            read_cached_syntax(storage, previous_manifest.as_ref(), &key, &content_hash)?
-        {
+        if let Some(syntax) = read_cached_syntax(
+            storage,
+            previous_manifest.as_ref(),
+            &key,
+            &content_hash,
+            file.is_stub(),
+        )? {
             syntax_by_path.insert(syntax.path.clone(), syntax);
             continue;
         }
@@ -143,11 +150,16 @@ fn read_cached_syntax(
     manifest: Option<&CacheManifest>,
     key: &StorageKey,
     content_hash: &str,
+    is_stub: bool,
 ) -> Result<Option<FileSyntax>, ParseError> {
     let Some(storage) = storage else {
         return Ok(None);
     };
-    if manifest.and_then(|manifest| manifest.entries.get(key)) != Some(&content_hash.to_string()) {
+    if manifest
+        .and_then(|manifest| manifest.entries.get(key))
+        .map(String::as_str)
+        != Some(content_hash)
+    {
         return Ok(None);
     }
     let Some(artifact) = storage.read(key)? else {
@@ -156,7 +168,10 @@ fn read_cached_syntax(
     let CacheArtifact::Syntax(cached) = artifact else {
         return Ok(None);
     };
-    if cached.content_hash != content_hash {
+    if cached.content_hash != content_hash
+        || cached.syntax.path.as_str() != key.key
+        || (cached.syntax.kind == CachedFileKind::Stub) != is_stub
+    {
         return Ok(None);
     }
     Ok(Some(convert_cached_file_syntax(cached.syntax)))

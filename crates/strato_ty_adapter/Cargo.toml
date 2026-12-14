@@ -6,13 +6,17 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+authors.workspace = true
+documentation.workspace = true
 
 [dependencies]
 camino.workspace = true
+ruff_ranged_value = { path = "../../vendor/ruff/crates/ruff_ranged_value" }
 ruff_db = { path = "../../vendor/ruff/crates/ruff_db", features = ["os"] }
 ruff_python_ast = { path = "../../vendor/ruff/crates/ruff_python_ast" }
 ruff_text_size = { path = "../../vendor/ruff/crates/ruff_text_size" }
 thiserror.workspace = true
+ty_module_resolver = { path = "../../vendor/ruff/crates/ty_module_resolver" }
 ty_project = { path = "../../vendor/ruff/crates/ty_project" }
 ty_python_core = { path = "../../vendor/ruff/crates/ty_python_core" }
 ty_python_semantic = { path = "../../vendor/ruff/crates/ty_python_semantic" }

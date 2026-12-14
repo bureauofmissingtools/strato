@@ -16,6 +16,11 @@ pub(crate) fn render(report: &Value) -> Result<String, serde_json::Error> {
                     "rules": rules(),
                 }
             },
+            "columnKind": "unicodeCodePoints",
+            "invocations": [{
+                "executionSuccessful": true,
+                "toolExecutionNotifications": notifications(report),
+            }],
             "results": results(report),
         }]
     });
@@ -23,6 +28,39 @@ pub(crate) fn render(report: &Value) -> Result<String, serde_json::Error> {
         output.push('\n');
         output
     })
+}
+
+fn notifications(report: &Value) -> Vec<Value> {
+    report["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|warning| {
+            let mut notification = json!({
+                "level": "warning",
+                "message": { "text": warning["message"] },
+            });
+            if let Some(file) = warning["file"].as_str() {
+                notification["locations"] = json!([{
+                    "physicalLocation": { "artifactLocation": { "uri": artifact_uri(file) } }
+                }]);
+            }
+            notification
+        })
+        .collect()
+}
+
+fn artifact_uri(file: &str) -> String {
+    use std::fmt::Write as _;
+    let mut uri = String::new();
+    for byte in file.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            let _ = write!(&mut uri, "%{byte:02X}");
+        }
+    }
+    uri
 }
 
 fn rules() -> Vec<Value> {
@@ -77,6 +115,9 @@ fn result(diagnostic: &Value) -> Value {
         "message": { "text": message },
         "locations": [physical_location(&diagnostic["primary_location"])],
     });
+    if let Some(help) = diagnostic["help"].as_str() {
+        value["message"]["text"] = json!(format!("{message}. {help}"));
+    }
     if let Some(related) = related_locations(diagnostic) {
         value["relatedLocations"] = related;
     }
@@ -90,7 +131,7 @@ fn physical_location(location: &Value) -> Value {
     json!({
         "physicalLocation": {
             "artifactLocation": {
-                "uri": location["file"].as_str().unwrap_or("<unknown>")
+                "uri": artifact_uri(location["file"].as_str().unwrap_or_default())
             },
             "region": region(location)
         }
@@ -123,7 +164,7 @@ fn related_locations(diagnostic: &Value) -> Option<Value> {
                         "id": index + 1,
                         "message": { "text": location["message"].as_str().unwrap_or("related location") },
                         "physicalLocation": {
-                            "artifactLocation": { "uri": location["file"].as_str().unwrap_or("<unknown>") },
+                            "artifactLocation": { "uri": artifact_uri(location["file"].as_str().unwrap_or_default()) },
                             "region": {
                                 "startLine": location["line"].as_u64().unwrap_or(1),
                                 "startColumn": location["column"].as_u64().unwrap_or(1),
@@ -148,13 +189,14 @@ fn code_flow(diagnostic: &Value) -> Option<Value> {
 }
 
 fn thread_flow_location(link: &Value) -> Value {
-    json!({
-        "location": {
-            "message": { "text": link["function"].as_str().unwrap_or("call") },
-            "physicalLocation": {
-                "artifactLocation": { "uri": link["file"].as_str().unwrap_or("<external>") },
-                "region": { "startLine": link["line"].as_u64().unwrap_or(1) }
-            }
-        }
-    })
+    let mut location = json!({
+        "message": { "text": link["function"].as_str().unwrap_or("call") }
+    });
+    if let (Some(file), Some(line)) = (link["file"].as_str(), link["line"].as_u64()) {
+        location["physicalLocation"] = json!({
+            "artifactLocation": { "uri": artifact_uri(file) },
+            "region": { "startLine": line }
+        });
+    }
+    json!({ "location": location })
 }

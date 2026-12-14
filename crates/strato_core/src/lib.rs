@@ -1,4 +1,4 @@
-//! Core types and scaffolding for the Strato analyzer.
+//! Core pipeline for the Strato analyzer.
 
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
@@ -22,12 +22,9 @@ pub mod types;
 /// Strato version used for cache compatibility.
 pub const STRATO_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Errors returned by the analysis scaffolding.
+/// Errors returned by the analysis pipeline.
 #[derive(Debug, Error)]
 pub enum AnalysisError {
-    /// The requested analysis phase has not been implemented yet.
-    #[error("analysis engine is not implemented yet")]
-    NotImplemented,
     /// Discovery failed before full analysis could start.
     #[error(transparent)]
     Discovery(#[from] discovery::DiscoverError),
@@ -97,6 +94,8 @@ impl AnalysisOptions {
 /// Result of one analysis run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnalysisOutput {
+    /// Effective output format after applying CLI overrides.
+    pub output_format: types::OutputFormat,
     /// Process-style exit code.
     pub exit_code: i32,
     /// JSON payload in Strato's v1 schema.
@@ -108,7 +107,15 @@ pub fn analyze_path_with_options(
     path: impl AsRef<std::path::Path>,
     options: &AnalysisOptions,
 ) -> Result<AnalysisOutput, AnalysisError> {
-    let mut manifest = discovery::discover_project(path, options)?;
+    analyze_paths_with_options(&[path], options)
+}
+
+/// Analyze selected files and directories in a single project call graph.
+pub fn analyze_paths_with_options(
+    paths: &[impl AsRef<std::path::Path>],
+    options: &AnalysisOptions,
+) -> Result<AnalysisOutput, AnalysisError> {
+    let mut manifest = discovery::discover_paths(paths, options)?;
     apply_overrides(&mut manifest.config, options)?;
     if options.clear_cache {
         strato_cache::CacheStorage::new(manifest.config.cache_dir.clone()).clear()?;
@@ -149,6 +156,7 @@ pub fn analyze_path_with_options(
     let exit_code = i32::from(!report.diagnostics.is_empty());
 
     Ok(AnalysisOutput {
+        output_format: manifest.config.output_format,
         exit_code,
         json: report.to_json_value(),
     })
@@ -160,8 +168,7 @@ fn derived_warnings(
     config: &types::StratoConfig,
 ) -> Vec<AnalysisWarning> {
     let mut warnings = Vec::new();
-    for (path, syntax) in syntax_by_path {
-        warnings.extend(unresolved_import_warnings(path, syntax, semantics));
+    for path in syntax_by_path.keys() {
         if !python_supports_asyncio_to_thread(&config.python_version)
             && semantics
                 .calls_by_path
@@ -178,40 +185,6 @@ fn derived_warnings(
         }
     }
     warnings
-}
-
-fn unresolved_import_warnings(
-    path: &Utf8PathBuf,
-    syntax: &FileSyntax,
-    semantics: &types::SemanticFacts,
-) -> Vec<AnalysisWarning> {
-    let Some(calls) = semantics.calls_by_path.get(path) else {
-        return Vec::new();
-    };
-    syntax
-        .imports
-        .iter()
-        .filter(|import| import.level == 0)
-        .filter_map(|import| {
-            let module = import.module.as_ref()?;
-            let imported_name = import.name.as_ref()?;
-            let local_name = import.alias.as_ref().unwrap_or(imported_name);
-            calls
-                .iter()
-                .any(|call| {
-                    call.target == types::SemanticTarget::Unknown
-                        && call_callee(call.expression.as_str()) == Some(local_name.as_str())
-                })
-                .then(|| AnalysisWarning::General {
-                    path: Some(path.clone()),
-                    message: format!("Unresolvable import: {module}"),
-                })
-        })
-        .collect()
-}
-
-fn call_callee(expression: &str) -> Option<&str> {
-    expression.split_once('(').map(|(callee, _)| callee.trim())
 }
 
 fn python_supports_asyncio_to_thread(version: &str) -> bool {
@@ -247,11 +220,10 @@ fn apply_overrides(
         validate_python_version(python_version)?;
         config.python_version.clone_from(python_version);
     }
-    let _ = &options.first_party_modules;
     Ok(())
 }
 
-fn validate_python_version(version: &str) -> Result<(), AnalysisError> {
+fn validate_python_version(version: &str) -> Result<(), discovery::DiscoverError> {
     if matches!(
         version,
         "3.7" | "3.8" | "3.9" | "3.10" | "3.11" | "3.12" | "3.13" | "3.14" | "3.15"
@@ -260,8 +232,7 @@ fn validate_python_version(version: &str) -> Result<(), AnalysisError> {
     }
     Err(discovery::DiscoverError::Config {
         message: "Invalid python_version: must be '3.7'...'3.15'".to_string(),
-    }
-    .into())
+    })
 }
 
 fn source_text_by_path(

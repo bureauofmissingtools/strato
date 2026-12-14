@@ -254,6 +254,10 @@ pub struct AdapterCallSiteSyntax {
 /// Semantic facts for one file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterFileSemantics {
+    /// Canonical module supplied by ty.
+    pub module_name: Option<String>,
+    /// Imports missing from the configured environment.
+    pub unresolved_imports: BTreeSet<String>,
     /// File identifier in the facade.
     pub file: FileId,
     /// Normalized file path.
@@ -265,14 +269,35 @@ pub struct AdapterFileSemantics {
 /// Semantic call fact normalized through the facade.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterCallSemantic {
+    /// An attribute read may invoke a descriptor but does not call a bound method.
+    pub attribute_read: bool,
     /// Enclosing declaration qualified name, if any.
     pub enclosing_qualified_name: Option<String>,
     /// Raw call expression.
     pub expression: String,
     /// Resolved target.
     pub target: ResolvedTarget,
+    /// First-party target module, when known.
+    pub module_name: Option<String>,
+    /// Resolved callable arguments at their actual AST positions.
+    pub arguments: Vec<(CallableParam, ResolvedTarget)>,
+    /// Parameters invoked inline by the resolved implementation.
+    pub invoked: Vec<CallableParam>,
+    /// Explicit annotation argument selector.
+    pub callable_param: Option<CallableParam>,
+    /// Recognized `to_thread` for this Python target.
+    pub is_to_thread: bool,
     /// Whether this call is the event-loop executor escape hatch.
     pub is_event_loop_run_in_executor: bool,
     /// Source location.
     pub location: SourceLocation,
+}
+
+/// Argument selector extracted directly from Python syntax.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CallableParam {
+    /// Zero-based positional argument.
+    Position(u64),
+    /// Named argument.
+    Keyword(String),
 }

@@ -2,7 +2,6 @@
 
 use std::process::Command;
 
-use assert_cmd::cargo::cargo_bin;
 use serde_json::Value;
 
 fn fixture_path(name: &str) -> String {
@@ -13,7 +12,7 @@ fn fixture_path(name: &str) -> String {
 }
 
 fn run_strato(args: &[&str]) -> std::process::Output {
-    Command::new(cargo_bin("strato"))
+    Command::new(env!("CARGO_BIN_EXE_strato"))
         .args(args)
         .output()
         .expect("run strato")

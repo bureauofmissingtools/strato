@@ -155,9 +155,9 @@ strato/                              # Monorepo root
 | Crate | Purpose | Dependencies |
 |-------|---------|--------------|
 | `strato_ty_adapter` | Stable facade over vendored Ruff/ty project, parser, resolver, and semantic APIs | `ruff_db`, `ruff_python_ast`, `ty_project`, `ty_module_resolver`, `ty_python_core`, `ty_python_semantic` via `vendor/ruff` paths |
-| `strato_core` | Core analysis library (7-phase pipeline) | `strato_ty_adapter`, `petgraph`, `serde`, `rayon`, `thiserror` |
-| `strato_cache` | Incremental caching subsystem | `serde`, `bincode`, `sha2` |
-| `strato_cli` | CLI binary and output formatters | `strato_core`, `strato_cache`, `clap`, `miette`, `serde_json`, `toml`, `globset` |
+| `strato_core` | Core analysis library (7-phase pipeline) | `strato_ty_adapter`, `strato_cache`, `serde`, `globset`, `thiserror` |
+| `strato_cache` | Incremental caching subsystem | `serde`, `serde_json`, `sha2` |
+| `strato_cli` | CLI binary and output formatters | `strato_core`, `clap`, `serde_json` |
 
 **Vendored Ruff/ty Dependencies:**
 
@@ -178,13 +178,10 @@ The crate list above identifies key consumed crates, not a partial checkout. Str
 
 | Dependency | Version/Source | Purpose |
 |------------|----------------|---------|
-| `petgraph` | `0.6` | Call graph data structure |
 | `serde` | `1` (derive) | Serialization |
-| `bincode` | `1` | Binary cache format |
+| `serde_json` | `1` | Cache payloads and structured output |
 | `clap` | `4` (derive) | CLI argument parsing |
-| `rayon` | `1` | Parallel file processing |
-| `sha2` | `0.10` | File content hashing |
-| `miette` | `7` (fancy) | Beautiful error output |
+| `sha2` | `0.11` | File content hashing |
 
 ### Implementation Milestones
 

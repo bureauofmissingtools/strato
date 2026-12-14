@@ -1,6 +1,6 @@
 //! Phase 6 SCC-based blocking propagation.
 
-use std::{cmp::Ordering, collections::BTreeMap, collections::BTreeSet};
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::{
     graph::{BlockingStatus, CallEdge, CallGraph, EdgeKind, NodeId},
@@ -14,7 +14,7 @@ pub struct PropagationResult {
     pub sccs: Vec<Vec<NodeId>>,
     /// Deterministic condensation DAG edges.
     pub condensation_edges: Vec<CondensedEdge>,
-    /// Blocking reasons for each known or propagated blocking node.
+    /// Shortest explanations for each reportable async entry and distinct blocking site.
     pub blocking_reasons: BTreeMap<NodeId, Vec<BlockingReason>>,
 }
 
@@ -57,231 +57,76 @@ pub struct ChainLink {
     pub is_first_party: bool,
 }
 
-#[derive(Debug, Clone)]
-struct Condensation {
-    edges: Vec<CondensedEdge>,
-    outgoing_edges: BTreeMap<usize, Vec<CondensedEdge>>,
-    edges_by_scc_pair: BTreeMap<(usize, usize), Vec<CallEdge>>,
-    scc_by_node: Vec<usize>,
-}
-
 /// Propagate blocking facts over a Tarjan condensation DAG.
 #[must_use]
 pub fn propagate_blocking(graph: &mut CallGraph) -> PropagationResult {
-    let sccs = tarjan_scc(graph);
-    let condensation = build_condensation(graph, &sccs);
-    let topo_order = topological_order(sccs.len(), &condensation.edges);
-    let incoming_unprotected = incoming_unprotected_edges(graph);
-    let mut paths = vec![Vec::new(); graph.nodes().len()];
-
-    for scc_id in topo_order.into_iter().rev() {
-        process_scc(
-            graph,
-            &sccs[scc_id],
-            scc_id,
-            &condensation,
-            &incoming_unprotected,
-            &mut paths,
-        );
+    let mut filtered = false;
+    let mut outgoing = vec![Vec::new(); graph.nodes().len()];
+    for edge in graph.edges() {
+        if !edge_is_protected(edge)
+            && graph.nodes()[edge.from.0].blocking_status != BlockingStatus::KnownNonBlocking
+            && graph.nodes()[edge.to.0].blocking_status != BlockingStatus::KnownNonBlocking
+        {
+            outgoing[edge.from.0].push(edge);
+        } else {
+            filtered = true;
+        }
     }
 
-    let blocking_reasons = graph
-        .nodes()
-        .iter()
-        .filter(|node| {
-            matches!(
-                node.blocking_status,
-                BlockingStatus::KnownBlocking | BlockingStatus::PropagatedBlocking
-            )
-        })
-        .filter_map(|node| {
-            (!paths[node.id.0].is_empty()).then(|| (node.id, paths[node.id.0].clone()))
-        })
-        .collect();
-
+    // Tarjan emits sinks first. Only edges that transmit the effect participate
+    // in cycles, so each component can be classified once in this order.
+    let mut sccs = components(&outgoing);
+    let mut blocking = vec![false; graph.nodes().len()];
+    for component in &sccs {
+        if component.iter().any(|id| {
+            graph.nodes()[id.0].blocking_status == BlockingStatus::KnownBlocking
+                || outgoing[id.0].iter().any(|edge| blocking[edge.to.0])
+        }) {
+            for id in component {
+                blocking[id.0] = true;
+            }
+        }
+    }
+    sccs.sort_unstable_by_key(|component| component[0]);
+    let mut component_of = vec![0; graph.nodes().len()];
+    index_components(&mut component_of, &sccs);
+    let blocking_reasons = explanations(graph, &outgoing, &sccs, &component_of, &blocking);
+    // The public graph metadata describes all calls. A protected back-edge
+    // may close a structural cycle even though it transmits no effect.
+    if filtered {
+        sccs = tarjan_scc(graph);
+        index_components(&mut component_of, &sccs);
+    }
+    let condensation_edges = condensed_edges(graph, &component_of);
+    for (index, blocked) in blocking.into_iter().enumerate() {
+        if blocked && graph.nodes()[index].blocking_status == BlockingStatus::Unknown {
+            graph.set_blocking_status(NodeId(index), BlockingStatus::PropagatedBlocking);
+        }
+    }
     PropagationResult {
         sccs,
-        condensation_edges: condensation.edges,
+        condensation_edges,
         blocking_reasons,
     }
 }
 
-/// Decompose the call graph into SCCs using Tarjan's algorithm.
-#[must_use]
-pub fn tarjan_scc(graph: &CallGraph) -> Vec<Vec<NodeId>> {
-    let adjacency = adjacency_by_node(graph);
-    let mut state = TarjanState::new(adjacency);
-    for node in graph.nodes() {
-        if state.indexes[node.id.0].is_none() {
-            state.connect(node.id);
-        }
-    }
-    state
-        .components
-        .sort_by(|left, right| left.first().cmp(&right.first()));
-    state.components
-}
-
-fn process_scc(
-    graph: &mut CallGraph,
-    scc: &[NodeId],
-    scc_id: usize,
-    condensation: &Condensation,
-    incoming_unprotected: &[Vec<CallEdge>],
-    paths: &mut [Vec<BlockingReason>],
-) {
-    let mut frontier = BTreeSet::new();
-
-    for node_id in scc {
-        if graph.nodes()[node_id.0].blocking_status == BlockingStatus::KnownBlocking {
-            let reason = BlockingReason {
-                root_cause: *node_id,
-                chain_links: Vec::new(),
-            };
-            if relax_path(paths, *node_id, reason, graph) {
-                frontier.insert(*node_id);
-            }
-        }
-    }
-
-    if let Some(outgoing_edges) = condensation.outgoing_edges.get(&scc_id) {
-        for condensed_edge in outgoing_edges {
-            if condensed_edge.all_calls_in_executor {
-                continue;
-            }
-            if let Some(edges) = condensation
-                .edges_by_scc_pair
-                .get(&(condensed_edge.from_scc, condensed_edge.to_scc))
-            {
-                for edge in edges.iter().filter(|edge| !edge_is_protected(edge)) {
-                    for tail_reason in paths[edge.to.0].clone() {
-                        let Some(reason) = prepend_edge(graph, edge, &tail_reason) else {
-                            continue;
-                        };
-                        if relax_path(paths, edge.from, reason, graph) {
-                            frontier.insert(edge.from);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    while let Some(node_id) = frontier.pop_first() {
-        let tail_reasons = paths[node_id.0].clone();
-        for edge in &incoming_unprotected[node_id.0] {
-            if condensation.scc_by_node[edge.from.0] != scc_id {
-                continue;
-            }
-            for tail_reason in &tail_reasons {
-                let Some(reason) = prepend_edge(graph, edge, tail_reason) else {
-                    continue;
-                };
-                if relax_path(paths, edge.from, reason, graph) {
-                    frontier.insert(edge.from);
-                }
-            }
-        }
-    }
-
-    for node_id in scc {
-        if graph.nodes()[node_id.0].blocking_status == BlockingStatus::Unknown
-            && !paths[node_id.0].is_empty()
-        {
-            graph.set_blocking_status(*node_id, BlockingStatus::PropagatedBlocking);
+fn index_components(component_of: &mut [usize], sccs: &[Vec<NodeId>]) {
+    for (index, component) in sccs.iter().enumerate() {
+        for node in component {
+            component_of[node.0] = index;
         }
     }
 }
 
-fn relax_path(
-    paths: &mut [Vec<BlockingReason>],
-    node_id: NodeId,
-    candidate: BlockingReason,
-    graph: &CallGraph,
-) -> bool {
-    if graph.nodes()[node_id.0].blocking_status == BlockingStatus::KnownNonBlocking {
-        return false;
-    }
-    if paths[node_id.0].contains(&candidate) {
-        return false;
-    }
-    paths[node_id.0].push(candidate);
-    paths[node_id.0].sort_by(|left, right| compare_reasons(left, right, graph));
-    true
-}
-
-fn compare_reasons(left: &BlockingReason, right: &BlockingReason, graph: &CallGraph) -> Ordering {
-    left.chain_links
-        .len()
-        .cmp(&right.chain_links.len())
-        .then_with(|| {
-            graph.nodes()[left.root_cause.0]
-                .qualified_name
-                .cmp(&graph.nodes()[right.root_cause.0].qualified_name)
-        })
-        .then_with(|| left.chain_links.cmp(&right.chain_links))
-        .then_with(|| left.root_cause.cmp(&right.root_cause))
-}
-
-fn prepend_edge(
-    graph: &CallGraph,
-    edge: &CallEdge,
-    tail_reason: &BlockingReason,
-) -> Option<BlockingReason> {
-    let source_node = &graph.nodes()[edge.from.0];
-    let target_node = &graph.nodes()[edge.to.0];
-    if tail_reason
-        .chain_links
-        .iter()
-        .any(|link| link.function_name == source_node.identity)
-    {
-        return None;
-    }
-    let mut chain_links = Vec::with_capacity(tail_reason.chain_links.len() + 1);
-    chain_links.push(ChainLink {
-        function_name: source_node.identity.clone(),
-        function_location: source_node.location,
-        call_site_location: Some(edge.location),
-        callee_name: target_node.identity.clone(),
-        edge_kind: edge.kind,
-        is_async: source_node.is_async,
-        is_first_party: source_node.location.is_some(),
-    });
-    chain_links.extend(tail_reason.chain_links.iter().cloned());
-    Some(BlockingReason {
-        root_cause: tail_reason.root_cause,
-        chain_links,
-    })
-}
-
-fn build_condensation(graph: &CallGraph, sccs: &[Vec<NodeId>]) -> Condensation {
-    let mut scc_by_node = vec![0; graph.nodes().len()];
-    for (scc_id, scc) in sccs.iter().enumerate() {
-        for node_id in scc {
-            scc_by_node[node_id.0] = scc_id;
-        }
-    }
-
-    let mut protection_by_pair = BTreeMap::<(usize, usize), bool>::new();
-    let mut edges_by_scc_pair = BTreeMap::<(usize, usize), Vec<CallEdge>>::new();
+fn condensed_edges(graph: &CallGraph, component_of: &[usize]) -> Vec<CondensedEdge> {
+    let mut pairs = BTreeMap::new();
     for edge in graph.edges() {
-        let from_scc = scc_by_node[edge.from.0];
-        let to_scc = scc_by_node[edge.to.0];
-        if from_scc == to_scc {
-            continue;
+        let pair = (component_of[edge.from.0], component_of[edge.to.0]);
+        if pair.0 != pair.1 {
+            *pairs.entry(pair).or_insert(true) &= edge_is_protected(edge);
         }
-        let pair = (from_scc, to_scc);
-        protection_by_pair
-            .entry(pair)
-            .and_modify(|all_protected| *all_protected &= edge_is_protected(edge))
-            .or_insert_with(|| edge_is_protected(edge));
-        edges_by_scc_pair
-            .entry(pair)
-            .or_default()
-            .push(edge.clone());
     }
-
-    let edges = protection_by_pair
+    pairs
         .into_iter()
         .map(
             |((from_scc, to_scc), all_calls_in_executor)| CondensedEdge {
@@ -290,132 +135,170 @@ fn build_condensation(graph: &CallGraph, sccs: &[Vec<NodeId>]) -> Condensation {
                 all_calls_in_executor,
             },
         )
-        .collect::<Vec<_>>();
-    let mut outgoing_edges = BTreeMap::<usize, Vec<CondensedEdge>>::new();
-    for edge in &edges {
-        outgoing_edges.entry(edge.from_scc).or_default().push(*edge);
-    }
-
-    Condensation {
-        edges,
-        outgoing_edges,
-        edges_by_scc_pair,
-        scc_by_node,
-    }
-}
-
-fn topological_order(scc_count: usize, edges: &[CondensedEdge]) -> Vec<usize> {
-    let mut adjacency = vec![BTreeSet::new(); scc_count];
-    let mut indegrees = vec![0_usize; scc_count];
-    for edge in edges {
-        if adjacency[edge.from_scc].insert(edge.to_scc) {
-            indegrees[edge.to_scc] += 1;
-        }
-    }
-
-    let mut ready = indegrees
-        .iter()
-        .enumerate()
-        .filter_map(|(scc_id, indegree)| (*indegree == 0).then_some(scc_id))
-        .collect::<BTreeSet<_>>();
-    let mut order = Vec::with_capacity(scc_count);
-
-    while let Some(scc_id) = ready.pop_first() {
-        order.push(scc_id);
-        for target in adjacency[scc_id].clone() {
-            indegrees[target] -= 1;
-            if indegrees[target] == 0 {
-                ready.insert(target);
-            }
-        }
-    }
-
-    if order.len() != scc_count {
-        let ordered = order.iter().copied().collect::<BTreeSet<_>>();
-        order.extend((0..scc_count).filter(|scc_id| !ordered.contains(scc_id)));
-    }
-
-    order
-}
-
-fn adjacency_by_node(graph: &CallGraph) -> Vec<Vec<NodeId>> {
-    let mut adjacency = vec![BTreeSet::new(); graph.nodes().len()];
-    for edge in graph.edges() {
-        adjacency[edge.from.0].insert(edge.to);
-    }
-    adjacency
-        .into_iter()
-        .map(|targets| targets.into_iter().collect())
         .collect()
 }
 
-fn incoming_unprotected_edges(graph: &CallGraph) -> Vec<Vec<CallEdge>> {
-    let mut incoming = vec![Vec::new(); graph.nodes().len()];
-    for edge in graph.edges().iter().filter(|edge| !edge_is_protected(edge)) {
-        incoming[edge.to.0].push(edge.clone());
+fn explanations(
+    graph: &CallGraph,
+    outgoing: &[Vec<&CallEdge>],
+    components: &[Vec<NodeId>],
+    component_of: &[usize],
+    blocking: &[bool],
+) -> BTreeMap<NodeId, Vec<BlockingReason>> {
+    let is_async = |id: NodeId| {
+        let node = &graph.nodes()[id.0];
+        node.is_async && node.location.is_some()
+    };
+    let mut nested = vec![false; components.len()];
+    for edge in outgoing.iter().flatten() {
+        if is_async(edge.from)
+            && is_async(edge.to)
+            && component_of[edge.from.0] != component_of[edge.to.0]
+        {
+            nested[component_of[edge.to.0]] = true;
+        }
     }
-    incoming
+
+    let mut result = BTreeMap::<NodeId, Vec<BlockingReason>>::new();
+    let mut visited = vec![None; graph.nodes().len()];
+    let mut parent = vec![None; graph.nodes().len()];
+    for (index, component) in components.iter().enumerate() {
+        if nested[index] || !blocking[component[0].0] {
+            continue;
+        }
+        // Start together at all async members of a recursive component. A
+        // recursive call must never suppress a direct blocker in its caller.
+        let mut queue = VecDeque::new();
+        for &id in component {
+            if is_async(id) {
+                parent[id.0] = None;
+                visited[id.0] = Some(index);
+                queue.push_back(id);
+            }
+        }
+        // One predecessor per visited node. Reconstruct a chain only for
+        // terminal calls, including separate call sites to the same blocker.
+        while let Some(node) = queue.pop_front() {
+            for &edge in &outgoing[node.0] {
+                if !blocking[edge.to.0] {
+                    continue;
+                }
+                if graph.nodes()[edge.to.0].blocking_status == BlockingStatus::KnownBlocking {
+                    let (entry, reason) = explain(graph, edge, &parent);
+                    result.entry(entry).or_default().push(reason);
+                } else if visited[edge.to.0] != Some(index) {
+                    parent[edge.to.0] = Some(edge);
+                    visited[edge.to.0] = Some(index);
+                    queue.push_back(edge.to);
+                }
+            }
+        }
+    }
+    result
+}
+
+fn explain(
+    graph: &CallGraph,
+    terminal: &CallEdge,
+    parent: &[Option<&CallEdge>],
+) -> (NodeId, BlockingReason) {
+    let mut chain_links = Vec::new();
+    let mut edge = terminal;
+    loop {
+        let source = &graph.nodes()[edge.from.0];
+        chain_links.push(ChainLink {
+            function_name: source.identity.clone(),
+            function_location: source.location,
+            call_site_location: Some(edge.location),
+            callee_name: graph.nodes()[edge.to.0].identity.clone(),
+            edge_kind: edge.kind,
+            is_async: source.is_async,
+            is_first_party: source.location.is_some(),
+        });
+        let Some(previous) = parent[edge.from.0] else {
+            break;
+        };
+        edge = previous;
+    }
+    chain_links.reverse();
+    (
+        edge.from,
+        BlockingReason {
+            root_cause: terminal.to,
+            chain_links,
+        },
+    )
 }
 
 fn edge_is_protected(edge: &CallEdge) -> bool {
     edge.protected || edge.in_executor
 }
 
-#[derive(Debug, Clone)]
-struct TarjanState {
-    next_index: usize,
-    stack: Vec<NodeId>,
-    on_stack: Vec<bool>,
-    indexes: Vec<Option<usize>>,
-    lowlinks: Vec<usize>,
-    adjacency: Vec<Vec<NodeId>>,
-    components: Vec<Vec<NodeId>>,
+/// Decompose all edges in the supplied graph, including protected calls.
+#[must_use]
+pub fn tarjan_scc(graph: &CallGraph) -> Vec<Vec<NodeId>> {
+    let mut outgoing = vec![Vec::new(); graph.nodes().len()];
+    for edge in graph.edges() {
+        outgoing[edge.from.0].push(edge);
+    }
+    let mut sccs = components(&outgoing);
+    sccs.sort_unstable_by_key(|component| component[0]);
+    sccs
 }
 
-impl TarjanState {
-    fn new(adjacency: Vec<Vec<NodeId>>) -> Self {
-        let node_count = adjacency.len();
-        Self {
-            next_index: 0,
-            stack: Vec::new(),
-            on_stack: vec![false; node_count],
-            indexes: vec![None; node_count],
-            lowlinks: vec![0; node_count],
-            adjacency,
-            components: Vec::new(),
+// Explicit DFS frames keep deeply nested call graphs off the Rust stack.
+fn components(outgoing: &[Vec<&CallEdge>]) -> Vec<Vec<NodeId>> {
+    let mut next = 0;
+    let mut indices = vec![None; outgoing.len()];
+    let mut low = vec![0; outgoing.len()];
+    let mut stack = Vec::new();
+    let mut active = vec![false; outgoing.len()];
+    let mut components = Vec::new();
+    for root in 0..outgoing.len() {
+        if indices[root].is_some() {
+            continue;
         }
-    }
-
-    fn connect(&mut self, node_id: NodeId) {
-        self.indexes[node_id.0] = Some(self.next_index);
-        self.lowlinks[node_id.0] = self.next_index;
-        self.next_index += 1;
-        self.stack.push(node_id);
-        self.on_stack[node_id.0] = true;
-
-        for target in self.adjacency[node_id.0].clone() {
-            if self.indexes[target.0].is_none() {
-                self.connect(target);
-                self.lowlinks[node_id.0] = self.lowlinks[node_id.0].min(self.lowlinks[target.0]);
-            } else if self.on_stack[target.0] {
-                let target_index = self.indexes[target.0].expect("stacked node has an index");
-                self.lowlinks[node_id.0] = self.lowlinks[node_id.0].min(target_index);
+        let mut frames = vec![(root, 0)];
+        while let Some((id, cursor)) = frames.last_mut() {
+            let id = *id;
+            if *cursor == 0 {
+                indices[id] = Some(next);
+                low[id] = next;
+                next += 1;
+                stack.push(id);
+                active[id] = true;
             }
-        }
-
-        if self.lowlinks[node_id.0] == self.indexes[node_id.0].expect("node has an index") {
-            let mut component = Vec::new();
-            while let Some(member) = self.stack.pop() {
-                self.on_stack[member.0] = false;
-                component.push(member);
-                if member == node_id {
-                    break;
+            if let Some(edge) = outgoing[id].get(*cursor) {
+                *cursor += 1;
+                let child = edge.to.0;
+                if let Some(index) = indices[child] {
+                    if active[child] {
+                        low[id] = low[id].min(index);
+                    }
+                } else {
+                    frames.push((child, 0));
                 }
+                continue;
             }
-            component.sort();
-            self.components.push(component);
+            frames.pop();
+            if let Some(&(parent, _)) = frames.last() {
+                low[parent] = low[parent].min(low[id]);
+            }
+            if Some(low[id]) == indices[id] {
+                let mut component = Vec::new();
+                while let Some(member) = stack.pop() {
+                    active[member] = false;
+                    component.push(NodeId(member));
+                    if member == id {
+                        break;
+                    }
+                }
+                component.sort_unstable();
+                components.push(component);
+            }
         }
     }
+    components
 }
 
 #[cfg(test)]
@@ -664,7 +547,10 @@ mod tests {
         assert_eq!(statuses["unsafe_peer"], BlockingStatus::PropagatedBlocking);
         assert_eq!(statuses["time.sleep"], BlockingStatus::KnownBlocking);
         assert!(!result.blocking_reasons.contains_key(&safe));
-        assert!(result.blocking_reasons.contains_key(&unsafe_peer));
+        assert!(
+            result.blocking_reasons.is_empty(),
+            "sync-only paths need no diagnostics"
+        );
     }
 
     #[test]
@@ -690,5 +576,84 @@ mod tests {
             reason_snapshot(&first_graph, &first),
             reason_snapshot(&second_graph, &second)
         );
+    }
+
+    #[test]
+    fn recursion_retains_every_distinct_blocking_site() {
+        let mut graph = CallGraph::default();
+        let a = function(&mut graph, "a", true, BlockingStatus::Unknown, 1);
+        let b = function(&mut graph, "b", true, BlockingStatus::Unknown, 10);
+        let sleep = external(&mut graph, "time.sleep", BlockingStatus::KnownBlocking);
+        call(&mut graph, a, a, false, 20);
+        call(&mut graph, a, b, false, 21);
+        call(&mut graph, b, a, false, 22);
+        call(&mut graph, a, sleep, false, 23);
+        call(&mut graph, b, sleep, false, 24);
+        call(&mut graph, b, sleep, false, 25);
+        let result = propagate_blocking(&mut graph);
+        assert_eq!(result.blocking_reasons[&a].len(), 1);
+        assert_eq!(result.blocking_reasons[&b].len(), 2);
+        assert!(
+            result
+                .blocking_reasons
+                .values()
+                .flatten()
+                .all(|reason| reason.chain_links.len() == 1)
+        );
+    }
+
+    #[test]
+    fn reconverging_paths_do_not_multiply_diagnostics() {
+        let mut graph = CallGraph::default();
+        let handler = function(&mut graph, "handler", true, BlockingStatus::Unknown, 0);
+        let mut prev = handler;
+        for i in 1..=30 {
+            let next = function(
+                &mut graph,
+                &format!("level{i}"),
+                false,
+                BlockingStatus::Unknown,
+                i,
+            );
+            let alternate = function(
+                &mut graph,
+                &format!("detour{i}"),
+                false,
+                BlockingStatus::Unknown,
+                i,
+            );
+            call(&mut graph, prev, alternate, false, 1);
+            call(&mut graph, alternate, next, false, 2);
+            call(&mut graph, prev, next, false, 3);
+            call(&mut graph, prev, next, false, 4);
+            prev = next;
+        }
+        let sleep = external(&mut graph, "time.sleep", BlockingStatus::KnownBlocking);
+        call(&mut graph, prev, sleep, false, 5);
+        graph.finish_edges();
+        let result = propagate_blocking(&mut graph);
+        let reasons = &result.blocking_reasons[&handler];
+        assert_eq!(reasons.len(), 1);
+        assert_eq!(reasons[0].chain_links.len(), 31);
+        assert_eq!(reasons[0].chain_links[0].call_site_location, Some(loc(3)));
+    }
+
+    #[test]
+    fn protected_edges_can_close_structural_cycles_without_transmitting_blocking() {
+        let mut graph = CallGraph::default();
+        let a = function(&mut graph, "a", true, BlockingStatus::Unknown, 1);
+        let b = function(&mut graph, "b", false, BlockingStatus::Unknown, 10);
+        let sleep = external(&mut graph, "time.sleep", BlockingStatus::KnownBlocking);
+        call(&mut graph, a, b, true, 21);
+        call(&mut graph, b, a, false, 22);
+        call(&mut graph, b, sleep, false, 24);
+        let result = propagate_blocking(&mut graph);
+        assert_eq!(result.sccs, tarjan_scc(&graph));
+        assert_eq!(graph.nodes()[a.0].blocking_status, BlockingStatus::Unknown);
+        assert_eq!(
+            graph.nodes()[b.0].blocking_status,
+            BlockingStatus::PropagatedBlocking
+        );
+        assert!(result.blocking_reasons.is_empty());
     }
 }

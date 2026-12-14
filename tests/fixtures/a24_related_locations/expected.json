@@ -32,6 +32,12 @@
           },
           {
             "file": "main.py",
+            "line": 7,
+            "column": 5,
+            "message": "async boundary: helper"
+          },
+          {
+            "file": "main.py",
             "line": 4,
             "column": 5,
             "message": "blocking call: time.sleep"
@@ -60,7 +66,7 @@
             "is_first_party": false
           }
         ],
-        "help": "Wrap the blocking call in `await asyncio.to_thread(...)` or use async alternative",
+        "help": "Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()",
         "intervention_strategy": "first-party-deepest"
       }
     ],

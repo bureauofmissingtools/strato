@@ -202,19 +202,107 @@ fn cache_invalidates_when_strato_version_changes() {
 }
 
 #[test]
-fn clear_cache_removes_stale_cache_contents_before_analysis() {
+fn clear_cache_invalidates_only_owned_files() {
     let (_temp, root) = project();
     analyze(&root, Some(true), true);
     let stale = root.join(".strato_cache").join("stale.txt");
     write(&stale, "stale");
 
+    let key = syntax_key(&root, "main.py");
+    storage(&root).clear().unwrap();
+    assert!(storage(&root).read_manifest().unwrap().is_none());
+    assert!(storage(&root).read(&key).unwrap().is_none());
     analyze(&root, Some(true), true);
-
-    assert!(!stale.exists());
+    assert_eq!(fs::read_to_string(stale).unwrap(), "stale");
     assert!(
         storage(&root)
             .read_manifest()
             .expect("read manifest")
             .is_some()
     );
+}
+
+#[test]
+fn clear_does_not_remove_files_in_a_configured_sibling_directory() {
+    let (_temp, root) = project();
+    let other = root.join("files");
+    write(&other.join("manifest.bin"), "not a cache");
+    write(&other.join("strato-v2/manifest.bin"), "also not a cache");
+    let project = root.join("project");
+    write(
+        &project.join("pyproject.toml"),
+        "[tool.strato]\ncache_dir='../files'\n",
+    );
+    write(&project.join("main.py"), "pass");
+    analyze(&project, Some(false), true);
+    analyze(&project, Some(true), true);
+    assert_eq!(
+        fs::read_to_string(other.join("strato-v2/manifest.bin")).unwrap(),
+        "also not a cache"
+    );
+    assert_eq!(
+        fs::read_to_string(other.join("manifest.bin")).unwrap(),
+        "not a cache"
+    );
+}
+
+#[test]
+fn warm_cache_preserves_identical_files_with_colliding_flattened_paths() {
+    let (_temp, root) = project();
+    write(
+        &root.join("main.py"),
+        "from a.b import slow\nasync def handler(): slow()\n",
+    );
+    write(&root.join("a/__init__.py"), "");
+    for name in ["a/b.py", "a_b.py"] {
+        write(&root.join(name), "import time\ndef slow(): time.sleep(1)\n");
+    }
+    let cold = analyze(&root, Some(true), true);
+    assert_eq!(cold["diagnostics"].as_array().unwrap().len(), 1);
+    assert_eq!(analyze(&root, Some(true), false), cold);
+    assert_eq!(analyze(&root, Some(false), false), cold);
+
+    // Even a matching content hash cannot authorize a different source path.
+    let wrong = storage(&root)
+        .read(&syntax_key(&root, "a_b.py"))
+        .unwrap()
+        .unwrap();
+    storage(&root)
+        .write(&syntax_key(&root, "b.py"), &wrong)
+        .unwrap();
+    assert_eq!(analyze(&root, Some(true), false), cold);
+}
+
+#[test]
+fn corrupt_cache_is_a_miss_and_is_repaired() {
+    let (_temp, root) = project();
+    let cold = analyze(&root, Some(true), true);
+    let namespace = root.join(".strato_cache/strato-v2");
+    for entry in fs::read_dir(namespace).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none() {
+            continue;
+        }
+        fs::write(&path, b"corrupt").unwrap();
+        assert_eq!(analyze(&root, Some(true), false), cold);
+        assert_ne!(fs::read(&path).unwrap(), b"corrupt");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_cache_namespace_is_rejected() {
+    let (_temp, root) = project();
+    let target = root.join("important");
+    fs::create_dir(&target).unwrap();
+    fs::create_dir(root.join(".strato_cache")).unwrap();
+    std::os::unix::fs::symlink(&target, root.join(".strato_cache/strato-v2")).unwrap();
+    let storage = storage(&root);
+    assert!(storage.clear().is_err());
+    assert!(
+        storage
+            .write_manifest(&strato_cache::CacheManifest::new(1))
+            .is_err()
+    );
+    assert_eq!(fs::read_dir(target).unwrap().count(), 0);
 }

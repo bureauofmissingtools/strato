@@ -1,109 +1,36 @@
 #![allow(missing_docs)]
 
-use std::{
-    sync::{OnceLock, mpsc},
-    thread,
-    time::Duration,
-};
-
+use assert_cmd::Command;
 use camino::Utf8PathBuf;
 use serde_json::Value;
+use std::{fs, sync::OnceLock, time::Duration};
 
 mod test_fixtures;
 
-use test_fixtures::{AcceptanceFixture, FixtureRun};
+use test_fixtures::AcceptanceFixture;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FixtureRunOutput {
-    exit_code: i32,
-    json: Value,
-}
-
-fn analyze_fixture_once(
+fn invoke(
     fixture: &AcceptanceFixture,
-    cache_enabled: bool,
-    clear_cache: bool,
-) -> Result<FixtureRunOutput, strato_core::AnalysisError> {
-    let options = strato_core::AnalysisOptions {
-        config: strato_core::ConfigSource::Defaults,
-        cache_enabled: Some(cache_enabled),
-        clear_cache,
-        ..strato_core::AnalysisOptions::defaults()
-    };
-    let output = strato_core::analyze_path_with_options(fixture.root.as_std_path(), &options)?;
-
-    Ok(FixtureRunOutput {
-        exit_code: output.exit_code,
-        json: output.json,
-    })
-}
-
-fn cleanup_fixture_cache(fixture: &AcceptanceFixture) {
-    let _ = std::fs::remove_dir_all(fixture.root.join(".strato_cache"));
-}
-
-fn analyze_fixture_run(
-    fixture: &AcceptanceFixture,
-    _run: &FixtureRun,
-) -> Result<FixtureRunOutput, strato_core::AnalysisError> {
-    let result = (|| match fixture.id.as_str() {
-        "A21" => {
-            let fresh = analyze_fixture_once(fixture, false, true)?;
-            let seeded = analyze_fixture_once(fixture, true, true)?;
-            let cached = analyze_fixture_once(fixture, true, false)?;
-
-            assert_eq!(fresh.json, seeded.json, "{}: cache seed parity", fixture.id);
-            assert_eq!(seeded.json, cached.json, "{}: cache hit parity", fixture.id);
-
-            Ok(fresh)
-        }
-        "A37" => {
-            let baseline = analyze_fixture_once(fixture, false, true)?;
-            let cached = analyze_fixture_once(fixture, true, false)?;
-
-            assert_eq!(
-                baseline.json, cached.json,
-                "{}: cached-path parity",
-                fixture.id
-            );
-
-            Ok(cached)
-        }
-        _ => analyze_fixture_once(fixture, false, true),
-    })();
-    cleanup_fixture_cache(fixture);
-    result
-}
-
-fn run_with_fixture_timeout<T, F>(
-    id: &str,
-    name: &str,
-    timeout_milliseconds: Option<u64>,
-    run: F,
-) -> T
-where
-    T: Send + 'static,
-    F: FnOnce() -> T + Send + 'static,
-{
-    let Some(milliseconds) = timeout_milliseconds else {
-        return run();
-    };
-
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let result = run();
-        let _ = sender.send(result);
-    });
-
-    match receiver.recv_timeout(Duration::from_millis(milliseconds)) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            panic!("{id}: {name} exceeded fixture timeout of {milliseconds}ms")
-        }
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            panic!("{id}: {name} fixture run exited before sending a result")
-        }
+    root: &std::path::Path,
+    extra: &[&str],
+) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_strato"));
+    command
+        .current_dir(root)
+        .args(&fixture.manifest.run.args)
+        .args(extra);
+    if let Some(milliseconds) = fixture.expected.timeout_milliseconds {
+        command.timeout(Duration::from_millis(milliseconds));
     }
+    let output = command.output().expect("run fixture CLI");
+    assert_eq!(
+        output.status.code(),
+        Some(fixture.expected.exit_code),
+        "{}: {}: unexpected exit or timeout: {output:?}",
+        fixture.id,
+        fixture.name
+    );
+    output
 }
 
 fn fixture_root() -> Utf8PathBuf {
@@ -151,17 +78,6 @@ fn acceptance_fixtures_are_well_formed() {
     assert_full_json_contract_covers_error_codes(fixtures);
 }
 
-#[test]
-fn fixture_timeout_marks_slow_run_failed() {
-    let result = std::panic::catch_unwind(|| {
-        run_with_fixture_timeout("A0", "timeout test", Some(50), || {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        });
-    });
-
-    assert!(result.is_err(), "run exceeding timeout should fail");
-}
-
 fn assert_full_json_contract_covers_error_codes(fixtures: &[AcceptanceFixture]) {
     let mut covered_codes = fixtures
         .iter()
@@ -186,47 +102,46 @@ fn assert_full_json_contract_covers_error_codes(fixtures: &[AcceptanceFixture]) 
 }
 
 fn assert_fixture_matches_expected(fixture: &AcceptanceFixture) {
-    let run = &fixture.manifest.run;
     let expected = &fixture.expected;
+    // Materialize every declared input, including helper modules and stubs, but
+    // never inherit a checkout's cache or write back into the fixture.
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for input in fixture
+        .sources
+        .iter()
+        .chain(&fixture.config_files)
+        .chain(&fixture.manifest.extra_files)
+    {
+        let target = root.join(input);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::copy(fixture.root.join(input), target).unwrap();
+    }
+    let output = invoke(fixture, root, &[]);
     if let Some(expected_error) = &expected.error {
-        let fixture_for_run = fixture.clone();
-        let timeout_milliseconds = expected.timeout_milliseconds;
-        let error = run_with_fixture_timeout(
-            &fixture.id,
-            &fixture.name,
-            timeout_milliseconds,
-            move || {
-                let error = analyze_fixture_once(&fixture_for_run, false, true)
-                    .expect_err("expected fatal analysis error");
-                cleanup_fixture_cache(&fixture_for_run);
-                error
-            },
-        );
+        let message = String::from_utf8_lossy(&output.stderr);
         assert!(
-            error.to_string().contains(expected_error),
-            "{}: {} expected error containing '{}', got '{}'",
-            fixture.id,
-            fixture.name,
-            expected_error,
-            error
+            message.contains(expected_error),
+            "{}: {message}",
+            fixture.id
         );
         return;
     }
-    let fixture_for_run = fixture.clone();
-    let run_for_run = run.clone();
-    let timeout_milliseconds = expected.timeout_milliseconds;
-    let actual_run = run_with_fixture_timeout(
-        &fixture.id,
-        &fixture.name,
-        timeout_milliseconds,
-        move || analyze_fixture_run(&fixture_for_run, &run_for_run).expect("analyze fixture run"),
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        actual_run.exit_code, expected.exit_code,
-        "{}: {} exit code",
-        fixture.id, fixture.name
-    );
-    let actual = actual_run.json;
+    let actual: Value = serde_json::from_slice(&output.stdout).unwrap();
+    for extra in [&[][..], &["--no-cache"][..]] {
+        let repeat = invoke(fixture, root, extra);
+        assert_eq!(
+            output.stdout, repeat.stdout,
+            "{}: output differs on repeat {extra:?}",
+            fixture.id
+        );
+        assert_eq!(output.stderr, repeat.stderr);
+    }
     if expected.mode == "full_json" {
         assert_eq!(actual, expected.output, "{}: {}", fixture.id, fixture.name);
     } else {
