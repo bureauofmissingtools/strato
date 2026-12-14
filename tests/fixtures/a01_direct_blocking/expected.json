@@ -41,7 +41,7 @@
             "is_first_party": false
           }
         ],
-        "help": "Wrap in `await asyncio.to_thread(...)` or use async alternative",
+        "help": "Use asyncio.sleep() or offload the call from the async function",
         "intervention_strategy": "first-party-deepest"
       }
     ],

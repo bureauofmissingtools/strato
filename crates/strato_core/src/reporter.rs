@@ -132,7 +132,7 @@ pub struct ReportLocation {
 }
 
 /// Related diagnostic context.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct RelatedLocation {
     /// Project-relative `/`-normalized file path.
     pub file: String,
@@ -215,6 +215,7 @@ pub fn build_report(input: ReportInput<'_>) -> Report {
         .map(|warning| report_warning(warning, input.project_root))
         .collect::<Vec<_>>();
     warnings.sort_by(compare_warnings);
+    warnings.dedup();
 
     Report {
         version: REPORT_VERSION,
@@ -225,11 +226,22 @@ pub fn build_report(input: ReportInput<'_>) -> Report {
 
 struct ReportContext {
     definitions: BTreeMap<String, DefinitionLocation>,
+    line_starts: BTreeMap<Utf8PathBuf, Vec<usize>>,
 }
 
 impl ReportContext {
     fn new(input: &ReportInput<'_>) -> Self {
         let mut definitions = BTreeMap::new();
+        let line_starts = input
+            .source_text_by_path
+            .iter()
+            .map(|(path, source)| {
+                let starts = std::iter::once(0)
+                    .chain(source.match_indices('\n').map(|(offset, _)| offset + 1))
+                    .collect();
+                (path.clone(), starts)
+            })
+            .collect::<BTreeMap<_, Vec<usize>>>();
         for (path, syntax) in input.syntax_by_path {
             for function in &syntax.functions {
                 if let Some(location) = location_for(
@@ -237,6 +249,7 @@ impl ReportContext {
                     function.location,
                     input.project_root,
                     input.source_text_by_path,
+                    &line_starts,
                 ) {
                     let identity = definition_key(path, &function.qualified_name);
                     let definition = DefinitionLocation {
@@ -280,7 +293,10 @@ impl ReportContext {
                 }
             }
         }
-        Self { definitions }
+        Self {
+            definitions,
+            line_starts,
+        }
     }
 }
 
@@ -325,9 +341,6 @@ fn diagnostic_for_reason(
     if input.graph.nodes().get(node_id.0)?.identity != chain[0].function_name {
         return None;
     }
-    if has_incoming_async_first_party_edge(input.graph, node_id) {
-        return None;
-    }
 
     let code = classify_error_code(chain);
     let primary_link = select_primary_link(chain, code, input.intervention_strategy)?;
@@ -344,8 +357,12 @@ fn diagnostic_for_reason(
     let root_name = root.identity.as_str();
     let message_subject = special_subject(chain, code).unwrap_or(root_name);
     let diagnostic_chain = report_chain(chain, root_name, context);
-    let related_locations = related_locations(chain, code, root_name, context, &primary_location);
-    let help = help_text(code, root_name, input.blocking_database);
+    let related_locations = related_locations(chain, code, root_name, context, input);
+    let help = help_text(
+        code,
+        input.graph.database_name(reason.root_cause),
+        input.blocking_database,
+    );
 
     Some(Diagnostic {
         code,
@@ -356,15 +373,6 @@ fn diagnostic_for_reason(
         chain: diagnostic_chain,
         help,
         intervention_strategy: input.intervention_strategy.into(),
-    })
-}
-
-fn has_incoming_async_first_party_edge(graph: &CallGraph, node_id: NodeId) -> bool {
-    graph.edges().iter().any(|edge| {
-        edge.to == node_id && {
-            let caller = &graph.nodes()[edge.from.0];
-            caller.is_async && caller.location.is_some() && !edge.protected
-        }
     })
 }
 
@@ -381,15 +389,22 @@ fn adjust_bare_property_location(
     let Some(source) = input.source_text_by_path.get(&path) else {
         return;
     };
-    let Some(source_line) = source.lines().nth(location.line.saturating_sub(1)) else {
+    let Some(&start) = context
+        .line_starts
+        .get(&path)
+        .and_then(|starts| starts.get(location.line.saturating_sub(1)))
+    else {
         return;
     };
-    let attr_index = location.column.saturating_sub(1);
-    if attr_index > source_line.len() {
+    let Some(source_line) = source[start..].lines().next() else {
         return;
-    }
-    let before = &source_line[..attr_index];
-    let after = &source_line[attr_index..];
+    };
+    let Some((before, after)) = link.call_site_location.and_then(|site| {
+        let index = usize::try_from(site.start).ok()?.checked_sub(start)?;
+        source_line.split_at_checked(index)
+    }) else {
+        return;
+    };
     let leading = before.len() - before.trim_start().len();
     let expression_prefix = before[leading..].trim_end();
     if !expression_prefix.is_empty()
@@ -400,7 +415,7 @@ fn adjust_bare_property_location(
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch.is_ascii_whitespace())
     {
-        location.column = leading + 1;
+        location.column = before[..leading].chars().count() + 1;
     }
 }
 
@@ -464,7 +479,7 @@ fn select_async_boundary(chain: &[ChainLink]) -> Option<&ChainLink> {
     chain
         .windows(2)
         .find_map(|window| (window[0].is_async && !window[1].is_async).then_some(&window[0]))
-        .or_else(|| chain.first())
+        .or_else(|| chain.last())
 }
 
 fn location_for_link(
@@ -480,6 +495,7 @@ fn location_for_link(
         link.call_site_location?,
         project_root,
         source_text_by_path,
+        &context.line_starts,
     )
 }
 
@@ -536,7 +552,7 @@ fn related_locations(
     code: ErrorCode,
     root_name: &str,
     context: &ReportContext,
-    primary_location: &ReportLocation,
+    input: &ReportInput<'_>,
 ) -> Vec<RelatedLocation> {
     let mut locations = Vec::new();
     if let Some(async_definition) = context.definitions.get(&chain[0].function_name) {
@@ -544,13 +560,7 @@ fn related_locations(
             &async_definition.location,
             format!(
                 "async function {} defined here",
-                context
-                    .definitions
-                    .get(&chain[0].function_name)
-                    .map_or_else(
-                        || display_name(&chain[0].function_name),
-                        |definition| { definition.display_name.clone() }
-                    )
+                async_definition.display_name
             ),
         ));
     }
@@ -568,10 +578,33 @@ fn related_locations(
                     ));
                 }
             }
-            locations.push(related(
-                primary_location,
-                format!("blocking call: {root_name}"),
-            ));
+            if let Some(boundary) = select_async_boundary(chain)
+                && let Some(location) = location_for_link(
+                    boundary,
+                    input.project_root,
+                    input.source_text_by_path,
+                    context,
+                )
+                && Some(boundary) != chain.last()
+            {
+                locations.push(related(
+                    &location,
+                    format!("async boundary: {}", display_name(&boundary.callee_name)),
+                ));
+            }
+            if let Some(terminal) = chain.last()
+                && let Some(location) = location_for_link(
+                    terminal,
+                    input.project_root,
+                    input.source_text_by_path,
+                    context,
+                )
+            {
+                locations.push(related(
+                    &location,
+                    format!("blocking call: {}", display_name(root_name)),
+                ));
+            }
         }
         ErrorCode::Strato003 => add_special_related(
             &mut locations,
@@ -625,13 +658,11 @@ fn related(location: &ReportLocation, message: String) -> RelatedLocation {
 }
 
 fn dedupe_related(locations: Vec<RelatedLocation>) -> Vec<RelatedLocation> {
-    let mut deduped = Vec::new();
-    for location in locations {
-        if !deduped.contains(&location) {
-            deduped.push(location);
-        }
-    }
-    deduped
+    let mut seen = std::collections::BTreeSet::new();
+    locations
+        .into_iter()
+        .filter(|item| seen.insert(item.clone()))
+        .collect()
 }
 
 fn message_text(code: ErrorCode, async_name: &str, root_name: &str) -> String {
@@ -655,30 +686,33 @@ fn message_text(code: ErrorCode, async_name: &str, root_name: &str) -> String {
     }
 }
 
-fn help_text(code: ErrorCode, _root_name: &str, _blocking_database: &BlockingDatabase) -> String {
+fn help_text(code: ErrorCode, root_name: &str, database: &BlockingDatabase) -> String {
+    let recommendation = database
+        .canonical_name(root_name)
+        .and_then(|name| database.entries.get(name))
+        .map_or("Use an async alternative", |entry| entry.help.as_str());
     match code {
         ErrorCode::Strato003 => {
-            "Avoid blocking I/O in property getters used from async code".to_string()
+            format!("Avoid blocking I/O in property getters used from async code. {recommendation}")
         }
-        ErrorCode::Strato004 => {
-            "Avoid blocking I/O in dunder methods invoked from async code".to_string()
-        }
+        ErrorCode::Strato004 => format!(
+            "Avoid blocking I/O in dunder methods invoked from async code. {recommendation}"
+        ),
         ErrorCode::Strato001 => {
-            "Wrap in `await asyncio.to_thread(...)` or use async alternative".to_string()
+            format!("{recommendation} or offload the call from the async function")
         }
-        ErrorCode::Strato002 => {
-            "Wrap the blocking call in `await asyncio.to_thread(...)` or use async alternative"
-                .to_string()
-        }
+        ErrorCode::Strato002 => format!(
+            "Offload the synchronous call at the async boundary or convert the chain to async. {recommendation}"
+        ),
     }
 }
 
 fn report_warning(warning: &AnalysisWarning, project_root: &Utf8Path) -> ReportWarning {
     match warning {
-        AnalysisWarning::SyntaxError { path, error: _ } => {
+        AnalysisWarning::SyntaxError { path, error } => {
             let file = relative_path(path, project_root);
             ReportWarning {
-                message: format!("Syntax error in {file}"),
+                message: format!("Syntax error: {error}"),
                 file: Some(file),
             }
         }
@@ -698,10 +732,13 @@ fn location_for(
     source_location: SourceLocation,
     project_root: &Utf8Path,
     source_text_by_path: &BTreeMap<Utf8PathBuf, String>,
+    line_starts: &BTreeMap<Utf8PathBuf, Vec<usize>>,
 ) -> Option<ReportLocation> {
     let source = source_text_by_path.get(path)?;
-    let (line, column) = coordinate(source, source_location.start)?;
-    let _ = source_location.end;
+    let starts = line_starts.get(path)?;
+    let offset = usize::try_from(source_location.start).ok()?;
+    let line = starts.partition_point(|start| *start <= offset);
+    let column = source.get(starts[line - 1]..offset)?.chars().count() + 1;
     Some(ReportLocation {
         file: relative_path(path, project_root),
         line,
@@ -709,22 +746,6 @@ fn location_for(
         end_line: None,
         end_column: None,
     })
-}
-
-fn coordinate(source: &str, offset: u32) -> Option<(usize, usize)> {
-    let offset = usize::try_from(offset).ok()?;
-    if offset > source.len() || !source.is_char_boundary(offset) {
-        return None;
-    }
-    let prefix = &source[..offset];
-    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
-    let column = prefix
-        .rsplit_once('\n')
-        .map_or(prefix, |(_, suffix)| suffix)
-        .chars()
-        .count()
-        + 1;
-    Some((line, column))
 }
 
 fn relative_path(path: &Utf8Path, project_root: &Utf8Path) -> String {
@@ -998,6 +1019,7 @@ mod tests {
                     "related_locations": [
                         {"file": "main.py", "line": 1, "column": 11, "message": "async function handler defined here"},
                         {"file": "main.py", "line": 4, "column": 1, "message": "helper defined here"},
+                        {"file": "main.py", "line": 2, "column": 5, "message": "async boundary: helper"},
                         {"file": "main.py", "line": 5, "column": 5, "message": "blocking call: time.sleep"}
                     ],
                     "chain": [
@@ -1005,7 +1027,7 @@ mod tests {
                         {"function": "helper", "file": "main.py", "line": 4, "is_async": false, "is_first_party": true},
                         {"function": "time.sleep", "file": null, "line": null, "is_async": false, "is_first_party": false}
                     ],
-                    "help": "Wrap the blocking call in `await asyncio.to_thread(...)` or use async alternative",
+                    "help": "Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()",
                     "intervention_strategy": "first-party-deepest"
                 }],
                 "warnings": []
@@ -1079,7 +1101,7 @@ mod tests {
             json["warnings"],
             json!([
                 {"message": "adapter warning: zeta"},
-                {"message": "Syntax error in main.py", "file": "main.py"},
+                {"message": "Syntax error: alpha", "file": "main.py"},
                 {"message": "adapter warning: beta", "file": "main.py"}
             ])
         );

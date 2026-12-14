@@ -105,6 +105,7 @@ pub struct CallGraph {
     nodes: Vec<CallGraphNode>,
     node_by_name: BTreeMap<String, NodeId>,
     edges: Vec<CallEdge>,
+    database_names: BTreeMap<NodeId, String>,
 }
 
 impl CallGraph {
@@ -179,11 +180,25 @@ impl CallGraph {
         id
     }
 
+    /// Record the fully qualified database match independently of display aliases.
+    pub(crate) fn set_database_name(&mut self, id: NodeId, name: String) {
+        self.database_names.insert(id, name);
+    }
+
+    pub(crate) fn database_name(&self, id: NodeId) -> &str {
+        self.database_names
+            .get(&id)
+            .unwrap_or(&self.nodes[id.0].qualified_name)
+    }
+
     pub(crate) fn add_edge(&mut self, edge: CallEdge) {
-        if !self.edges.contains(&edge) {
-            self.edges.push(edge);
-            self.edges.sort();
-        }
+        self.edges.push(edge);
+    }
+
+    /// Canonicalize once after all files have contributed their semantic edges.
+    pub(crate) fn finish_edges(&mut self) {
+        self.edges.sort_unstable();
+        self.edges.dedup();
     }
 
     pub(crate) fn set_blocking_status(&mut self, id: NodeId, status: BlockingStatus) {
