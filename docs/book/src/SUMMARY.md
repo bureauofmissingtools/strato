@@ -1,31 +1,40 @@
 # Summary
 
-- [Introduction](intro.md)
-- [Motivation](problem-statement-motivation.md)
+# Getting started
+
+- [Install Strato](intro.md)
+- [Find and fix a blocking call](problem-statement-motivation.md)
+- [What a clean run means](known-limitations-scope-boundaries.md)
 
 ---
 
-# Design
+# Using Strato
 
-- [Design Overview](design-overview.md)
-- [Architecture Overview](architecture-overview.md)
-- [Analysis Pipeline](analysis-pipeline.md)
-- [Call Graph & Type Resolution](call-graph-type-resolution.md)
-- [Blocking Propagation](blocking-propagation.md)
-- [Blocking Function Database & Annotations](blocking-function-database-annotations.md)
-- [Escape Hatches & Executor Wrappers](escape-hatches-executor-wrappers.md)
-- [Error Reporting & Diagnostics](error-reporting-diagnostics.md)
-- [Supporting Systems](supporting-systems.md)
-- [Known Limitations & Scope Boundaries](known-limitations-scope-boundaries.md)
-- [Open Questions for Reviewers](open-questions-reviewers.md)
+- [Read diagnostics](error-reporting-diagnostics.md)
+- [Configure a project](appendix-d-configuration-schema.md)
+- [Annotations and stubs](blocking-function-database-annotations.md)
+- [Executor wrappers](escape-hatches-executor-wrappers.md)
+- [Waivers and baselines](suppressions.md)
+- [Run in CI](ci.md)
 
 ---
 
-# Appendices
+# Reference
 
-- [A: Blocking Function Database (Complete)](appendix-a-blocking-function-database.md)
-- [B: Acceptance Test Cases](appendix-b-acceptance-test-cases.md)
-- [C: Output Format Specifications](appendix-c-output-format-specifications.md)
-- [D: Configuration Schema](appendix-d-configuration-schema.md)
-- [E: Repository Structure & Implementation Plan](appendix-e-repository-structure-implementation-plan.md)
+- [CLI and exit codes](supporting-systems.md)
+- [Blocking functions](appendix-a-blocking-function-database.md)
+- [JSON and SARIF](appendix-c-output-format-specifications.md)
 - [Glossary](glossary.md)
+
+---
+
+# Internals
+
+- [Architecture and Rust API](architecture-overview.md)
+- [Design decisions](design-overview.md)
+- [Analysis and caching](analysis-pipeline.md)
+- [Call graph and type resolution](call-graph-type-resolution.md)
+- [Blocking propagation](blocking-propagation.md)
+- [Performance and validation](validation.md)
+- [Acceptance fixtures](appendix-b-acceptance-test-cases.md)
+- [Contributing](appendix-e-repository-structure-implementation-plan.md)

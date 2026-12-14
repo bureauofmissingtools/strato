@@ -1,0 +1,43 @@
+{
+  "version": "1.1",
+  "diagnostics": [],
+  "warnings": [
+    {
+      "kind": "import",
+      "message": "Unresolvable import: does_not_exist",
+      "file": "main.py"
+    }
+  ],
+  "coverage": {
+    "python_version": "3.9",
+    "source_roots": [
+      "."
+    ],
+    "selected_files": [
+      "main.py"
+    ],
+    "analyzed_files": [
+      "main.py"
+    ],
+    "failed_files": [],
+    "stub_files": [],
+    "skipped": {},
+    "source_files": 1,
+    "unresolved_calls": 0,
+    "unresolved_sites": {},
+    "unresolved_imports": {
+      "main.py": [
+        "does_not_exist"
+      ]
+    },
+    "omitted_local_files": {},
+    "warning_count": 1,
+    "waived": 0,
+    "baselined": 0,
+    "findings": 0,
+    "policy_failures": [
+      "analysis_warnings"
+    ]
+  },
+  "exit_code": 1
+}

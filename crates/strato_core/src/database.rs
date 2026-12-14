@@ -385,8 +385,14 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     ),
     (
         "subprocess.Popen",
-        "communicate wait",
-        "Use asyncio.create_subprocess_exec()",
+        "communicate",
+        "Use an asyncio subprocess and await process.communicate()",
+        BlockingCategory::Subprocess,
+    ),
+    (
+        "subprocess.Popen",
+        "wait",
+        "Use an asyncio subprocess and await process.wait()",
         BlockingCategory::Subprocess,
     ),
     (

@@ -49,8 +49,12 @@ async def serve_{i}(value: int) -> str:
 """
         for i in range(10)
     )
-    print(f"{files} distinct modules, one shared dependency, ten handlers per module")
-    timings = {key: [] for key in ("fresh", "cached", "edit", "disabled")}
+    print(
+        f"{files - 1} modules with ten offloads and one clock call each, one shared dependency"
+    )
+    # Keep a cache-disabled control for each source snapshot and report size.
+    modes = ("fresh", "cached", "unchanged_disabled", "edit", "edited_disabled")
+    timings = {key: [] for key in modes}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "pyproject.toml").write_text("[tool.strato]\n", encoding="utf-8")
@@ -69,8 +73,8 @@ async def serve_{i}(value: int) -> str:
             for mode, samples in timings.items():
                 if mode == "edit":
                     shared.write_text(blocking, encoding="utf-8")
-                changed = mode in {"edit", "disabled"}
-                args = ["--no-cache"] if mode == "disabled" else ["--cache"]
+                changed = mode in {"edit", "edited_disabled"}
+                args = ["--no-cache"] if mode.endswith("_disabled") else ["--cache"]
                 elapsed, diagnostics, _, _ = run(
                     binary, root, *args, exit_code=int(changed)
                 )
@@ -95,7 +99,7 @@ async def serve_{i}(value: int) -> str:
                     samples.append(round(elapsed))
     medians = {key: statistics.median(samples) for key, samples in timings.items()}
     for mode, samples in timings.items():
-        print(f"{mode:9} median {medians[mode]} ms  {samples}")
+        print(f"{mode:18} median {medians[mode]} ms  {samples}")
     return medians
 
 
@@ -126,7 +130,7 @@ def measure_fanout(binary, count, rss_limit):
                 raise RuntimeError(f"Unexpected {mode} report with {paths} paths")
             rss = f", peak {memory} KiB RSS" if memory is not None else ""
             print(
-                f"{mode:9} {len(diagnostics)} findings, {size} JSON bytes, "
+                f"{mode:9} {paths} findings, {len(diagnostics)} diagnostics, {size} JSON bytes, "
                 f"{elapsed:.0f} ms{rss}"
             )
 

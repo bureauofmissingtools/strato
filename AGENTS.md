@@ -18,7 +18,7 @@
 - Design docs live under `docs/book/src`; that subtree has its own `docs/book/AGENTS.md` with chapter conventions.
 - For design context, start with `docs/book/src/intro.md`, `architecture-overview.md`, `analysis-pipeline.md`, and `design-overview.md`; acceptance-case details live in `appendix-b-acceptance-test-cases.md`.
 - Never edit generated `docs/book/book/` by hand.
-- Custom mdBook theme assets live in `docs/book/theme/` (`page-toc`, syntax highlighting, Mermaid assets); edit those rather than generated HTML.
+- Keep mdBook’s built-in markup and controls. Edit Strato styles, shortcuts and Mermaid assets in `docs/book/theme/`.
 - `docs/book/book.toml` has `create-missing = false`; adding a chapter requires both the `.md` file and a `SUMMARY.md` entry.
 - Local `mdbook build docs/book` requires both `mdbook` and `mdbook-mermaid`. Verified failure mode when missing: `mdbook-mermaid` preprocessor not found.
 - Serve docs locally with `mdbook serve docs/book` with the same `mdbook-mermaid` requirement.

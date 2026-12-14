@@ -1,0 +1,31 @@
+name: Analysis problem
+description: Report a missed blocker, false positive or confusing diagnostic.
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: Strato version and target Python version
+      description: Include the output of strato --version and the effective target from strato check -vv.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Include the command, source files, relevant project settings and any required stubs.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: Which call should Strato report or skip, and why?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and sanitized output
+      description: Include the exit code. Remove private paths, proprietary source and credentials.
+    validations:
+      required: true

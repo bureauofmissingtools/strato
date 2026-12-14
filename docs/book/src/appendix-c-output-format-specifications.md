@@ -1,148 +1,64 @@
-# Appendix C: Output Format Specifications
+# JSON and SARIF
 
-### Text Format
+Use `strato check . --output json` or `strato check . --output sarif`. Read stdout separately from progress and errors on stderr. Use the process exit status even when the report is empty.
 
-The following examples come from `strato check tests/fixtures/a02_transitive_blocking --no-cache`. All formats use one-based lines and Unicode code point columns. Use `-v` for file, unresolved call and warning counts on stderr.
+## When is there a report?
 
-```text
-main.py:7:5: error STRATO002: Transitive blocking call reachable from async context
-  7 |     time.sleep(1)
-    |     ^
-  chain: handler -> helper -> time.sleep
-  main.py:3:11: async function handler defined here
-  main.py:6:1: helper defined here
-  main.py:4:5: async boundary: helper
-  help: Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()
-1 finding, 0 warnings across 1 source file
-```
+| Example | Exit | JSON stdout |
+|---|---:|---|
+| Policy passes, even with advisory findings | 0 | Report |
+| A2, transitive blocker | 1 | Report with `findings` in `coverage.policy_failures` |
+| Unknown configuration key | 2 | Empty |
+| A44, every source excluded at discovery | 3 | Empty |
+| Only selected file has invalid syntax | 3 | Report with a syntax warning and `no_analyzable_sources` |
 
-### JSON Format
+Fatal setup failures can precede serialization. A write failure can leave partial data. Check for a complete document before parsing. Use [the CLI reference](./supporting-systems.md#exit-codes) for policy semantics.
 
-With `--output json` the CLI writes the following typed report. The top-level fields are always present. Unknown external locations use null. Recoverable warnings contain a kind, message and optional file. End positions are exclusive. A grouped diagnostic includes a positive integer `additional_paths` when it represents other entry paths. Use `--all-paths` to expand them.
+## JSON format
+
+The CLI emits one object with `version` (currently the string `"1.1"`), `diagnostics`, `warnings`, `coverage` and integer `exit_code`. The [Rust report](./architecture-overview.md#public-api-contract-strato_core) supplies only the first three. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.
+
+### Diagnostic fields
+
+- `code` is STRATO001 through STRATO004. `severity` is `error` or `warning`. `message` and `help` are strings. `intervention_strategy` records the selected strategy.
+- `primary_location` is displayed. `intervention_location` and `terminal_location` determine [waivers](./suppressions.md#choose-the-line). Each has project-relative `file`, one-based `line` and Unicode code point `column`. Optional `end_line` and `end_column` describe an exclusive end.
+- `related_locations` adds messages to source positions. `chain` lists functions in call order, with `is_async` and `is_first_party` flags. Unknown external files and lines are null. `additional_paths` is a positive integer only when more paths share the group.
+- `fingerprint` and `terminal_fingerprint` identify the intervention pair and blocking site respectively.
+
+### Warnings and coverage
+
+A warning has `kind`, `message` and an optional `file`. Kinds are `syntax`, `adapter`, `import`, `coverage`, `configuration` and `general`.
+
+- `python_version` and `source_roots` describe the analysis environment. `property_dispatch` appears only for active rules.
+- `selected_files` records the request after selection. `analyzed_files` and `failed_files` can include surrounding project sources. `source_files` counts attempts. `stub_files` tracks declarations separately.
+- `skipped` maps paths to reasons. `omitted_local_files` maps referring files to excluded local definitions' paths. `unresolved_imports` maps files to missing symbols or modules. `unresolved_sites` maps files to arrays of line and column positions.
+- `warning_count`, `unresolved_calls`, `waived`, `baselined` and `findings` are counts. `policy_failures` is an array of `findings`, `analysis_warnings`, `unresolved_calls` or `no_analyzable_sources`. An empty array means the policy passed.
+
+### Grouped report
+
+This is the [two-caller example](./suppressions.md#how-many-findings-count) with `--output json`. Use `--all-paths` to expand it.
 
 ```json
-{
-  "version": "1.1",
-  "diagnostics": [
-    {
-      "fingerprint": "a49f2f3a8b3c4963da79ad0bf8076ccc35e0e9b8fc1fee9fa4990222002e301c",
-      "terminal_fingerprint": "61154fb89f9aedb2c3e830cc5c35bf55bede96f3d21a06a5fe254a0f4beccf13",
-      "intervention_location": {
-        "file": "main.py",
-        "line": 4,
-        "column": 5,
-        "end_line": 4,
-        "end_column": 13
-      },
-      "terminal_location": {
-        "file": "main.py",
-        "line": 7,
-        "column": 5,
-        "end_line": 7,
-        "end_column": 18
-      },
-      "code": "STRATO002",
-      "severity": "error",
-      "message": "Transitive blocking call reachable from async context",
-      "primary_location": {
-        "file": "main.py",
-        "line": 7,
-        "column": 5,
-        "end_line": 7,
-        "end_column": 18
-      },
-      "related_locations": [
-        {
-          "file": "main.py",
-          "line": 3,
-          "column": 11,
-          "message": "async function handler defined here"
-        },
-        {
-          "file": "main.py",
-          "line": 6,
-          "column": 1,
-          "message": "helper defined here"
-        },
-        {
-          "file": "main.py",
-          "line": 4,
-          "column": 5,
-          "message": "async boundary: helper"
-        },
-        {
-          "file": "main.py",
-          "line": 7,
-          "column": 5,
-          "message": "blocking call: time.sleep"
-        }
-      ],
-      "chain": [
-        {
-          "function": "handler",
-          "file": "main.py",
-          "line": 3,
-          "is_async": true,
-          "is_first_party": true
-        },
-        {
-          "function": "helper",
-          "file": "main.py",
-          "line": 6,
-          "is_async": false,
-          "is_first_party": true
-        },
-        {
-          "function": "time.sleep",
-          "file": null,
-          "line": null,
-          "is_async": false,
-          "is_first_party": false
-        }
-      ],
-      "help": "Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()",
-      "intervention_strategy": "first-party-deepest"
-    }
-  ],
-  "warnings": [],
-  "coverage": {
-    "python_version": "3.9",
-    "source_roots": [
-      "."
-    ],
-    "selected_files": [
-      "main.py"
-    ],
-    "analyzed_files": [
-      "main.py"
-    ],
-    "failed_files": [],
-    "stub_files": [],
-    "skipped": {},
-    "source_files": 1,
-    "unresolved_calls": 0,
-    "unresolved_sites": {},
-    "unresolved_imports": {},
-    "omitted_local_files": {},
-    "warning_count": 0,
-    "waived": 0,
-    "baselined": 0,
-    "findings": 1,
-    "policy_failures": [
-      "findings"
-    ]
-  },
-  "exit_code": 1
-}
+{{#include ../examples/grouped.json}}
 ```
+
+### Missing import
+
+A51 with `--strict --output json` fails the coverage policy without a blocking diagnostic.
+
+```json
+{{#include ../examples/gap.json}}
+```
+
+## Fingerprints
 
 `fingerprint` identifies the async intervention paired with a terminal call. `terminal_fingerprint` identifies the blocker independently of the caller. Both use SHA-256 over project-relative source identity, enclosing callable, expression, occurrence and target. Moving a call down the file preserves its identity. Editing the expression, changing its file or renaming the enclosing function can change the hash. Identical repeated expressions use an occurrence number. Use a separate baseline for each project.
 
 `coverage.findings` counts unsuppressed paths before grouping. Review `policy_failures` to distinguish findings, analysis warnings, unresolved calls and unusable input. Each skipped subtree appears once. Unknown external calls without a matching rule may resolve successfully and still contribute no blocking edge.
 
-### SARIF v2.1.0 Format
+## SARIF v2.1.0 format
 
-Use `--output sarif` for one SARIF run. The CLI serializes results individually. Source paths are URI-encoded and columns use `unicodeCodePoints`.
+Use `--output sarif` for one SARIF run. Each displayed diagnostic produces a result. Use `--all-paths` for ungrouped output. Source paths are URI-encoded and columns use `unicodeCodePoints`.
 
 | Strato field | SARIF location |
 |---|---|

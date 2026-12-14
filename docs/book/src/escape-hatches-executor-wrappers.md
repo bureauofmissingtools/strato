@@ -1,69 +1,68 @@
-# Escape Hatches & Executor Wrappers
+# Executor wrappers
 
-### Built-In Patterns
+An executor boundary protects the work scheduled for a worker. Arguments evaluated by the caller and synchronous setup in the wrapper can still block the event loop.
 
-An "escape hatch" is a pattern that correctly offloads a blocking call to a thread pool, making it safe to use in async contexts. Strato recognizes four built-in patterns (asyncio only in v1):
+## Built-in patterns
 
-```python
-# Pattern 1: loop.run_in_executor()
-loop = asyncio.get_running_loop()
-await loop.run_in_executor(None, blocking_func, arg1, arg2)
-await loop.run_in_executor(executor, blocking_func, arg1, arg2)
+The callable is positional argument 0 of `asyncio.to_thread` (Python 3.9+) and argument 1 of the event loop's `run_in_executor`. Strato checks imported identity and the event-loop method, including resolvable aliases. A random object with a method named `run_in_executor` does not qualify.
 
-# Pattern 2: asyncio.to_thread() (Python 3.9+)
-await asyncio.to_thread(blocking_func, arg1, arg2)
-
-# Pattern 3: Combined with functools.partial
-from functools import partial
-await loop.run_in_executor(None, partial(blocking_func, arg1))
-
-# Pattern 4: Lambda wrapping
-await loop.run_in_executor(None, lambda: blocking_func(arg1))
-```
-
-**Key property**: When an escape hatch is detected, the callable argument (the function being offloaded) is protected. Blocking status does NOT propagate backward through edges marked `in_executor=true`.
-
-### Detection Mechanism
-
-During call edge construction (Phase 4), the visitor checks if the current call expression matches an escape hatch pattern.
-
-#### Pattern Recognition
-
-Resolve `asyncio.to_thread` by its imported identity, including aliases. It requires a target of Python 3.9 or newer. Recognize `run_in_executor` by event-loop method identity. Matching an arbitrary method with that spelling could hide a real blocker.
-
-#### Synthetic Edge Rule
-
-The designated callable reference adds a protected edge. Eager arguments, including arguments bound by `partial`, still run at the call site. A selected wrapper implementation retains its ordinary edge so synchronous setup can still block.
+A32 binds a delay before scheduling the call. The worker runs `time.sleep`.
 
 ```python
-await asyncio.to_thread(list, rows())  # generator body executes in the worker
-await asyncio.to_thread(print, read_file())  # read_file executes before offloading
+{{#include ../../../tests/fixtures/a32_partial_executor_wrapper/main.py}}
 ```
 
-The first example assumes `rows` is a generator function. If it were an eager function returning a list, the call would execute before offloading.
+## Configure a wrapper
 
-### Generalized Wrapper Registry
+Suppose a project has a wrapper you can verify but cannot annotate. Here `pool.py` stays in the graph. A separate vendor tree is excluded.
 
-The callback is positional argument 0 for `to_thread` and 1 for `run_in_executor`. Configured wrappers and `@unblocker` declarations support a zero-based index or a keyword name. The callback's execution boundary is trusted. It carries no guarantee about other work in the wrapper.
+```text
+project/
+  pyproject.toml
+  main.py
+  pool.py
+  vendor/
+    dependency.py
+```
 
-### Configuration Schema
-
-Users can add custom escape hatches in `pyproject.toml`:
+**`pyproject.toml`**
 
 ```toml
+[tool.strato]
+src_roots = ["."]
+exclude = ["vendor/**"]
+
 [tool.strato.executor-wrappers]
-"asgiref.sync.sync_to_async" = { callable_param = 0 }
-"myproject.utils.offload" = { callable_param = 0 }
-"custom.wrapper" = { callable_param = "func" }  # Keyword argument
+"pool.offload" = { callable_param = 0 }
 ```
 
-**Configuration semantics**:
+**`pool.py`**
 
-- **Key**: Qualified name of the wrapper function
-- **Value**: Object with `callable_param` field – integer (positional index, 0-based) or string (keyword argument name)
-- Duplicate keys are rejected as a configuration error; Strato does not apply last-key-wins semantics
-- Configured wrappers are trusted call-site policy. If the wrapper implementation is first-party code and should also be analyzed as ordinary source, list it in `source_files`; if it exists only to make imports resolvable for the fixture or project, keep it outside analyzed sources. Strato does not inspect a configured wrapper body to prove it truly offloads work.
+```python
+import asyncio
 
-**The `@unblocker` decorator** provides an annotation-based alternative to configuration for first-party wrappers (see [Annotations API](./blocking-function-database-annotations.md#annotations-api-blocking-non_blocking-unblocker)).
+async def offload(func, *args):
+    return await asyncio.to_thread(func, *args)
+```
 
-**Precedence**: Annotations take precedence over configuration. If a function has both `@unblocker` and a `[tool.strato.executor-wrappers]` entry, the annotation wins.
+**`main.py`**
+
+```python
+from pathlib import Path
+from pool import offload
+
+async def handler():
+    path = Path("profile.txt")
+    await offload(path.read_text)
+    await offload(len, path.read_text())
+```
+
+Run `strato check . --output json` at the project root. The first call passes a method. The second reads the file **before** scheduling `len` and produces a finding on line 7. Check that `main.py` and `pool.py` appear in `coverage.analyzed_files`. The `vendor` directory may be empty.
+
+## Synthetic edge rule
+
+The graph records a protected edge to the designated callback. An ordinary edge to a selected wrapper implementation keeps its own setup visible. Binding a value in `partial` evaluates it immediately. A lambda defers its body. A generator can also defer work until consumption, though creation evaluates the outer iterable of a generator expression.
+
+## Verify the trust boundary
+
+[A15 and A19](./appendix-b-acceptance-test-cases.md#trusting-an-incorrect-wrapper) deliberately configure an inline call as an executor. That suppresses a real path. Before adding a wrapper, verify how it schedules work, test the eager-argument case and check the coverage inventory. Use [source selection](./appendix-d-configuration-schema.md#source-selection-and-python-version) to control which bodies enter the graph.

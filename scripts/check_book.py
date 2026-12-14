@@ -1,0 +1,107 @@
+"""Smoke-test the built book with Chrome, including links, search and navigation."""
+
+import os
+import re
+import shutil
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from playwright.sync_api import sync_playwright
+
+BOOK = Path(__file__).resolve().parents[1] / "docs/book"
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def check_pages(page, origin):
+    targets, links = {}, []
+    readme = (BOOK.parents[1] / "README.md").read_text(encoding="utf-8")
+    for path in re.findall(r"\]\(https://strato\.penukonda\.me/([^)]+)\)", readme):
+        links.append(("README.md", origin + path))
+    for source in sorted((BOOK / "src").glob("*.md")):
+        if source.name == "SUMMARY.md":
+            continue
+        name = source.with_suffix(".html").name
+        page.goto(origin + name)
+        assert page.locator("main h1").count() == 1, name
+        level = 0
+        for tag in page.locator("main :is(h1,h2,h3,h4,h5,h6)").evaluate_all(
+            "es => es.map(e => e.tagName)"
+        ):
+            assert int(tag[1]) <= level + 1, (name, tag)
+            level = int(tag[1])
+        assert "{{#include" not in page.locator("main").inner_text(), name
+        if name == "architecture-overview.html":
+            page.wait_for_selector(".mermaid svg.flowchart")
+        if name == "appendix-b-acceptance-test-cases.html":
+            assert page.locator("main tbody tr").count() == len(
+                list((BOOK.parents[1] / "tests/fixtures").glob("a[0-9][0-9]_*"))
+            )
+        targets[name] = set(
+            page.locator("main [id]").evaluate_all("es => es.map(e => e.id)")
+        )
+        urls = page.locator("main a:not(.header)").evaluate_all(
+            "es => es.map(e => e.href)"
+        )
+        links.extend((name, url) for url in urls if url.startswith(origin))
+    for name, url in links:
+        target = urlsplit(url)
+        path = target.path.lstrip("/")
+        assert path in targets, (name, url)
+        ids = targets[path]
+        assert not target.fragment or unquote(target.fragment) in ids, (name, url)
+    print(f"Verified {len(targets)} pages and {len(links)} internal links")
+
+
+def check_navigation(page, origin, width):
+    page.set_viewport_size({"width": width, "height": 840})
+    page.goto(origin + "index.html")
+    page.keyboard.press("Control+k")
+    search = page.locator("#mdbook-searchbar")
+    search.press_sequentially("baseline")
+    page.locator('#mdbook-searchresults a[href*="suppressions.html"]').first.click()
+    page.wait_for_url("**/suppressions.html*")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_url("**/ci.html")
+    page.goto(origin + "appendix-d-configuration-schema.html")
+    page.evaluate("document.fonts.ready")
+    for control in ["#mdbook-search-toggle", 'a[title="Git repository"]']:
+        box = page.locator(control).bounding_box()
+        assert box and 0 <= box["x"] <= width - box["width"], (width, control, box)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+    print(f"Verified search, result navigation and header at {width}px")
+
+
+def main():
+    handler = partial(Handler, directory=str(BOOK / "book"))
+    with (
+        ThreadingHTTPServer(("127.0.0.1", 0), handler) as server,
+        sync_playwright() as pw,
+    ):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        origin = f"http://127.0.0.1:{server.server_port}/"
+        chrome = os.environ.get("CHROME_BIN") or shutil.which("google-chrome")
+        browser = pw.chromium.launch(executable_path=chrome)
+        page = browser.new_page()
+        page.set_default_timeout(8000)
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.on("response", lambda r: errors.append(r.url) if r.status >= 400 else None)
+        try:
+            check_pages(page, origin)
+            for width in (1440, 390, 360):
+                check_navigation(page, origin, width)
+            assert not errors, errors
+        finally:
+            browser.close()
+            server.shutdown()
+
+
+if __name__ == "__main__":
+    main()
