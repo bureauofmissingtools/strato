@@ -57,7 +57,7 @@ From a checkout with rustup installed, fetch the pinned Ruff submodule and run t
 git submodule update --init --depth 1 vendor/ruff
 ```
 
-Pass a project, a directory, or individual files. Strato analyzes the selected files together. Include the modules containing the helpers you want it to follow.
+Pass a project, a directory, or individual files. For file arguments inside a project, Strato builds the surrounding call graph and reports chains touching the selected files. For loose scripts without a project marker, pass the directory or all relevant files.
 
 ```bash
 cargo run -p strato_cli -- check path/to/project
@@ -77,6 +77,48 @@ cargo run -p strato_cli -- check path/to/project --output sarif
 ```
 
 The CLI groups repeated paths to the same intervention and blocking site. Use `--all-paths` for each async caller's selected shortest chain. Add `-v` to see file, unresolved call and warning counts on stderr. Strato skips uncertain calls, so a clean result has limits.
+
+## Running in CI
+
+Pin Strato and install the same project dependencies and stubs on developer machines and runners. Automatic discovery includes workers beside `src/`, respects `.gitignore`, and reads `project.requires-python`. Pin `python_version` in `[tool.strato]` or pass `--python-version` for a different deployment target. See [selection and configuration](docs/book/src/appendix-d-configuration-schema.md).
+
+```bash
+# Inspect existing findings before accepting a baseline.
+strato check . --all-paths --output json > findings.json
+strato check . --write-baseline .strato-baseline.json
+# Commit the reviewed baseline. Use it read-only in CI.
+strato check . --baseline .strato-baseline.json --fail-on-warning --output json
+```
+
+JSON 1.1 includes `coverage`, `exit_code`, typed warnings and stable fingerprints. Check `coverage.analyzed_files` against the sources you expect. Review `skipped`, `failed_files`, `omitted_local_files`, `unresolved_sites` and `unresolved_imports` before trusting a green job. `--strict` rejects analysis warnings and unresolved calls. Unknown targets can still hide blockers. Keep the source-bearing syntax cache local and opt in with `--cache` only after measuring it.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Configured checks passed. Advisory findings and warnings may exist. |
+| 1 | Findings exceeded the budget or an analysis policy failed. |
+| 2 | Invalid configuration, arguments, I/O or tool failure. |
+| 3 | No selected Python source could be analyzed. |
+
+Use `--severity warning` for advisory findings. Use `--fail-on warning` to gate on them. `--max-findings N` counts individual unsuppressed interventions before display grouping. Inline exceptions apply to the named code on a single line. Prefer the async boundary to waive one caller.
+
+```python
+async def handler():
+    load_profile()  # strato: ignore[STRATO002] expires=2027-03-31 -- tracked in APP-42
+```
+
+The [pre-commit hook](.pre-commit-hooks.yaml) runs a full project check with the installed binary. Pin the hook revision and the CLI together. The [GitHub Action](action.yml) also uses the installed binary and writes SARIF even on a policy failure. The [CI workflow](.github/workflows/ci.yml) demonstrates installation and upload. Use a unique SARIF category per service.
+
+```yaml
+- uses: tasercake/strato@<pinned-commit>
+  id: strato
+  with:
+    path: services/api
+- uses: github/codeql-action/upload-sarif@v4.39.6
+  if: always() && steps.strato.outputs.sarif != ''
+  with:
+    sarif_file: ${{ steps.strato.outputs.sarif }}
+    category: strato-api
+```
 
 ## Optional Python installation
 

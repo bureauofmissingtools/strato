@@ -1,0 +1,6 @@
+- id: strato
+  name: Strato async blocking check
+  language: system
+  entry: strato check .
+  types_or: [python, pyi, toml]
+  pass_filenames: false

@@ -7,7 +7,7 @@
 
 **Question:** Is the asyncio-only scope the right call for v1? Should we attempt trio support from the start, or is the incremental approach (asyncio first, trio in v2) more pragmatic? What are the adoption barriers for teams using trio or anyio if Strato doesn't support their framework?
 
-**Blocking database completeness ([Blocking Function Database & Annotations](./blocking-function-database-annotations.md#blocking-function-database--annotations), [Blocking Database](./design-overview.md#blocking-database)):** We curated 99 blocking functions covering I/O, synchronization, sleep/wait, subprocess, and database drivers. Fast blocking functions (e.g., `os.getpid()`) are excluded because they block for microseconds and are rarely problematic. The database is user-extensible via config and `@blocking` decorator.
+**Blocking database completeness ([Blocking Function Database & Annotations](./blocking-function-database-annotations.md#blocking-function-database--annotations), [Blocking Database](./design-overview.md#blocking-database)):** We curated 254 blocking functions covering I/O, synchronization, sleep/wait, subprocess, and database drivers. Fast blocking functions (e.g., `os.getpid()`) are excluded because they block for microseconds and are rarely problematic. The database is user-extensible via config and `@blocking` decorator.
 
 **Question:** What common blocking functions are we missing? Are there domain-specific blocking patterns (e.g., scientific computing, data processing) that should be in the built-in database? Is the exclusion of fast blocking functions (microsecond-scale) the right policy, or should we flag them with a lower severity?
 

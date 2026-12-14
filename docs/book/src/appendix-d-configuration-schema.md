@@ -1,22 +1,45 @@
 # Appendix D: Configuration Schema
 
-All configuration is optional. Put project defaults in `pyproject.toml` under `[tool.strato]`. Relative paths resolve from the configuration file’s directory, including sibling stub directories such as `../types`. See [configuration discovery](./supporting-systems.md#configuration-discovery) for automatic import roots.
-
-Use the CLI flags `--all-paths` to expand grouped findings and `-v` to show coverage information. These flags have no corresponding TOML keys.
+Put optional defaults under `[tool.strato]` in `pyproject.toml`. Strato searches upward from the common directory of the supplied paths to the repository boundary. The nearest file with Strato settings wins. Otherwise the nearest `pyproject.toml` supplies project metadata. Use `--config PATH` to choose a file explicitly. Relative paths in TOML resolve from the file’s directory. Paths on the command line resolve from the working directory.
 
 ### `[tool.strato]` – Core Configuration
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `src_roots` | `list[str]` | Auto-detected | Source roots for first-party code detection. Paths relative to `pyproject.toml`. |
-| `python_version` | `str` | `"3.9"` | Python version used to configure vendored ty. Affects syntax, stdlib stubs, conditional type definitions, and escape hatch recognition (e.g., `asyncio.to_thread` requires 3.9+). Valid: `"3.7"`..`"3.15"`. |
-| `exclude` | `list[str]` | `[]` | Glob patterns for paths to exclude (e.g., `"tests/**"`). |
-| `intervention_strategy` | `str` | `"first-party-deepest"` | Error reporting strategy. Options: `"first-party-deepest"`, `"async-boundary"`. |
-| `severity` | `str` | `"error"` | Diagnostic severity. Options: `"error"`, `"warning"`. Diagnostics produce exit code 1 regardless of selected severity. |
-| `cache_dir` | `str` | `".strato_cache"` | Cache directory (relative to `pyproject.toml`). |
-| `cache_enabled` | `bool` | `true` | Enable/disable caching. |
-| `stub_paths` | `list[str]` | `[]` | Canonicalized directories with third-party `.pyi` annotations. Strato adds them to ty’s import search path and tracks changes to each stub. |
-| `output_format` | `str` | `"text"` | Output format. Options: `"text"`, `"json"`, `"sarif"`. |
+| `src_roots` | `list[str]` | Auto-detected | Nonempty list of directories containing first-party source. A configured list restricts analysis to those directories. |
+| `python_version` | `str` | Inferred or `"3.9"` | Target Python minor from `"3.7"` through `"3.15"`. Controls syntax, stdlib stubs, conditional definitions and availability of helpers such as `asyncio.to_thread`. |
+| `exclude` | `list[str]` | `[]` | Project-relative globs such as `"tests/**"` and `"**/conftest.py"`. |
+| `respect_gitignore` | `bool` | `true` | Apply repository and nested `.gitignore` rules. Use `--no-gitignore` to include ignored paths for one run. |
+| `stub_paths` | `list[str]` | `[]` | Directories containing third-party `.pyi` files. Sibling directories such as `"../types"` are supported. |
+| `intervention_strategy` | `str` | `"first-party-deepest"` | Choose the deepest first-party site or use `"async-boundary"` to report at the async boundary. |
+| `output_format` | `str` | `"text"` | One of `"text"`, `"json"` or `"sarif"`. |
+| `severity` | `str` | `"error"` | Assign `"error"` or `"warning"` to blocking findings. |
+| `fail_on` | `str` | `"error"` | Minimum finding severity that counts toward failure. Use `"warning"` to include both levels. |
+| `max_findings` | `int` | `0` | Number of qualifying findings allowed after suppression and baseline filtering, before display grouping. |
+| `fail_on_warning` | `bool` | `false` | Fail on analysis warnings such as syntax errors, missing imports or skipped explicit inputs. |
+| `fail_on_unresolved` | `bool` | `false` | Fail when calls have no proven target. |
+| `baseline` | `str` | Unset | Path to an existing Strato baseline containing accepted interventions. |
+| `cache_enabled` | `bool` | `false` | Opt in to persistent syntax artifacts that can contain source code. Override with `--cache` or `--no-cache`. |
+| `cache_dir` | `str` | `".strato_cache"` | Directory for those artifacts. |
+
+#### Source selection and Python version
+
+Automatic import roots include both the project directory and a detected `src` directory or setuptools package search paths. This covers workers and scripts alongside the package. A regular package may need its parent on the import path. See [configuration discovery](./supporting-systems.md#configuration-discovery).
+
+When supplied individual files, Strato uses a project boundary from configuration, a Python project, a Git repository or a regular package to include surrounding callers and helpers. It reports chains touching the requested files. Loose files without a boundary need an explicit directory or additional paths for cross-file analysis. Directory arguments expand to the surrounding project when the project has Strato settings or `--config` supplies them. Use `--selected-only` to restrict discovery to the requested paths. Exclusions and explicit `src_roots` still apply. A skipped explicit input generates a warning when other source files remain. An empty selection of analyzable source files exits with code 3.
+
+`--python-version` takes precedence over `python_version`. In their absence, Strato uses the lowest supported Python minor admitting a stable release under `[project].requires-python`. For example, `">=3.11.4,<3.13"` selects Python 3.11. Without a requirement, the fallback is 3.9.
+
+#### CI policy
+
+`--severity warning` makes blocking findings advisory by default. Use `--fail-on warning` to count them toward the threshold. `--fail-on-warning` applies to analysis warnings. `--strict` combines `--fail-on-warning` and `--fail-on-unresolved`. Neither depends on finding severity. `--all-paths` expands grouped results and `-v` shows analysis coverage.
+
+Create a baseline on a reviewed revision, then check future changes against it. The two CLI options are mutually exclusive.
+
+```bash
+strato check . --write-baseline .strato-baseline.json
+strato check . --baseline .strato-baseline.json
+```
 
 ### `[tool.strato.blocking]` – Blocking Function Database
 
@@ -40,9 +63,22 @@ Each key names a wrapper. The `callable_param` value identifies the argument the
 
 Duplicate keys are invalid TOML. A wrapper’s `@unblocker` annotation takes precedence over its configuration entry.
 
+### Runtime property dispatch
+
+A registry can select different subclasses at runtime. If a deployment serves files through aiohttp's payload registry, the following optional model adds the concrete getter to the existing read. Supply the qualified names as they appear in the analyzed project.
+
+```toml
+[[tool.strato.property-dispatch]]
+caller = "aiohttp.web_response.Response._start"
+declared = "aiohttp.payload.Payload.size"
+implementation = "aiohttp.payload.IOBasePayload.size"
+```
+
+The rule preserves the declared getter, applies to every matching read in that caller and follows the implementation through the ordinary graph. Each getter and the caller must resolve uniquely in analyzed source. The getters must share the same property name and the caller must already read the declared property. Stale or mismatched rules fail with exit 2. The project supplies the runtime relationship. Verify it when upgrading dependencies. The active rules appear in `coverage.property_dispatch`.
+
 ### Validation Rules
 
-Strato rejects unknown keys in its core settings, blocking settings, individual `add` entries and wrapper settings. Each error identifies the offending key and lists valid keys. Other tools’ tables remain independent. An invalid setting exits with code 2.
+Strato rejects unknown keys in its core settings, blocking settings, individual `add` entries and wrapper settings. Each error identifies the offending key and lists valid keys. Other tools’ tables remain independent. An invalid setting exits with code 2. Each callable name must use dotted identifiers. Strato rejects duplicate additions, unknown built-in removals, empty names or help text, invalid globs, negative thresholds and unsupported Python requirements without an explicit target override.
 
 | Check | Error Message |
 |-------|---------------|
@@ -73,11 +109,17 @@ exclude = [
 ]
 intervention_strategy = "first-party-deepest"
 severity = "error"
+fail_on = "error"
+max_findings = 0
+fail_on_warning = true
+fail_on_unresolved = false
+respect_gitignore = true
+# Enable after creating and reviewing the baseline.
+# baseline = ".strato-baseline.json"
 cache_dir = ".strato_cache"
-cache_enabled = true
+cache_enabled = false
 stub_paths = ["stubs/"]
 output_format = "text"
-
 
 [tool.strato.blocking]
 add = [
@@ -91,7 +133,6 @@ remove = [
 blocking_modules = [
     "legacy_sync_module",
 ]
-
 
 [tool.strato.executor-wrappers]
 # Third-party wrappers

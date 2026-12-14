@@ -25,7 +25,7 @@ An inline callback invocation retains the forwarding function and its invocation
 
 ### Error Code Classification Algorithm
 
-The first special edge on the selected chain determines STRATO003 (property) or STRATO004 (implicit protocol invocation). Otherwise a single edge is STRATO001 and a longer chain is STRATO002.
+The first special edge on the selected chain determines STRATO003 (property) or STRATO004 (implicit protocol invocation). For ordinary calls, a blocker called directly by the innermost async function remains STRATO001 even when another coroutine awaits it. A synchronous helper between that boundary and the blocker yields STRATO002.
 
 ### Intervention Point Strategy
 
@@ -90,7 +90,7 @@ Order diagnostics by primary file, line, column, code, chain, message and relate
 
 #### Blocking Reason Path Selection
 
-Retain a shortest route to each distinct terminal blocking site per reportable entry component, breaking ties by stable graph order. By default the CLI groups paths with the same code, intervention, terminal and root. It shows a shortest representative and counts the additional paths. Use `--all-paths` to expand selected entry paths. This does not enumerate all possible detours or cycles.
+Retain a shortest explanation per async intervention and terminal site, breaking ties by stable graph order. Two calls to one helper at different locations are distinct interventions. The CLI streams these explanations through selection, waiver and baseline checks, then groups by code, primary location, terminal and root cause. Each group shows a shortest representative and counts additional paths. Use `--all-paths` for individual interventions. Cyclic detours are omitted.
 
 #### BTreeMap Usage
 

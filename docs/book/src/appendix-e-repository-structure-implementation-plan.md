@@ -59,7 +59,7 @@ The crate list above identifies key consumed crates, not a partial checkout. Str
 | M1 | Parser + Discovery | Index project via `ty_project`, load Ruff parsed modules for `.py` and `.pyi`, extract `FileSyntax`, and load the effective blocking database before graph construction | Medium |
 | M2 | Semantic Layer | Facade-backed module/name/type/call/property/dunder facts normalized for Strato | Large |
 | M3 | Call Graph | Project-wide call graph construction | Large |
-| M4 | Blocking Database | 99 known blocking functions with help text | Medium |
+| M4 | Blocking Database | 254 known blocking functions with help text | Medium |
 | M5 | Propagation | SCC-based blocking propagation (Tarjan's algorithm) | Medium |
 | M6 | Escape Hatches | `run_in_executor`, `to_thread`, `@unblocker` detection | Small |
 | M7 | Properties + Dunders | Implicit call detection (`@property`, `__str__`, etc.) | Medium |

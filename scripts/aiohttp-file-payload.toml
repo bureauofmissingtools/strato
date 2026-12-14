@@ -1,0 +1,4 @@
+[[tool.strato.property-dispatch]]
+caller = "aiohttp.web_response.Response._start"
+declared = "aiohttp.payload.Payload.size"
+implementation = "aiohttp.payload.IOBasePayload.size"

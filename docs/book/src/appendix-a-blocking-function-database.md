@@ -1,6 +1,10 @@
 # Appendix A: Blocking Function Database (Complete)
 
-These 99 public names are the built-in entries from `strato_core/src/database.rs`. Implementation aliases can resolve to the same rule. The [configuration](./blocking-function-database-annotations.md#user-configuration) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
+These 254 public names are the built-in entries from `strato_core/src/database.rs`. Implementation aliases can resolve to the same rule. The [configuration](./blocking-function-database-annotations.md#user-configuration) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
+
+The rules identify APIs that can block. Strato exempts recognized polling forms such as `q.get(block=False)`, `event.wait(0)`, `lock.acquire(blocking=False)` and `future.result(timeout=0)`. A literal zero in an unrelated parameter, such as the item in `q.put(0)`, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A `typing.BinaryIO` or `typing.TextIO` annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.
+
+Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a literal integer port because it needs no DNS or service-name lookup.
 
 ### Sleep
 
@@ -12,7 +16,15 @@ These 99 public names are the built-in entries from `strato_core/src/database.rs
 
 | Public name | Suggested fix |
 |---|---|
+| `http.client.HTTPConnection.connect` | Use aiohttp |
+| `http.client.HTTPConnection.getresponse` | Use aiohttp |
 | `http.client.HTTPConnection.request` | Use aiohttp |
+| `http.client.HTTPResponse.read` | Use aiohttp |
+| `http.client.HTTPResponse.readinto` | Use aiohttp |
+| `http.client.HTTPResponse.readline` | Use aiohttp |
+| `http.client.HTTPResponse.readlines` | Use aiohttp |
+| `http.client.HTTPSConnection.connect` | Use aiohttp |
+| `http.client.HTTPSConnection.getresponse` | Use aiohttp |
 | `http.client.HTTPSConnection.request` | Use aiohttp |
 | `httpx.Client.delete` | Use httpx.AsyncClient |
 | `httpx.Client.get` | Use httpx.AsyncClient |
@@ -49,13 +61,28 @@ These 99 public names are the built-in entries from `strato_core/src/database.rs
 | `requests.put` | Use aiohttp or httpx.AsyncClient |
 | `requests.request` | Use aiohttp or httpx.AsyncClient |
 | `socket.create_connection` | Use asyncio.open_connection() |
+| `socket.getaddrinfo` | Use loop.getaddrinfo(), loop.getnameinfo() or offload DNS lookup |
+| `socket.getfqdn` | Use loop.getaddrinfo(), loop.getnameinfo() or offload DNS lookup |
+| `socket.gethostbyaddr` | Use loop.getaddrinfo(), loop.getnameinfo() or offload DNS lookup |
+| `socket.gethostbyname` | Use loop.getaddrinfo(), loop.getnameinfo() or offload DNS lookup |
+| `socket.gethostbyname_ex` | Use loop.getaddrinfo(), loop.getnameinfo() or offload DNS lookup |
+| `socket.getnameinfo` | Use loop.getaddrinfo(), loop.getnameinfo() or offload DNS lookup |
 | `socket.socket.accept` | Use asyncio.start_server() |
 | `socket.socket.connect` | Use asyncio streams |
+| `socket.socket.connect_ex` | Use asyncio streams |
 | `socket.socket.recv` | Use asyncio streams |
+| `socket.socket.recv_into` | Use asyncio streams |
 | `socket.socket.recvfrom` | Use asyncio datagram |
+| `socket.socket.recvfrom_into` | Use asyncio streams |
+| `socket.socket.recvmsg` | Use asyncio streams |
+| `socket.socket.recvmsg_into` | Use asyncio streams |
 | `socket.socket.send` | Use asyncio streams |
 | `socket.socket.sendall` | Use asyncio streams |
+| `socket.socket.sendfile` | Use asyncio streams |
+| `socket.socket.sendmsg` | Use asyncio streams |
+| `socket.socket.sendto` | Use asyncio streams |
 | `urllib.request.urlopen` | Use aiohttp |
+| `urllib.request.urlretrieve` | Use aiohttp |
 
 ### File I/O
 
@@ -64,33 +91,133 @@ These 99 public names are the built-in entries from `strato_core/src/database.rs
 | `builtins.open` | Use aiofiles.open() |
 | `glob.glob` | Use run_in_executor |
 | `glob.iglob` | Use run_in_executor |
+| `io.BufferedRandom.flush` | Offload the file operation |
+| `io.BufferedRandom.read` | Offload the file operation |
+| `io.BufferedRandom.readinto` | Offload the file operation |
+| `io.BufferedRandom.readline` | Offload the file operation |
+| `io.BufferedRandom.readlines` | Offload the file operation |
+| `io.BufferedRandom.write` | Offload the file operation |
+| `io.BufferedRandom.writelines` | Offload the file operation |
+| `io.BufferedReader.read` | Offload the file operation |
+| `io.BufferedReader.readinto` | Offload the file operation |
+| `io.BufferedReader.readline` | Offload the file operation |
+| `io.BufferedReader.readlines` | Offload the file operation |
+| `io.BufferedWriter.flush` | Offload the file operation |
+| `io.BufferedWriter.write` | Offload the file operation |
+| `io.BufferedWriter.writelines` | Offload the file operation |
+| `io.FileIO` | Offload the file operation |
+| `io.FileIO.flush` | Offload the file operation |
+| `io.FileIO.read` | Offload the file operation |
+| `io.FileIO.readinto` | Offload the file operation |
+| `io.FileIO.readline` | Offload the file operation |
+| `io.FileIO.readlines` | Offload the file operation |
+| `io.FileIO.write` | Offload the file operation |
+| `io.FileIO.writelines` | Offload the file operation |
+| `io.TextIOWrapper.flush` | Offload the file operation |
+| `io.TextIOWrapper.read` | Offload the file operation |
+| `io.TextIOWrapper.readline` | Offload the file operation |
+| `io.TextIOWrapper.readlines` | Offload the file operation |
+| `io.TextIOWrapper.write` | Offload the file operation |
+| `io.TextIOWrapper.writelines` | Offload the file operation |
 | `io.open` | Use aiofiles.open() |
+| `os.access` | Use run_in_executor |
+| `os.chdir` | Use run_in_executor |
+| `os.chmod` | Use run_in_executor |
+| `os.chown` | Use run_in_executor |
+| `os.fdatasync` | Use run_in_executor |
 | `os.fdopen` | Use aiofiles |
 | `os.fstat` | Use run_in_executor |
+| `os.fstatvfs` | Use run_in_executor |
+| `os.fsync` | Use run_in_executor |
+| `os.ftruncate` | Use run_in_executor |
+| `os.fwalk` | Use run_in_executor |
+| `os.link` | Use run_in_executor |
 | `os.listdir` | Use run_in_executor |
+| `os.lstat` | Use run_in_executor |
+| `os.makedirs` | Use run_in_executor |
+| `os.mkdir` | Use run_in_executor |
+| `os.open` | Use run_in_executor |
 | `os.path.exists` | Use run_in_executor |
+| `os.path.getatime` | Use run_in_executor |
+| `os.path.getctime` | Use run_in_executor |
+| `os.path.getmtime` | Use run_in_executor |
+| `os.path.getsize` | Use run_in_executor |
 | `os.path.isdir` | Use run_in_executor |
 | `os.path.isfile` | Use run_in_executor |
+| `os.path.islink` | Use run_in_executor |
+| `os.path.ismount` | Use run_in_executor |
+| `os.path.lexists` | Use run_in_executor |
+| `os.path.realpath` | Use run_in_executor |
+| `os.path.samefile` | Use run_in_executor |
+| `os.pread` | Use run_in_executor |
+| `os.pwrite` | Use run_in_executor |
 | `os.read` | Use aiofiles or run_in_executor |
+| `os.readlink` | Use run_in_executor |
+| `os.readv` | Use run_in_executor |
 | `os.remove` | Use run_in_executor |
+| `os.removedirs` | Use run_in_executor |
+| `os.rename` | Use run_in_executor |
+| `os.renames` | Use run_in_executor |
+| `os.replace` | Use run_in_executor |
+| `os.rmdir` | Use run_in_executor |
 | `os.scandir` | Use run_in_executor |
 | `os.stat` | Use run_in_executor |
+| `os.statvfs` | Use run_in_executor |
+| `os.symlink` | Use run_in_executor |
+| `os.truncate` | Use run_in_executor |
+| `os.unlink` | Use run_in_executor |
+| `os.utime` | Use run_in_executor |
+| `os.walk` | Use run_in_executor |
 | `os.write` | Use aiofiles or run_in_executor |
+| `os.writev` | Use run_in_executor |
+| `pathlib.Path.chmod` | Use run_in_executor |
 | `pathlib.Path.exists` | Use run_in_executor |
+| `pathlib.Path.glob` | Use run_in_executor |
+| `pathlib.Path.hardlink_to` | Use run_in_executor |
 | `pathlib.Path.is_dir` | Use run_in_executor |
 | `pathlib.Path.is_file` | Use run_in_executor |
+| `pathlib.Path.is_mount` | Use run_in_executor |
+| `pathlib.Path.is_symlink` | Use run_in_executor |
+| `pathlib.Path.iterdir` | Use run_in_executor |
+| `pathlib.Path.lchmod` | Use run_in_executor |
+| `pathlib.Path.lstat` | Use run_in_executor |
+| `pathlib.Path.mkdir` | Use run_in_executor |
 | `pathlib.Path.open` | Use aiofiles.open() |
 | `pathlib.Path.read_bytes` | Use aiofiles |
 | `pathlib.Path.read_text` | Use aiofiles |
+| `pathlib.Path.readlink` | Use run_in_executor |
+| `pathlib.Path.rename` | Use run_in_executor |
+| `pathlib.Path.replace` | Use run_in_executor |
+| `pathlib.Path.resolve` | Use run_in_executor |
+| `pathlib.Path.rglob` | Use run_in_executor |
+| `pathlib.Path.rmdir` | Use run_in_executor |
+| `pathlib.Path.samefile` | Use run_in_executor |
 | `pathlib.Path.stat` | Use run_in_executor |
+| `pathlib.Path.symlink_to` | Use run_in_executor |
+| `pathlib.Path.touch` | Use run_in_executor |
+| `pathlib.Path.unlink` | Use run_in_executor |
+| `pathlib.Path.walk` | Use run_in_executor |
 | `pathlib.Path.write_bytes` | Use aiofiles |
 | `pathlib.Path.write_text` | Use aiofiles |
 | `shutil.copy` | Use run_in_executor |
+| `shutil.copy2` | Use run_in_executor |
+| `shutil.copyfile` | Use run_in_executor |
+| `shutil.copyfileobj` | Use run_in_executor |
+| `shutil.copymode` | Use run_in_executor |
+| `shutil.copystat` | Use run_in_executor |
 | `shutil.copytree` | Use run_in_executor |
+| `shutil.disk_usage` | Use run_in_executor |
+| `shutil.make_archive` | Use run_in_executor |
 | `shutil.move` | Use run_in_executor |
 | `shutil.rmtree` | Use run_in_executor |
+| `shutil.unpack_archive` | Use run_in_executor |
 | `ssl.SSLContext.load_cert_chain` | Load certificates before starting the event loop or offload the file access |
 | `ssl.SSLContext.load_verify_locations` | Load CA files before starting the event loop or offload the file access |
+| `tempfile.NamedTemporaryFile` | Offload file creation and access |
+| `tempfile.TemporaryDirectory` | Offload file creation and access |
+| `tempfile.TemporaryFile` | Offload file creation and access |
+| `tempfile.mkdtemp` | Offload file creation and access |
+| `tempfile.mkstemp` | Offload file creation and access |
 
 ### Subprocess
 
@@ -98,11 +225,19 @@ These 99 public names are the built-in entries from `strato_core/src/database.rs
 |---|---|
 | `os.popen` | Use asyncio.create_subprocess_shell() |
 | `os.system` | Use asyncio.create_subprocess_shell() |
+| `os.wait` | Wait for the child process asynchronously |
+| `os.wait3` | Wait for the child process asynchronously |
+| `os.wait4` | Wait for the child process asynchronously |
+| `os.waitid` | Wait for the child process asynchronously |
+| `os.waitpid` | Wait for the child process asynchronously |
+| `subprocess.Popen` | Use asyncio.create_subprocess_exec() |
 | `subprocess.Popen.communicate` | Use asyncio.create_subprocess_exec() |
 | `subprocess.Popen.wait` | Use asyncio.create_subprocess_exec() |
 | `subprocess.call` | Use asyncio.create_subprocess_exec() |
 | `subprocess.check_call` | Use asyncio.create_subprocess_exec() |
 | `subprocess.check_output` | Use asyncio.create_subprocess_exec() |
+| `subprocess.getoutput` | Use asyncio.create_subprocess_exec() |
+| `subprocess.getstatusoutput` | Use asyncio.create_subprocess_exec() |
 | `subprocess.run` | Use asyncio.create_subprocess_exec() |
 
 ### Database
@@ -134,4 +269,28 @@ These 99 public names are the built-in entries from `strato_core/src/database.rs
 
 | Public name | Suggested fix |
 |---|---|
+| `concurrent.futures.Future.exception` | Use await asyncio.wrap_future(future) |
+| `concurrent.futures.Future.result` | Use await asyncio.wrap_future(future) |
+| `concurrent.futures.wait` | Await wrapped futures with asyncio.wait |
+| `queue.LifoQueue.get` | Use asyncio.Queue for async coordination |
+| `queue.LifoQueue.join` | Use asyncio.Queue for async coordination |
+| `queue.LifoQueue.put` | Use asyncio.Queue for async coordination |
+| `queue.PriorityQueue.get` | Use asyncio.Queue for async coordination |
+| `queue.PriorityQueue.join` | Use asyncio.Queue for async coordination |
+| `queue.PriorityQueue.put` | Use asyncio.Queue for async coordination |
+| `queue.Queue.get` | Use asyncio.Queue for async coordination |
+| `queue.Queue.join` | Use asyncio.Queue for async coordination |
+| `queue.Queue.put` | Use asyncio.Queue for async coordination |
+| `queue.SimpleQueue.get` | Use asyncio.Queue for async coordination |
+| `select.select` | Use asyncio event loop I/O callbacks |
+| `selectors.BaseSelector.select` | Use asyncio event loop I/O callbacks |
+| `threading.Barrier.wait` | Use asyncio.Barrier where available |
+| `threading.BoundedSemaphore.acquire` | Use asyncio.Lock or asyncio.Semaphore |
+| `threading.Condition.acquire` | Use asyncio.Condition |
+| `threading.Condition.wait` | Use asyncio.Condition |
+| `threading.Condition.wait_for` | Use asyncio.Condition |
 | `threading.Event.wait` | Use asyncio.Event for async coordination |
+| `threading.Lock.acquire` | Use asyncio.Lock or asyncio.Semaphore |
+| `threading.RLock.acquire` | Use asyncio.Lock or asyncio.Semaphore |
+| `threading.Semaphore.acquire` | Use asyncio.Lock or asyncio.Semaphore |
+| `threading.Thread.join` | Offload the thread join or use asyncio tasks |
