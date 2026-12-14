@@ -12,7 +12,7 @@
         "severity": "error",
         "primary_location": {
           "file": "main.py",
-          "line": 7,
+          "line": 9,
           "column": 5
         },
         "chain": [
@@ -38,7 +38,7 @@
         "severity": "error",
         "primary_location": {
           "file": "main.py",
-          "line": 8,
+          "line": 10,
           "column": 5
         },
         "chain": [
@@ -64,7 +64,7 @@
         "severity": "error",
         "primary_location": {
           "file": "main.py",
-          "line": 9,
+          "line": 11,
           "column": 5
         },
         "chain": [
@@ -90,7 +90,7 @@
         "severity": "error",
         "primary_location": {
           "file": "main.py",
-          "line": 12,
+          "line": 14,
           "column": 5
         },
         "chain": [
@@ -102,9 +102,16 @@
             "is_first_party": true
           },
           {
+            "function": "alpha",
+            "file": "main.py",
+            "line": 16,
+            "is_async": false,
+            "is_first_party": true
+          },
+          {
             "function": "helper",
             "file": "main.py",
-            "line": 11,
+            "line": 13,
             "is_async": false,
             "is_first_party": true
           },

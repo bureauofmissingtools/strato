@@ -40,6 +40,9 @@ impl Report {
 /// A single blocking diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Diagnostic {
+    /// Extra entry paths to this same intervention and terminal site.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub additional_paths: Option<std::num::NonZeroUsize>,
     /// Stable Strato diagnostic code.
     pub code: ErrorCode,
     /// Diagnostic severity.
@@ -195,17 +198,44 @@ pub struct ReportInput<'a> {
 /// Convert propagated blocking facts into deterministic output-facing diagnostics.
 #[must_use]
 pub fn build_report(input: ReportInput<'_>) -> Report {
+    build_report_with_options(input, false)
+}
+
+/// Group by both intervention and terminal site before allocating full diagnostics.
+/// This keeps distinct blockers in a shared getter separate.
+pub(crate) fn build_report_with_options(input: ReportInput<'_>, group: bool) -> Report {
     let context = ReportContext::new(&input);
-    let mut diagnostics = input
-        .propagation
-        .blocking_reasons
-        .iter()
-        .flat_map(|(node_id, reasons)| {
-            reasons
-                .iter()
-                .filter_map(|reason| diagnostic_for_reason(*node_id, reason, &input, &context))
-        })
-        .collect::<Vec<_>>();
+    let mut diagnostics = Vec::new();
+    let mut groups = BTreeMap::new();
+    for (&entry, reasons) in &input.propagation.blocking_reasons {
+        for reason in reasons {
+            if !group {
+                diagnostics.extend(diagnostic_for_reason(entry, reason, &input, &context));
+                continue;
+            }
+            let Some(chain) = async_first_party_chain(reason) else {
+                continue;
+            };
+            let code = classify_error_code(chain);
+            let Some(primary) = select_primary_link(chain, code, input.intervention_strategy)
+            else {
+                continue;
+            };
+            let key = (code, primary, chain.last(), reason.root_cause);
+            let (best, sample, count) = groups.entry(key).or_insert((entry, reason, 0));
+            *count += 1;
+            if chain.len() < sample.chain_links.len() {
+                *best = entry;
+                *sample = reason;
+            }
+        }
+    }
+    for (entry, reason, count) in groups.into_values() {
+        if let Some(mut diagnostic) = diagnostic_for_reason(entry, reason, &input, &context) {
+            diagnostic.additional_paths = std::num::NonZeroUsize::new(count - 1);
+            diagnostics.push(diagnostic);
+        }
+    }
     diagnostics.sort_by(compare_diagnostics);
     diagnostics.dedup();
 
@@ -226,6 +256,7 @@ pub fn build_report(input: ReportInput<'_>) -> Report {
 
 struct ReportContext {
     definitions: BTreeMap<String, DefinitionLocation>,
+    stub_origins: BTreeMap<String, ReportLocation>,
     line_starts: BTreeMap<Utf8PathBuf, Vec<usize>>,
 }
 
@@ -243,6 +274,9 @@ impl ReportContext {
             })
             .collect::<BTreeMap<_, Vec<usize>>>();
         for (path, syntax) in input.syntax_by_path {
+            if syntax.kind == FileKind::Stub {
+                continue;
+            }
             for function in &syntax.functions {
                 if let Some(location) = location_for(
                     path,
@@ -251,84 +285,48 @@ impl ReportContext {
                     input.source_text_by_path,
                     &line_starts,
                 ) {
-                    let identity = definition_key(path, &function.qualified_name);
+                    let identity = crate::types::definition_key(path, function);
                     let definition = DefinitionLocation {
+                        path: path.clone(),
                         display_name: first_party_display_name(
                             path,
                             input.project_root,
                             &function.qualified_name,
                             function.is_async,
                         ),
-                        location: location.clone(),
+                        location,
                         is_async: function.is_async,
-                        is_first_party: syntax.kind == FileKind::Source,
-                        is_stub_blocking: syntax.kind == FileKind::Stub
-                            && function
-                                .decorators
-                                .iter()
-                                .any(|decorator| is_blocking_decorator(decorator)),
                     };
-                    definitions.insert(identity, definition.clone());
-                    definitions
-                        .entry(function.qualified_name.clone())
-                        .or_insert(definition);
-                    if syntax.kind == FileKind::Stub
-                        && function
-                            .decorators
-                            .iter()
-                            .any(|decorator| is_blocking_decorator(decorator))
-                    {
-                        let module_name = module_name_for_path(path, input.project_root);
-                        definitions.insert(
-                            format!("{module_name}.{}", function.qualified_name),
-                            DefinitionLocation {
-                                display_name: format!("{module_name}.{}", function.qualified_name),
-                                location,
-                                is_async: function.is_async,
-                                is_first_party: false,
-                                is_stub_blocking: true,
-                            },
-                        );
-                    }
+                    definitions.insert(identity, definition);
                 }
+            }
+        }
+        let mut stub_origins = BTreeMap::new();
+        for (name, path, site) in input.graph.stub_origins() {
+            if let Some(location) = location_for(
+                path,
+                site,
+                input.project_root,
+                input.source_text_by_path,
+                &line_starts,
+            ) {
+                stub_origins.insert(name.to_owned(), location);
             }
         }
         Self {
             definitions,
+            stub_origins,
             line_starts,
         }
     }
 }
 
-fn definition_key(path: &Utf8Path, qualified_name: &str) -> String {
-    format!("{path}:{qualified_name}")
-}
-
-fn is_blocking_decorator(decorator: &str) -> bool {
-    let decorator = decorator.trim().trim_start_matches('@').trim();
-    decorator == "blocking" || decorator.ends_with(".blocking")
-}
-
-fn module_name_for_path(path: &Utf8Path, project_root: &Utf8Path) -> String {
-    let relative = path.strip_prefix(project_root).unwrap_or(path);
-    let without_extension = relative.with_extension("");
-    let components = without_extension
-        .components()
-        .filter_map(|component| match component {
-            camino::Utf8Component::Normal(part) if part != "stubs" => Some(part.to_owned()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    components.join(".")
-}
-
 #[derive(Clone)]
 struct DefinitionLocation {
+    path: Utf8PathBuf,
     display_name: String,
     location: ReportLocation,
     is_async: bool,
-    is_first_party: bool,
-    is_stub_blocking: bool,
 }
 
 fn diagnostic_for_reason(
@@ -365,6 +363,7 @@ fn diagnostic_for_reason(
     );
 
     Some(Diagnostic {
+        additional_paths: None,
         code,
         severity: input.severity.into(),
         message: message_text(code, &chain[0].function_name, message_subject),
@@ -385,13 +384,13 @@ fn adjust_bare_property_location(
     let Some(definition) = context.definitions.get(&link.function_name) else {
         return;
     };
-    let path = Utf8PathBuf::from(input.project_root).join(&definition.location.file);
-    let Some(source) = input.source_text_by_path.get(&path) else {
+    let path = &definition.path;
+    let Some(source) = input.source_text_by_path.get(path) else {
         return;
     };
     let Some(&start) = context
         .line_starts
-        .get(&path)
+        .get(path)
         .and_then(|starts| starts.get(location.line.saturating_sub(1)))
     else {
         return;
@@ -489,9 +488,9 @@ fn location_for_link(
     context: &ReportContext,
 ) -> Option<ReportLocation> {
     let definition = context.definitions.get(&link.function_name)?;
-    let path = Utf8PathBuf::from(project_root).join(&definition.location.file);
+    let path = &definition.path;
     location_for(
-        &path,
+        path,
         link.call_site_location?,
         project_root,
         source_text_by_path,
@@ -528,14 +527,10 @@ fn chain_entry(
     if let Some(definition) = context.definitions.get(function_name) {
         return ReportChainLink {
             function: definition.display_name.clone(),
-            file: definition
-                .is_first_party
-                .then(|| definition.location.file.clone()),
-            line: definition
-                .is_first_party
-                .then_some(definition.location.line),
+            file: Some(definition.location.file.clone()),
+            line: Some(definition.location.line),
             is_async: definition.is_async,
-            is_first_party: definition.is_first_party,
+            is_first_party: true,
         };
     }
     ReportChainLink {
@@ -592,25 +587,12 @@ fn related_locations(
                     format!("async boundary: {}", display_name(&boundary.callee_name)),
                 ));
             }
-            if let Some(terminal) = chain.last()
-                && let Some(location) = location_for_link(
-                    terminal,
-                    input.project_root,
-                    input.source_text_by_path,
-                    context,
-                )
-            {
-                locations.push(related(
-                    &location,
-                    format!("blocking call: {}", display_name(root_name)),
-                ));
-            }
         }
         ErrorCode::Strato003 => add_special_related(
             &mut locations,
             chain,
             EdgeKind::PropertyAccess,
-            "property getter defined here",
+            "property accessor defined here",
             context,
         ),
         ErrorCode::Strato004 => add_special_related(
@@ -622,13 +604,33 @@ fn related_locations(
         ),
     }
 
-    if let Some(root_definition) = context.definitions.get(root_name) {
-        let message = if root_definition.is_stub_blocking {
-            format!("{root_name} marked blocking with @blocking in stub")
-        } else {
-            format!("blocking function {} defined here", display_name(root_name))
-        };
-        locations.push(related(&root_definition.location, message));
+    if code != ErrorCode::Strato001
+        && let Some(terminal) = chain.last()
+        && let Some(location) = location_for_link(
+            terminal,
+            input.project_root,
+            input.source_text_by_path,
+            context,
+        )
+    {
+        locations.push(related(
+            &location,
+            format!("blocking call: {}", display_name(root_name)),
+        ));
+    }
+    let definition = context.definitions.get(root_name);
+    if let Some(root) = definition {
+        locations.push(related(
+            &root.location,
+            format!("blocking function {} defined here", root.display_name),
+        ));
+    }
+    if let Some(origin) = context.stub_origins.get(root_name) {
+        let name = definition.map_or(root_name, |root| root.display_name.as_str());
+        locations.push(related(
+            origin,
+            format!("{name} marked blocking with @blocking in stub"),
+        ));
     }
 
     dedupe_related(locations)
@@ -693,7 +695,9 @@ fn help_text(code: ErrorCode, root_name: &str, database: &BlockingDatabase) -> S
         .map_or("Use an async alternative", |entry| entry.help.as_str());
     match code {
         ErrorCode::Strato003 => {
-            format!("Avoid blocking I/O in property getters used from async code. {recommendation}")
+            format!(
+                "Avoid blocking I/O in property accessors used from async code. {recommendation}"
+            )
         }
         ErrorCode::Strato004 => format!(
             "Avoid blocking I/O in dunder methods invoked from async code. {recommendation}"
@@ -748,11 +752,19 @@ fn location_for(
     })
 }
 
-fn relative_path(path: &Utf8Path, project_root: &Utf8Path) -> String {
-    path.strip_prefix(project_root)
-        .unwrap_or(path)
-        .as_str()
-        .replace('\\', "/")
+pub(crate) fn relative_path(path: &Utf8Path, project_root: &Utf8Path) -> String {
+    // Keep sibling stub/source directories project-relative as well. Only
+    // distinct filesystem roots (e.g. Windows drive letters) need full paths.
+    for (levels, ancestor) in project_root.ancestors().enumerate() {
+        if let Ok(suffix) = path.strip_prefix(ancestor) {
+            return format!(
+                "{}{}",
+                "../".repeat(levels),
+                suffix.as_str().replace('\\', "/")
+            );
+        }
+    }
+    path.as_str().replace('\\', "/")
 }
 
 fn first_party_display_name(
@@ -780,7 +792,7 @@ fn first_party_display_name(
 
 fn display_name(name: &str) -> String {
     let name = name.rsplit_once(':').map_or(name, |(_, name)| name);
-    name.strip_prefix("main.").unwrap_or(name).to_string()
+    crate::types::display_qualified_name(name.strip_prefix("main.").unwrap_or(name))
 }
 
 fn compare_diagnostics(left: &Diagnostic, right: &Diagnostic) -> Ordering {
@@ -796,6 +808,7 @@ fn compare_diagnostics(left: &Diagnostic, right: &Diagnostic) -> Ordering {
         .then_with(|| left.code.cmp(&right.code))
         .then_with(|| left.chain.cmp(&right.chain))
         .then_with(|| left.message.cmp(&right.message))
+        .then_with(|| left.related_locations.cmp(&right.related_locations))
 }
 
 fn compare_warnings(left: &ReportWarning, right: &ReportWarning) -> Ordering {
@@ -848,7 +861,8 @@ mod tests {
         status: BlockingStatus,
         location: SourceLocation,
     ) -> NodeId {
-        graph.add_node(
+        graph.add_node_with_identity(
+            format!("/workspace/main.py:{name}@{}", location.start),
             name.to_string(),
             if is_async {
                 CallableKind::AsyncFunction
@@ -885,6 +899,7 @@ mod tests {
             location,
             in_executor: false,
             via: None,
+            via_location: None,
             protected: false,
         });
     }
@@ -926,6 +941,7 @@ mod tests {
                 },
             )]),
             blocking_modules: BTreeSet::new(),
+            configured_entries: BTreeSet::new(),
         }
     }
 

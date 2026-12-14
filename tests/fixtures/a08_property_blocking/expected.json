@@ -28,7 +28,13 @@
             "file": "main.py",
             "line": 5,
             "column": 9,
-            "message": "property getter defined here"
+            "message": "property accessor defined here"
+          },
+          {
+            "file": "main.py",
+            "line": 6,
+            "column": 16,
+            "message": "blocking call: requests.get"
           }
         ],
         "chain": [
@@ -54,7 +60,7 @@
             "is_first_party": false
           }
         ],
-        "help": "Avoid blocking I/O in property getters used from async code. Use aiohttp or httpx",
+        "help": "Avoid blocking I/O in property accessors used from async code. Use aiohttp or httpx.AsyncClient",
         "intervention_strategy": "first-party-deepest"
       }
     ],

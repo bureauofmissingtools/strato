@@ -1,93 +1,137 @@
 # Appendix A: Blocking Function Database (Complete)
 
-This appendix lists every built-in entry in Strato's blocking function database: 61 entries across six categories. Users can extend this via `[tool.strato.blocking]` configuration ([User Configuration](./blocking-function-database-annotations.md#user-configuration)) or `@blocking` decorator ([Annotations API](./blocking-function-database-annotations.md#annotations-api-blocking-non_blocking-unblocker)).
+These 99 public names are the built-in entries from `strato_core/src/database.rs`. Implementation aliases can resolve to the same rule. The [configuration](./blocking-function-database-annotations.md#user-configuration) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
 
 ### Sleep
 
-| Qualified Name | Help Text | Notes |
-|----------------|-----------|-------|
-| `time.sleep` | Use `asyncio.sleep()` | Blocks the event loop for the specified duration |
+| Public name | Suggested fix |
+|---|---|
+| `time.sleep` | Use asyncio.sleep() |
 
 ### Network I/O
 
-| Qualified Name | Help Text | Notes |
-|----------------|-----------|-------|
-| `requests.get` | Use `aiohttp` or `httpx` | Synchronous HTTP GET request |
-| `requests.post` | Use `aiohttp` or `httpx` | Synchronous HTTP POST request |
-| `requests.put` | Use `aiohttp` or `httpx` | Synchronous HTTP PUT request |
-| `requests.delete` | Use `aiohttp` or `httpx` | Synchronous HTTP DELETE request |
-| `requests.patch` | Use `aiohttp` or `httpx` | Synchronous HTTP PATCH request |
-| `requests.head` | Use `aiohttp` or `httpx` | Synchronous HTTP HEAD request |
-| `requests.options` | Use `aiohttp` or `httpx` | Synchronous HTTP OPTIONS request |
-| `requests.request` | Use `aiohttp` or `httpx` | Generic synchronous HTTP request |
-| `requests.Session.get` | Use `aiohttp.ClientSession` | Session-based HTTP GET |
-| `requests.Session.post` | Use `aiohttp.ClientSession` | Session-based HTTP POST |
-| `requests.Session.put` | Use `aiohttp.ClientSession` | Session-based HTTP PUT |
-| `requests.Session.delete` | Use `aiohttp.ClientSession` | Session-based HTTP DELETE |
-| `requests.Session.patch` | Use `aiohttp.ClientSession` | Session-based HTTP PATCH |
-| `requests.Session.head` | Use `aiohttp.ClientSession` | Session-based HTTP HEAD |
-| `requests.Session.options` | Use `aiohttp.ClientSession` | Session-based HTTP OPTIONS |
-| `requests.Session.request` | Use `aiohttp.ClientSession` | Generic session-based HTTP request |
-| `requests.Session.send` | Use `aiohttp.ClientSession` | Send prepared request via session |
-| `urllib.request.urlopen` | Use `aiohttp` | Opens URL and reads response synchronously |
-| `http.client.HTTPConnection.request` | Use `aiohttp` | Low-level HTTP connection request |
-| `http.client.HTTPSConnection.request` | Use `aiohttp` | Low-level HTTPS connection request |
-| `socket.socket.connect` | Use `asyncio` streams | Establishes socket connection |
-| `socket.socket.recv` | Use `asyncio` streams | Receives data from socket |
-| `socket.socket.send` | Use `asyncio` streams | Sends data through socket |
-| `socket.socket.accept` | Use `asyncio.start_server()` | Accepts incoming socket connection |
-| `socket.socket.sendall` | Use `asyncio` streams | Sends all data through socket |
-| `socket.socket.recvfrom` | Use `asyncio` datagram | Receives data from datagram socket |
-| `socket.create_connection` | Use `asyncio.open_connection()` | Creates and connects socket |
+| Public name | Suggested fix |
+|---|---|
+| `http.client.HTTPConnection.request` | Use aiohttp |
+| `http.client.HTTPSConnection.request` | Use aiohttp |
+| `httpx.Client.delete` | Use httpx.AsyncClient |
+| `httpx.Client.get` | Use httpx.AsyncClient |
+| `httpx.Client.head` | Use httpx.AsyncClient |
+| `httpx.Client.options` | Use httpx.AsyncClient |
+| `httpx.Client.patch` | Use httpx.AsyncClient |
+| `httpx.Client.post` | Use httpx.AsyncClient |
+| `httpx.Client.put` | Use httpx.AsyncClient |
+| `httpx.Client.request` | Use httpx.AsyncClient |
+| `httpx.Client.send` | Use httpx.AsyncClient |
+| `httpx.delete` | Use httpx.AsyncClient |
+| `httpx.get` | Use httpx.AsyncClient |
+| `httpx.head` | Use httpx.AsyncClient |
+| `httpx.options` | Use httpx.AsyncClient |
+| `httpx.patch` | Use httpx.AsyncClient |
+| `httpx.post` | Use httpx.AsyncClient |
+| `httpx.put` | Use httpx.AsyncClient |
+| `httpx.request` | Use httpx.AsyncClient |
+| `requests.Session.delete` | Use aiohttp.ClientSession |
+| `requests.Session.get` | Use aiohttp.ClientSession |
+| `requests.Session.head` | Use aiohttp.ClientSession |
+| `requests.Session.options` | Use aiohttp.ClientSession |
+| `requests.Session.patch` | Use aiohttp.ClientSession |
+| `requests.Session.post` | Use aiohttp.ClientSession |
+| `requests.Session.put` | Use aiohttp.ClientSession |
+| `requests.Session.request` | Use aiohttp.ClientSession |
+| `requests.Session.send` | Use aiohttp.ClientSession |
+| `requests.delete` | Use aiohttp or httpx.AsyncClient |
+| `requests.get` | Use aiohttp or httpx.AsyncClient |
+| `requests.head` | Use aiohttp or httpx.AsyncClient |
+| `requests.options` | Use aiohttp or httpx.AsyncClient |
+| `requests.patch` | Use aiohttp or httpx.AsyncClient |
+| `requests.post` | Use aiohttp or httpx.AsyncClient |
+| `requests.put` | Use aiohttp or httpx.AsyncClient |
+| `requests.request` | Use aiohttp or httpx.AsyncClient |
+| `socket.create_connection` | Use asyncio.open_connection() |
+| `socket.socket.accept` | Use asyncio.start_server() |
+| `socket.socket.connect` | Use asyncio streams |
+| `socket.socket.recv` | Use asyncio streams |
+| `socket.socket.recvfrom` | Use asyncio datagram |
+| `socket.socket.send` | Use asyncio streams |
+| `socket.socket.sendall` | Use asyncio streams |
+| `urllib.request.urlopen` | Use aiohttp |
 
 ### File I/O
 
-| Qualified Name | Help Text | Notes |
-|----------------|-----------|-------|
-| `builtins.open` | Use `aiofiles.open()` | Opens file for reading or writing |
-| `io.open` | Use `aiofiles.open()` | Alternative file opening interface |
-| `os.read` | Use `aiofiles` or `run_in_executor` | Low-level file descriptor read |
-| `os.write` | Use `aiofiles` or `run_in_executor` | Low-level file descriptor write |
-| `os.fdopen` | Use `aiofiles` | Opens file descriptor as file object |
-| `pathlib.Path.read_text` | Use `aiofiles` | Reads entire file as text |
-| `pathlib.Path.read_bytes` | Use `aiofiles` | Reads entire file as bytes |
-| `pathlib.Path.write_text` | Use `aiofiles` | Writes text to file |
-| `pathlib.Path.write_bytes` | Use `aiofiles` | Writes bytes to file |
-| `os.listdir` | Use `run_in_executor` | Lists directory contents |
-| `os.scandir` | Use `run_in_executor` | Scans directory with detailed info |
-| `os.stat` | Use `run_in_executor` | Gets file status information |
-| `os.path.exists` | Use `run_in_executor` | Checks if path exists |
-| `os.path.isfile` | Use `run_in_executor` | Checks if path is a file |
-| `os.path.isdir` | Use `run_in_executor` | Checks if path is a directory |
-| `glob.glob` | Use `run_in_executor` | Finds files matching pattern |
-| `glob.iglob` | Use `run_in_executor` | Iterator for files matching pattern |
-| `shutil.copy` | Use `run_in_executor` | Copies file |
-| `shutil.move` | Use `run_in_executor` | Moves file or directory |
-| `shutil.rmtree` | Use `run_in_executor` | Recursively removes directory tree |
+| Public name | Suggested fix |
+|---|---|
+| `builtins.open` | Use aiofiles.open() |
+| `glob.glob` | Use run_in_executor |
+| `glob.iglob` | Use run_in_executor |
+| `io.open` | Use aiofiles.open() |
+| `os.fdopen` | Use aiofiles |
+| `os.fstat` | Use run_in_executor |
+| `os.listdir` | Use run_in_executor |
+| `os.path.exists` | Use run_in_executor |
+| `os.path.isdir` | Use run_in_executor |
+| `os.path.isfile` | Use run_in_executor |
+| `os.read` | Use aiofiles or run_in_executor |
+| `os.remove` | Use run_in_executor |
+| `os.scandir` | Use run_in_executor |
+| `os.stat` | Use run_in_executor |
+| `os.write` | Use aiofiles or run_in_executor |
+| `pathlib.Path.exists` | Use run_in_executor |
+| `pathlib.Path.is_dir` | Use run_in_executor |
+| `pathlib.Path.is_file` | Use run_in_executor |
+| `pathlib.Path.open` | Use aiofiles.open() |
+| `pathlib.Path.read_bytes` | Use aiofiles |
+| `pathlib.Path.read_text` | Use aiofiles |
+| `pathlib.Path.stat` | Use run_in_executor |
+| `pathlib.Path.write_bytes` | Use aiofiles |
+| `pathlib.Path.write_text` | Use aiofiles |
+| `shutil.copy` | Use run_in_executor |
+| `shutil.copytree` | Use run_in_executor |
+| `shutil.move` | Use run_in_executor |
+| `shutil.rmtree` | Use run_in_executor |
+| `ssl.SSLContext.load_cert_chain` | Load certificates before starting the event loop or offload the file access |
+| `ssl.SSLContext.load_verify_locations` | Load CA files before starting the event loop or offload the file access |
 
 ### Subprocess
 
-| Qualified Name | Help Text | Notes |
-|----------------|-----------|-------|
-| `subprocess.run` | Use `asyncio.create_subprocess_exec()` | Runs command and waits for completion |
-| `subprocess.call` | Use `asyncio.create_subprocess_exec()` | Runs command and returns exit code |
-| `subprocess.check_call` | Use `asyncio.create_subprocess_exec()` | Runs command, raises on non-zero exit |
-| `subprocess.check_output` | Use `asyncio.create_subprocess_exec()` | Runs command and captures output |
-| `subprocess.Popen.wait` | Use `asyncio.create_subprocess_exec()` | Waits for subprocess to complete |
-| `subprocess.Popen.communicate` | Use `asyncio.create_subprocess_exec()` | Sends input and reads output from subprocess |
-| `os.system` | Use `asyncio.create_subprocess_shell()` | Executes shell command |
-| `os.popen` | Use `asyncio.create_subprocess_shell()` | Opens pipe to/from shell command |
+| Public name | Suggested fix |
+|---|---|
+| `os.popen` | Use asyncio.create_subprocess_shell() |
+| `os.system` | Use asyncio.create_subprocess_shell() |
+| `subprocess.Popen.communicate` | Use asyncio.create_subprocess_exec() |
+| `subprocess.Popen.wait` | Use asyncio.create_subprocess_exec() |
+| `subprocess.call` | Use asyncio.create_subprocess_exec() |
+| `subprocess.check_call` | Use asyncio.create_subprocess_exec() |
+| `subprocess.check_output` | Use asyncio.create_subprocess_exec() |
+| `subprocess.run` | Use asyncio.create_subprocess_exec() |
 
 ### Database
 
-| Qualified Name | Help Text | Notes |
-|----------------|-----------|-------|
-| `psycopg2.connect` | Use `asyncpg` | Establishes PostgreSQL connection |
-| `sqlite3.connect` | Use `aiosqlite` | Establishes SQLite connection |
-| `pymysql.connect` | Use `aiomysql` | Establishes MySQL connection |
+| Public name | Suggested fix |
+|---|---|
+| `psycopg2.connect` | Use asyncpg |
+| `pymysql.connect` | Use aiomysql |
+| `sqlite3.Connection.commit` | Use aiosqlite |
+| `sqlite3.Connection.execute` | Use aiosqlite |
+| `sqlite3.Connection.executemany` | Use aiosqlite |
+| `sqlite3.Connection.executescript` | Use aiosqlite |
+| `sqlite3.Connection.rollback` | Use aiosqlite |
+| `sqlite3.Cursor.execute` | Use aiosqlite |
+| `sqlite3.Cursor.executemany` | Use aiosqlite |
+| `sqlite3.Cursor.executescript` | Use aiosqlite |
+| `sqlite3.Cursor.fetchall` | Use aiosqlite |
+| `sqlite3.Cursor.fetchmany` | Use aiosqlite |
+| `sqlite3.Cursor.fetchone` | Use aiosqlite |
+| `sqlite3.connect` | Use aiosqlite |
 
 ### User Input
 
-| Qualified Name | Help Text | Notes |
-|----------------|-----------|-------|
-| `builtins.input` | Use async input library or `run_in_executor` | Waits for user input from stdin |
+| Public name | Suggested fix |
+|---|---|
+| `builtins.input` | Use async input library or run_in_executor |
+
+### Other
+
+| Public name | Suggested fix |
+|---|---|
+| `threading.Event.wait` | Use asyncio.Event for async coordination |

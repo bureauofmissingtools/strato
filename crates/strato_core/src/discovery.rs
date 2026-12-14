@@ -49,7 +49,13 @@ pub fn discover_paths(
     options: &AnalysisOptions,
 ) -> Result<FileManifest, DiscoverError> {
     let (common, selections) = input_paths(paths)?;
-    let config = load_config(&common, &options.config)?;
+    let mut config = load_config(&common, &options.config)?;
+    for stub_path in &mut config.stub_paths {
+        *stub_path = normalize_path(stub_path.as_std_path())?;
+        if !stub_path.is_dir() {
+            return config_error(&format!("Stub root '{stub_path}' is not a directory"));
+        }
+    }
     let source_base = if common.starts_with(&config.root) {
         &config.root
     } else {
@@ -109,13 +115,28 @@ pub fn discover_paths(
         collect_python_files(stub_path, &config, &excludes, false, &mut files)?;
     }
 
-    let files = files.into_values().collect::<Vec<_>>();
     if !files
-        .iter()
-        .any(|file| file.kind == FileKind::Source && file.is_first_party)
+        .values()
+        .any(|&(kind, first_party)| kind == FileKind::Source && first_party)
     {
         return Err(DiscoverError::NoAnalyzableSourceFiles);
     }
+    // Only read selected files. Overlapping selections, stub paths and the
+    // module filter must be reconciled before opening and hashing sources.
+    let files = files
+        .into_iter()
+        .map(|(path, (kind, is_first_party))| {
+            let source = fs::read_to_string(&path)
+                .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+            Ok(FileEntry {
+                path,
+                content_hash: strato_cache::sha256_hex(source.as_bytes()),
+                source: source.into(),
+                kind,
+                is_first_party,
+            })
+        })
+        .collect::<io::Result<Vec<_>>>()?;
 
     let blocking_database = effective_database(&config.blocking);
     let escape_hatch_config = EscapeHatchConfig {
@@ -213,6 +234,23 @@ fn config_from_table(path: &Utf8Path, value: &toml::Table) -> Result<StratoConfi
         return Ok(config);
     };
     let strato = required_table(section, "tool.strato")?;
+    reject_unknown_keys(
+        strato,
+        "tool.strato",
+        &[
+            "src_roots",
+            "exclude",
+            "stub_paths",
+            "python_version",
+            "intervention_strategy",
+            "severity",
+            "output_format",
+            "cache_dir",
+            "cache_enabled",
+            "blocking",
+            "executor-wrappers",
+        ],
+    )?;
     if let Some(src_roots) = strato.get("src_roots") {
         config.src_roots = Some(parse_path_list(src_roots, &root, "src_roots")?);
     }
@@ -274,6 +312,20 @@ fn config_from_table(path: &Utf8Path, value: &toml::Table) -> Result<StratoConfi
     Ok(config)
 }
 
+fn reject_unknown_keys(
+    table: &toml::Table,
+    section: &str,
+    allowed: &[&str],
+) -> Result<(), DiscoverError> {
+    if let Some(key) = table.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return config_error(&format!(
+            "Unknown key '{key}' in [{section}]. Valid keys: {}",
+            allowed.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 fn required_table<'a>(value: &'a Value, name: &str) -> Result<&'a toml::Table, DiscoverError> {
     value.as_table().ok_or_else(|| DiscoverError::Config {
         message: format!("{name} must be a table"),
@@ -320,6 +372,19 @@ fn auto_source_roots(analysis_root: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Disco
             }
         }
     }
+    // A selected package is the analysis boundary, not its own import root.
+    // Climb only regular packages. The selection intersection still prevents
+    // discovery from pulling in any siblings outside the requested paths.
+    let mut import_root = analysis_root;
+    while import_root.join("__init__.py").is_file() || import_root.join("__init__.pyi").is_file() {
+        let Some(parent) = import_root.parent() else {
+            break;
+        };
+        import_root = parent;
+    }
+    if import_root != analysis_root {
+        return Ok(vec![import_root.to_owned()]);
+    }
     let src = analysis_root.join("src");
     if src.is_dir() {
         return Ok(vec![src]);
@@ -332,7 +397,7 @@ fn collect_python_files(
     config: &StratoConfig,
     excludes: &GlobSet,
     first_party: bool,
-    files: &mut BTreeMap<Utf8PathBuf, FileEntry>,
+    files: &mut BTreeMap<Utf8PathBuf, (FileKind, bool)>,
 ) -> Result<(), DiscoverError> {
     if !root.exists() {
         return config_error(&format!("Source root '{root}' does not exist"));
@@ -378,7 +443,7 @@ fn collect_python_files(
             }
             continue;
         }
-        if !metadata.is_file() || (first_party && files.contains_key(&path)) {
+        if !metadata.is_file() {
             continue;
         }
         let kind = match path.extension() {
@@ -386,16 +451,7 @@ fn collect_python_files(
             Some("pyi") => FileKind::Stub,
             _ => continue,
         };
-        let bytes = fs::read(&path)?;
-        files.insert(
-            path.clone(),
-            FileEntry {
-                path: path.clone(),
-                content_hash: strato_cache::sha256_hex(&bytes),
-                kind,
-                is_first_party: first_party,
-            },
-        );
+        files.insert(path, (kind, first_party));
     }
     Ok(())
 }
@@ -446,6 +502,11 @@ fn parse_string_list(value: &Value, field: &str) -> Result<Vec<String>, Discover
 }
 
 fn parse_blocking(table: &toml::Table) -> Result<BlockingConfig, DiscoverError> {
+    reject_unknown_keys(
+        table,
+        "tool.strato.blocking",
+        &["add", "remove", "blocking_modules"],
+    )?;
     let mut config = BlockingConfig::default();
     if let Some(add) = table.get("add") {
         for entry in add.as_array().ok_or_else(|| DiscoverError::Config {
@@ -454,6 +515,11 @@ fn parse_blocking(table: &toml::Table) -> Result<BlockingConfig, DiscoverError> 
             let entry = entry.as_table().ok_or_else(|| DiscoverError::Config {
                 message: "blocking.add entries must be tables".to_string(),
             })?;
+            reject_unknown_keys(
+                entry,
+                "tool.strato.blocking.add",
+                &["name", "help", "category"],
+            )?;
             let name = required_table_string(entry, "name")?.to_string();
             let help = required_table_string(entry, "help")?.to_string();
             let category = required_table_string(entry, "category")?;
@@ -488,6 +554,11 @@ fn parse_executor_wrappers(
         let wrapper = value.as_table().ok_or_else(|| DiscoverError::Config {
             message: format!("Executor wrapper '{name}' must be a table"),
         })?;
+        reject_unknown_keys(
+            wrapper,
+            &format!("tool.strato.executor-wrappers.{name}"),
+            &["callable_param"],
+        )?;
         let callable_param =
             wrapper
                 .get("callable_param")

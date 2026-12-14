@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8PathBuf;
 use strato_core::{
-    graph::{BlockingStatus, CallableKind},
+    graph::{BlockingStatus, CallGraph, CallableKind},
     graph_builder::build_call_graph,
     types::{
         BlockingCategory, BlockingDatabase, BlockingEntry, CallableParam, ExecutorWrapperConfig,
-        FileKind, FileSyntax, FunctionSyntax, SemanticCall, SemanticFacts, SemanticTarget,
-        SourceLocation,
+        FileKind, FileSyntax, FunctionSyntax, SemanticCall, SemanticCallKind, SemanticFacts,
+        SemanticTarget, SourceLocation,
     },
 };
 
@@ -55,6 +55,7 @@ fn syntax(path: &Utf8PathBuf, functions: Vec<FunctionSyntax>) -> BTreeMap<Utf8Pa
 
 fn call(
     enclosing: &str,
+    kind: SemanticCallKind,
     expression: &str,
     target: SemanticTarget,
     in_executor: bool,
@@ -67,7 +68,7 @@ fn call(
         is_event_loop_run_in_executor: in_executor,
         arguments: vec![],
         invoked: vec![],
-        attribute_read: false,
+        kind,
         callable_param: None,
         module_name: None,
         is_to_thread: false,
@@ -87,6 +88,7 @@ fn externals(names: &[&str]) -> SemanticTarget {
 
 fn database() -> BlockingDatabase {
     BlockingDatabase {
+        configured_entries: BTreeSet::new(),
         entries: BTreeMap::from([(
             "time.sleep".to_string(),
             BlockingEntry {
@@ -99,8 +101,7 @@ fn database() -> BlockingDatabase {
     }
 }
 
-#[test]
-fn graph_builder_registers_callable_kinds_and_first_party_edges() {
+fn graph_with_callable_kinds() -> CallGraph {
     let path = Utf8PathBuf::from("/workspace/app.py");
     let syntax_by_path = syntax(
         &path,
@@ -116,42 +117,73 @@ fn graph_builder_registers_callable_kinds_and_first_party_edges() {
         ],
     );
     let semantic_facts = SemanticFacts {
+        unresolved_calls: 0,
+        stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
                 call(
-                    "handler",
+                    "Worker.factory@30",
+                    SemanticCallKind::Annotation,
+                    "classmethod",
+                    externals(&["builtins.classmethod"]),
+                    false,
+                    29,
+                ),
+                call(
+                    "Worker.parse@40",
+                    SemanticCallKind::Annotation,
+                    "staticmethod",
+                    externals(&["builtins.staticmethod"]),
+                    false,
+                    39,
+                ),
+                call(
+                    "Worker.data@50",
+                    SemanticCallKind::Annotation,
+                    "property",
+                    externals(&["builtins.property"]),
+                    false,
+                    49,
+                ),
+                call(
+                    "handler@1",
+                    SemanticCallKind::DirectCall,
                     "helper()",
-                    first_party(&path, "helper"),
+                    first_party(&path, "helper@10"),
                     false,
                     100,
                 ),
                 call(
-                    "handler",
+                    "handler@1",
+                    SemanticCallKind::MethodCall,
                     "worker.method()",
-                    first_party(&path, "Worker.method"),
+                    first_party(&path, "Worker.method@20"),
                     false,
                     110,
                 ),
                 call(
-                    "handler",
+                    "handler@1",
+                    SemanticCallKind::AttributeRead,
                     "worker.data",
-                    first_party(&path, "Worker.data"),
+                    first_party(&path, "Worker.data@50"),
                     false,
                     120,
                 ),
                 call(
-                    "handler",
+                    "handler@1",
+                    SemanticCallKind::ImplicitDunder,
                     "str(worker)",
-                    first_party(&path, "Worker.__str__"),
+                    first_party(&path, "Worker.__str__@60"),
                     false,
                     130,
                 ),
                 call(
-                    "handler",
+                    "handler@1",
+                    SemanticCallKind::SuperCall,
                     "super().method()",
-                    first_party(&path, "Worker.method"),
+                    first_party(&path, "Worker.method@20"),
                     false,
                     140,
                 ),
@@ -160,13 +192,17 @@ fn graph_builder_registers_callable_kinds_and_first_party_edges() {
         warnings: Vec::new(),
     };
 
-    let graph = build_call_graph(
+    build_call_graph(
         &syntax_by_path,
         &semantic_facts,
         &database(),
         &BTreeMap::new(),
-    );
+    )
+}
 
+#[test]
+fn graph_builder_registers_callable_kinds_and_first_party_edges() {
+    let graph = graph_with_callable_kinds();
     let kinds = graph
         .nodes()
         .iter()
@@ -207,32 +243,44 @@ fn graph_builder_materializes_only_known_external_phantoms_and_skips_unknowns() 
     let path = Utf8PathBuf::from("/workspace/app.py");
     let syntax_by_path = syntax(&path, vec![function("handler", "handler", true, &[], 1)]);
     let semantic_facts = SemanticFacts {
+        unresolved_calls: 0,
+        stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path,
             vec![
                 call(
-                    "handler",
+                    "handler@1",
+                    SemanticCallKind::DirectCall,
                     "time.sleep(1)",
                     externals(&["time.sleep"]),
                     false,
                     10,
                 ),
                 call(
-                    "handler",
+                    "handler@1",
+                    SemanticCallKind::DirectCall,
                     "legacy.mod.slow()",
                     externals(&["legacy.mod.slow"]),
                     false,
                     20,
                 ),
                 call(
-                    "handler",
+                    "handler@1",
+                    SemanticCallKind::DirectCall,
                     "legacy.module_extra.slow()",
                     externals(&["legacy.module_extra.slow"]),
                     false,
                     30,
                 ),
-                call("handler", "unknown()", SemanticTarget::Unknown, false, 40),
+                call(
+                    "handler@1",
+                    SemanticCallKind::DirectCall,
+                    "unknown()",
+                    SemanticTarget::Unknown,
+                    false,
+                    40,
+                ),
             ],
         )]),
         warnings: Vec::new(),
@@ -272,20 +320,31 @@ fn graph_builder_skips_unknown_dynamic_call_property_and_dunder_without_artifact
     let path = Utf8PathBuf::from("/workspace/app.py");
     let syntax_by_path = syntax(&path, vec![function("handler", "handler", true, &[], 1)]);
     let semantic_facts = SemanticFacts {
+        unresolved_calls: 0,
+        stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path,
             vec![
-                call("handler", "funcs[0]()", SemanticTarget::Unknown, false, 10),
                 call(
-                    "handler",
+                    "handler@1",
+                    SemanticCallKind::DirectCall,
+                    "funcs[0]()",
+                    SemanticTarget::Unknown,
+                    false,
+                    10,
+                ),
+                call(
+                    "handler@1",
+                    SemanticCallKind::AttributeRead,
                     "item.unknown_property",
                     SemanticTarget::Unknown,
                     false,
                     20,
                 ),
                 call(
-                    "handler",
+                    "handler@1",
+                    SemanticCallKind::ImplicitDunder,
                     "left + right",
                     SemanticTarget::Unknown,
                     false,
@@ -322,26 +381,31 @@ fn graph_builder_marks_decorator_and_executor_wrapper_edges() {
         ],
     );
     let mut semantic_facts = SemanticFacts {
+        unresolved_calls: 0,
+        stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
                 call(
-                    "handler",
+                    "handler@10",
+                    SemanticCallKind::DecoratorCall,
                     "decorator",
-                    first_party(&path, "decorator"),
+                    first_party(&path, "decorator@1"),
                     false,
                     11,
                 ),
                 call(
-                    "handler",
+                    "handler@10",
+                    SemanticCallKind::DirectCall,
                     "asyncio.to_thread(time.sleep, 1)",
                     externals(&["asyncio.to_thread"]),
                     false,
                     20,
                 ),
                 call(
-                    "handler",
+                    "handler@10",
+                    SemanticCallKind::DirectCall,
                     "mylib.offload(time.sleep, 1)",
                     externals(&["mylib.offload"]),
                     false,
@@ -376,7 +440,7 @@ fn graph_builder_marks_decorator_and_executor_wrapper_edges() {
 }
 
 #[test]
-fn graph_builder_uses_parsed_decorators_to_classify_decorator_edges() {
+fn graph_builder_distinguishes_decorator_calls_from_attribute_reads() {
     let path = Utf8PathBuf::from("/workspace/app.py");
     let syntax_by_path = syntax(
         &path,
@@ -387,18 +451,28 @@ fn graph_builder_uses_parsed_decorators_to_classify_decorator_edges() {
         ],
     );
     let semantic_facts = SemanticFacts {
+        unresolved_calls: 0,
+        stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
                 call(
-                    "handler",
+                    "handler@10",
+                    SemanticCallKind::DecoratorCall,
                     "decorator",
-                    first_party(&path, "decorator"),
+                    first_party(&path, "decorator@1"),
                     false,
                     11,
                 ),
-                call("handler", "helper", first_party(&path, "helper"), false, 12),
+                call(
+                    "handler@10",
+                    SemanticCallKind::AttributeRead,
+                    "helper",
+                    first_party(&path, "helper@5"),
+                    false,
+                    12,
+                ),
             ],
         )]),
         warnings: Vec::new(),
@@ -433,12 +507,28 @@ fn graph_builder_is_deterministic_across_repeated_builds() {
         ],
     );
     let semantic_facts = SemanticFacts {
+        unresolved_calls: 0,
+        stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
-                call("a", "b()", first_party(&path, "b"), false, 30),
-                call("a", "time.sleep(1)", externals(&["time.sleep"]), false, 40),
+                call(
+                    "a@10",
+                    SemanticCallKind::DirectCall,
+                    "b()",
+                    first_party(&path, "b@20"),
+                    false,
+                    30,
+                ),
+                call(
+                    "a@10",
+                    SemanticCallKind::DirectCall,
+                    "time.sleep(1)",
+                    externals(&["time.sleep"]),
+                    false,
+                    40,
+                ),
             ],
         )]),
         warnings: Vec::new(),

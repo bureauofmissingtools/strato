@@ -5,6 +5,7 @@ mod output;
 
 use args::{Cli, Command};
 use clap::Parser;
+use std::io::{self, Write};
 use strato_core::types::OutputFormat;
 use strato_core::{AnalysisError, AnalysisOptions, ConfigSource, discovery::DiscoverError};
 
@@ -26,6 +27,7 @@ fn run(cli: Cli) -> i32 {
             clear_cache,
             first_party,
             python_version,
+            all_paths,
             quiet,
             verbose,
         } => {
@@ -36,6 +38,7 @@ fn run(cli: Cli) -> i32 {
                 output_format: output.map(Into::into),
                 cache_enabled: no_cache.then_some(false),
                 clear_cache,
+                group_by_site: !all_paths,
                 first_party_modules: (!first_party.is_empty()).then_some(first_party),
                 python_version,
             };
@@ -45,41 +48,40 @@ fn run(cli: Cli) -> i32 {
                 }
             }
             match strato_core::analyze_paths_with_options(&paths, &options) {
-                Ok(analysis)
-                    if quiet
-                        && analysis.output_format == OutputFormat::Text
-                        && analysis.exit_code == 0
-                        && analysis.json["warnings"]
-                            .as_array()
-                            .is_some_and(Vec::is_empty) =>
-                {
-                    0
+                Ok(analysis) => {
+                    if verbose > 0 && !quiet {
+                        eprintln!(
+                            "{}, {}, {}",
+                            output::text::count(analysis.source_files, "source file"),
+                            output::text::count(analysis.unresolved_calls, "unresolved call"),
+                            output::text::count(analysis.report.warnings.len(), "analysis warning")
+                        );
+                    }
+                    match render_output(&analysis, quiet) {
+                        Ok(()) => analysis.exit_code,
+                        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+                            analysis.exit_code
+                        }
+                        Err(error) => {
+                            eprintln!("failed to render output: {error}");
+                            2
+                        }
+                    }
                 }
-                Ok(analysis) => match render_output(analysis.output_format, &analysis.json) {
-                    Ok(rendered) => {
-                        print!("{rendered}");
-                        analysis.exit_code
-                    }
-                    Err(error) => {
-                        eprintln!("failed to render output: {error}");
-                        2
-                    }
-                },
                 Err(error) => handle_error(error),
             }
         }
     }
 }
 
-fn render_output(
-    output: OutputFormat,
-    report: &serde_json::Value,
-) -> Result<String, serde_json::Error> {
-    match output {
-        OutputFormat::Text => Ok(output::text::render(report)),
-        OutputFormat::Json => output::json::render(report),
-        OutputFormat::Sarif => output::sarif::render(report),
+fn render_output(analysis: &strato_core::AnalysisOutput, quiet: bool) -> io::Result<()> {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    match analysis.output_format {
+        OutputFormat::Text => output::text::render(&mut out, analysis, quiet)?,
+        OutputFormat::Json => output::json::render(&mut out, &analysis.report)?,
+        OutputFormat::Sarif => output::sarif::render(&mut out, &analysis.report)?,
     }
+    out.flush()
 }
 
 fn handle_error(error: AnalysisError) -> i32 {

@@ -1,0 +1,197 @@
+//! Python's implicit protocol invocations. Builtin names are the canonical
+//! names returned by ty, so a locally shadowed builtin does not dispatch here.
+use std::collections::BTreeSet;
+
+use super::SemanticCollector;
+use crate::callbacks::{Use, execution};
+use crate::targets::{AdapterCallKind, DunderOperation, ResolvedTarget};
+use ruff_python_ast::{self as ast, CmpOp, ConversionFlag, Expr};
+use ruff_text_size::{Ranged, TextRange};
+use ty_python_core::definition::DefinitionKind;
+use ty_python_semantic::{
+    HasType, SemanticModel,
+    types::{Type, TypeDefinition, list_members::all_members},
+};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Iteration {
+    Start,
+    Advance,
+    Both,
+}
+
+impl SemanticCollector<'_, '_> {
+    pub(super) fn implicit(&mut self, receiver: &Expr, name: &str, range: TextRange) {
+        let before = self.calls.len();
+        self.emit_member(receiver, name, range, ResolvedTarget::Unknown);
+        if name == "__bool__" && before == self.calls.len() {
+            self.emit_member(receiver, "__len__", range, ResolvedTarget::Unknown);
+        }
+    }
+
+    /// The returned iterator receives __next__. A generator-based __iter__
+    /// also suspends its own body until the first item is requested.
+    pub(super) fn iteration(&mut self, receiver: &Expr, range: TextRange, stage: Iteration) {
+        let Some(ty @ Type::NominalInstance(_)) = receiver.inferred_type(self.model) else {
+            return;
+        };
+        let db = self.model.db();
+        let env = self.model.program_environment();
+        let Some(TypeDefinition::StaticClass(class)) = ty.definition(db, &env) else {
+            return;
+        };
+        if !self.facade.project.contains_raw_file(class.file(db)) {
+            return;
+        }
+        let Some(TypeDefinition::Function(def)) = all_members(db, &env, ty)
+            .into_iter()
+            .find(|member| member.name.as_str() == "__iter__")
+            .and_then(|member| member.ty.definition(db, &env))
+        else {
+            return;
+        };
+        let DefinitionKind::Function(f) = def.kind(db) else {
+            return;
+        };
+        let parsed = self.facade.load_module(def.file(db));
+        let f = f.node(&parsed);
+        let model = SemanticModel::new(db, def.program_file(db));
+        let lazy = execution(f, &model) == Use::Iterate;
+        if stage == Iteration::Both || (stage == Iteration::Advance) == lazy {
+            let target = self.facade.definition_target(def);
+            self.push(range, target).kind = AdapterCallKind::ImplicitDunder;
+        }
+        if stage == Iteration::Start || lazy {
+            return;
+        }
+        let Some(returned) = f
+            .body
+            .last()
+            .and_then(ast::Stmt::as_return_stmt)
+            .and_then(|stmt| stmt.value.as_deref())
+        else {
+            return;
+        };
+        let iterator = if let Expr::Name(name) = returned
+            && let Some(param) = f.parameters.iter_non_variadic_params().next()
+            && name.id.as_str() == param.parameter.name.as_str()
+            && model.reaching_definitions(name).is_some_and(|refs|
+                matches!(refs.definitions(), [binding] if binding.kind(db).is_parameter_def()))
+        {
+            ty
+        } else if let Some(ty) = returned.inferred_type(&model) {
+            ty
+        } else { return };
+        let target = self.facade.member(self.model, iterator, "__next__");
+        if !target.is_unknown() {
+            self.push(range, target).kind = AdapterCallKind::ImplicitDunder;
+        }
+    }
+
+    pub(super) fn builtin_protocol(&mut self, call: &ast::ExprCall, names: &BTreeSet<String>) {
+        let Some(receiver) = call.arguments.find_positional(0) else {
+            return;
+        };
+        for name in names {
+            let member = match name.as_str() {
+                "builtins.str" => "__str__",
+                "builtins.ascii" | "builtins.repr" => "__repr__",
+                "builtins.bool" => "__bool__",
+                "builtins.int" => "__int__",
+                "builtins.float" => "__float__",
+                "builtins.len" => "__len__",
+                "builtins.hash" => "__hash__",
+                "builtins.iter" if call.arguments.args.len() == 1 => {
+                    self.iteration(receiver, call.range(), Iteration::Start);
+                    return;
+                }
+                "builtins.next" => "__next__",
+                "builtins.format" => "__format__",
+                _ => continue,
+            };
+            self.implicit(receiver, member, call.range());
+            return;
+        }
+    }
+
+    pub(super) fn operation(&mut self, expr: &Expr) {
+        match expr {
+            Expr::BinOp(binary) => self.operator(expr, DunderOperation::Binary(binary)),
+            Expr::UnaryOp(unary) => self.operator(expr, DunderOperation::Unary(unary)),
+            Expr::Compare(compare) => {
+                for (op, pair) in compare.ops.iter().zip(compare.operands.windows(2)) {
+                    let (receiver, name) = match op {
+                        CmpOp::Lt => (&pair[0], "__lt__"),
+                        CmpOp::LtE => (&pair[0], "__le__"),
+                        CmpOp::Gt => (&pair[0], "__gt__"),
+                        CmpOp::GtE => (&pair[0], "__ge__"),
+                        CmpOp::Eq => (&pair[0], "__eq__"),
+                        CmpOp::NotEq => (&pair[0], "__ne__"),
+                        CmpOp::In | CmpOp::NotIn => (&pair[1], "__contains__"),
+                        _ => continue,
+                    };
+                    self.implicit(receiver, name, expr.range());
+                }
+            }
+            Expr::FString(f) => {
+                for element in f.value.elements() {
+                    if let ast::InterpolatedStringElement::Interpolation(field) = element {
+                        self.format_field(field, expr.range());
+                    }
+                }
+            }
+            Expr::Subscript(s) => {
+                let method = match s.ctx {
+                    ast::ExprContext::Load => "__getitem__",
+                    ast::ExprContext::Store => "__setitem__",
+                    ast::ExprContext::Del => "__delitem__",
+                    ast::ExprContext::Invalid => return,
+                };
+                self.implicit(&s.value, method, expr.range());
+            }
+            _ => {}
+        }
+    }
+
+    fn operator(&mut self, expr: &Expr, operation: DunderOperation<'_>) {
+        for target in self.facade.dunder(self.model, operation) {
+            self.push(expr.range(), target).kind = AdapterCallKind::ImplicitDunder;
+        }
+    }
+
+    fn format_field(&mut self, field: &ast::InterpolatedElement, range: TextRange) {
+        let receiver = &field.expression;
+        let names: &[&str] = match field.conversion {
+            ConversionFlag::Ascii | ConversionFlag::Repr => &["__repr__"],
+            ConversionFlag::Str => &["__str__", "__repr__"],
+            ConversionFlag::None if field.debug_text.is_some() && field.format_spec.is_none() => {
+                &["__repr__"]
+            }
+            ConversionFlag::None
+                if field
+                    .format_spec
+                    .as_ref()
+                    .is_some_and(|spec| !spec.elements.is_empty()) =>
+            {
+                &["__format__"]
+            }
+            // object.__format__(obj, "") delegates to str(obj).
+            ConversionFlag::None => &["__format__", "__str__", "__repr__"],
+        };
+        if let Some(ty) = receiver.inferred_type(self.model) {
+            for name in names {
+                let target = self.facade.member(self.model, ty, name);
+                if matches!(&target, ResolvedTarget::ExternalQualifiedNames(names)
+                    if names.iter().any(|name| name.starts_with("builtins.object.")))
+                {
+                    continue;
+                }
+                if !target.is_unknown() {
+                    self.push(range, target).kind = AdapterCallKind::ImplicitDunder;
+                    return;
+                }
+            }
+        }
+        self.implicit(receiver, names[0], range);
+    }
+}

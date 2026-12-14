@@ -180,9 +180,15 @@ async def handler():
         .expect("analyze temp project");
 
     assert_eq!(output.exit_code, 0);
-    assert_eq!(output.json["diagnostics"].as_array().unwrap().len(), 0);
     assert_eq!(
-        output.json["warnings"][0]["message"],
+        output.report.to_json_value()["diagnostics"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        output.report.to_json_value()["warnings"][0]["message"],
         "Unresolvable import: missing_vendor"
     );
 }
@@ -210,7 +216,7 @@ async def handler():
         analyze_path_with_options(root.as_std_path(), &options).expect("analyze temp project");
 
     assert_eq!(output.exit_code, 0);
-    assert!(output.json["warnings"].as_array().unwrap().iter().any(|warning| {
+    assert!(output.report.to_json_value()["warnings"].as_array().unwrap().iter().any(|warning| {
         warning["message"]
             == "asyncio.to_thread is unavailable for configured python_version 3.8; executor protection was not applied"
     }));

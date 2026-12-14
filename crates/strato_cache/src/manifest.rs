@@ -146,7 +146,7 @@ pub struct FileSyntax {
 }
 
 /// Cached source file kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum CachedFileKind {
     /// `.py` source file.
     Source,
@@ -155,7 +155,7 @@ pub enum CachedFileKind {
 }
 
 /// Source location represented as byte offsets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SyntaxLocation {
     /// Zero-based byte offset where this fact starts.
     pub start: u32,

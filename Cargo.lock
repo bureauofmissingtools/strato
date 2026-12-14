@@ -1891,6 +1891,7 @@ version = "0.1.0"
 dependencies = [
  "camino",
  "ruff_db",
+ "ruff_notebook",
  "ruff_python_ast",
  "ruff_ranged_value",
  "ruff_text_size",

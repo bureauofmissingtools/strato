@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 
 use camino::Utf8PathBuf;
 use strato_cache::{
-    CacheArtifact, CacheArtifactKind, CacheManifest, CacheStorage, CachedFileKind,
-    CachedFileResult, StorageKey,
+    CacheArtifact, CacheArtifactKind, CacheManifest, CacheStorage, CachedFileResult, StorageKey,
 };
 use strato_ty_adapter::{
     facade::{FacadeError, StratoTyFacade},
@@ -22,7 +21,7 @@ use crate::{
     },
 };
 
-const CACHE_FORMAT_VERSION: u32 = 2;
+const CACHE_FORMAT_VERSION: u32 = 3;
 
 /// Output from Phase 2 parsing.
 pub struct ParsedProject {
@@ -60,43 +59,37 @@ fn parse_project_inner(
     manifest: &FileManifest,
     storage: Option<&CacheStorage>,
 ) -> Result<ParsedProject, ParseError> {
-    let project = StratoProject::from_paths_with_settings(
+    let project = StratoProject::from_snapshot(
         manifest.config.root.as_std_path(),
-        manifest.files.iter().map(|file| file.path.as_std_path()),
+        manifest
+            .files
+            .iter()
+            .map(|file| (file.path.clone(), file.source.clone()))
+            .collect(),
         &manifest.source_roots,
         &manifest.config.stub_paths,
         &manifest.config.python_version,
     )?;
     let facade = StratoTyFacade::new(project);
-    let kinds_by_path = manifest
-        .files
-        .iter()
-        .map(|file| (file.path.clone(), file.kind))
-        .collect::<BTreeMap<_, _>>();
-    let hashes_by_path = manifest
-        .files
-        .iter()
-        .map(|file| (file.path.clone(), file.content_hash.clone()))
-        .collect::<BTreeMap<_, _>>();
-    let config_hash = cache_config_hash(manifest);
-    let previous_manifest = match &storage {
-        Some(storage) => storage.read_manifest()?,
-        None => None,
-    };
-    let previous_manifest = previous_manifest.filter(|manifest| {
-        manifest.is_compatible(CACHE_FORMAT_VERSION, STRATO_VERSION, &config_hash)
-    });
-    let mut next_manifest =
-        CacheManifest::with_metadata(CACHE_FORMAT_VERSION, STRATO_VERSION, config_hash.clone());
+    let cache = storage
+        .map(|store| SyntaxCache::open(store, manifest))
+        .transpose()?;
     let mut syntax_by_path = BTreeMap::new();
     let mut warnings = Vec::new();
 
-    for file in facade.files() {
+    // Syntax warnings always come from this run's parser. Reuse only the
+    // Strato declarations and call-site syntax, never diagnostics or ty state.
+    for result in facade.map_files(|facade, file| {
         let path = utf8_path(file.path());
-        let content_hash = hashes_by_path.get(&path).cloned().unwrap_or_default();
-        let key = StorageKey::new(CacheArtifactKind::Syntax, path.to_string());
-        next_manifest.record(key.clone(), content_hash.clone());
-        match facade.syntax_errors_in_file(file.id()) {
+        let syntax = if let Some(cache) = &cache {
+            cache.get_or_extract(facade, file, &path)?
+        } else {
+            facade.syntax_in_file(file.id()).map(convert_file_syntax)
+        };
+        Ok::<_, ParseError>((path, syntax, facade.syntax_errors_in_file(file.id())))
+    }) {
+        let (path, syntax, errors) = result?;
+        match errors {
             Ok(errors) => {
                 warnings.extend(
                     errors
@@ -112,21 +105,9 @@ fn parse_project_inner(
                 error: error.to_string(),
             }),
         }
-        if let Some(syntax) = read_cached_syntax(
-            storage,
-            previous_manifest.as_ref(),
-            &key,
-            &content_hash,
-            file.is_stub(),
-        )? {
-            syntax_by_path.insert(syntax.path.clone(), syntax);
-            continue;
-        }
-        match facade.syntax_in_file(file.id()) {
+        match syntax {
             Ok(syntax) => {
-                let syntax = convert_file_syntax(syntax, &kinds_by_path);
-                write_cached_syntax(storage, &key, &content_hash, &syntax)?;
-                syntax_by_path.insert(syntax.path.clone(), syntax);
+                syntax_by_path.insert(path, syntax);
             }
             Err(error) => warnings.push(AnalysisWarning::Adapter {
                 path: Some(path),
@@ -134,8 +115,10 @@ fn parse_project_inner(
             }),
         }
     }
-    if let Some(storage) = &storage {
-        storage.write_manifest(&next_manifest)?;
+    if let Some(cache) = cache
+        && cache.previous.as_ref() != Some(&cache.next)
+    {
+        cache.storage.write_manifest(&cache.next)?;
     }
 
     Ok(ParsedProject {
@@ -145,75 +128,80 @@ fn parse_project_inner(
     })
 }
 
-fn read_cached_syntax(
-    storage: Option<&CacheStorage>,
-    manifest: Option<&CacheManifest>,
-    key: &StorageKey,
-    content_hash: &str,
-    is_stub: bool,
-) -> Result<Option<FileSyntax>, ParseError> {
-    let Some(storage) = storage else {
-        return Ok(None);
-    };
-    if manifest
-        .and_then(|manifest| manifest.entries.get(key))
-        .map(String::as_str)
-        != Some(content_hash)
-    {
-        return Ok(None);
-    }
-    let Some(artifact) = storage.read(key)? else {
-        return Ok(None);
-    };
-    let CacheArtifact::Syntax(cached) = artifact else {
-        return Ok(None);
-    };
-    if cached.content_hash != content_hash
-        || cached.syntax.path.as_str() != key.key
-        || (cached.syntax.kind == CachedFileKind::Stub) != is_stub
-    {
-        return Ok(None);
-    }
-    Ok(Some(convert_cached_file_syntax(cached.syntax)))
+struct SyntaxCache<'a> {
+    storage: &'a CacheStorage,
+    previous: Option<CacheManifest>,
+    next: CacheManifest,
 }
 
-fn write_cached_syntax(
-    storage: Option<&CacheStorage>,
-    key: &StorageKey,
-    content_hash: &str,
-    syntax: &FileSyntax,
-) -> Result<(), ParseError> {
-    if let Some(storage) = storage {
-        let cached = CachedFileResult {
-            content_hash: content_hash.to_string(),
-            raw_decorators: raw_decorators(syntax),
-            syntax: convert_to_cached_file_syntax(syntax),
+impl<'a> SyntaxCache<'a> {
+    fn open(storage: &'a CacheStorage, manifest: &FileManifest) -> Result<Self, ParseError> {
+        let config_hash = strato_cache::sha256_hex(format!("{:?}", manifest.config).as_bytes());
+        let previous = storage.read_manifest()?.filter(|manifest| {
+            manifest.is_compatible(CACHE_FORMAT_VERSION, STRATO_VERSION, &config_hash)
+        });
+        let mut next =
+            CacheManifest::with_metadata(CACHE_FORMAT_VERSION, STRATO_VERSION, config_hash);
+        for file in &manifest.files {
+            if file.content_hash.len() == 64
+                && file.content_hash.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                next.record(
+                    StorageKey::new(CacheArtifactKind::Syntax, file.path.to_string()),
+                    &file.content_hash,
+                );
+            }
+        }
+        Ok(Self {
+            storage,
+            previous,
+            next,
+        })
+    }
+
+    fn get_or_extract(
+        &self,
+        facade: &StratoTyFacade,
+        file: &adapter::FileInfo,
+        path: &camino::Utf8Path,
+    ) -> Result<Result<FileSyntax, FacadeError>, ParseError> {
+        let key = StorageKey::new(CacheArtifactKind::Syntax, path.as_str());
+        let Some(hash) = self.next.entries.get(&key) else {
+            // Never read or publish an entry for which discovery lacks a hash.
+            return Ok(facade.syntax_in_file(file.id()).map(convert_file_syntax));
         };
-        storage.write(key, &CacheArtifact::Syntax(cached))?;
+        if self.previous.as_ref().and_then(|m| m.entries.get(&key)) == Some(hash)
+            && let Some(CacheArtifact::Syntax(cached)) = self.storage.read(&key)?
+            && cached.content_hash == *hash
+            && cached.syntax.path == path
+            && (cached.syntax.kind == FileKind::Stub) == file.is_stub()
+        {
+            return Ok(Ok(cached.syntax));
+        }
+
+        let syntax = facade.syntax_in_file(file.id()).map(convert_file_syntax);
+        if let Ok(syntax) = &syntax {
+            self.storage.write(
+                &key,
+                &CacheArtifact::Syntax(CachedFileResult {
+                    content_hash: hash.clone(),
+                    raw_decorators: raw_decorators(syntax),
+                    syntax: syntax.clone(),
+                }),
+            )?;
+        }
+        Ok(syntax)
     }
-    Ok(())
 }
 
-fn cache_config_hash(manifest: &FileManifest) -> String {
-    strato_cache::sha256_hex(format!("{:?}", manifest.config).as_bytes())
-}
-
-fn convert_file_syntax(
-    syntax: adapter::AdapterFileSyntax,
-    kinds_by_path: &BTreeMap<Utf8PathBuf, FileKind>,
-) -> FileSyntax {
-    let path = utf8_path(&syntax.path);
-    let kind = kinds_by_path
-        .get(&path)
-        .copied()
-        .unwrap_or(if syntax.is_stub {
+fn convert_file_syntax(syntax: adapter::AdapterFileSyntax) -> FileSyntax {
+    FileSyntax {
+        path: utf8_path(&syntax.path),
+        kind: if syntax.is_stub {
             FileKind::Stub
         } else {
             FileKind::Source
-        });
-    FileSyntax {
-        path,
-        kind,
+        },
         functions: syntax.functions.into_iter().map(convert_function).collect(),
         classes: syntax.classes.into_iter().map(convert_class).collect(),
         imports: syntax.imports.into_iter().map(convert_import).collect(),
@@ -222,124 +210,6 @@ fn convert_file_syntax(
             .into_iter()
             .map(convert_call_site)
             .collect(),
-    }
-}
-
-fn convert_to_cached_file_syntax(syntax: &FileSyntax) -> strato_cache::FileSyntax {
-    strato_cache::FileSyntax {
-        path: syntax.path.clone(),
-        kind: match syntax.kind {
-            FileKind::Source => CachedFileKind::Source,
-            FileKind::Stub => CachedFileKind::Stub,
-        },
-        functions: syntax
-            .functions
-            .iter()
-            .map(|function| strato_cache::FunctionSyntax {
-                name: function.name.clone(),
-                qualified_name: function.qualified_name.clone(),
-                is_async: function.is_async,
-                decorators: function.decorators.clone(),
-                location: convert_to_cached_location(function.location),
-            })
-            .collect(),
-        classes: syntax
-            .classes
-            .iter()
-            .map(|class| strato_cache::ClassSyntax {
-                name: class.name.clone(),
-                qualified_name: class.qualified_name.clone(),
-                bases: class.bases.clone(),
-                decorators: class.decorators.clone(),
-                location: convert_to_cached_location(class.location),
-            })
-            .collect(),
-        imports: syntax
-            .imports
-            .iter()
-            .map(|import| strato_cache::ImportSyntax {
-                module: import.module.clone(),
-                name: import.name.clone(),
-                alias: import.alias.clone(),
-                level: import.level,
-                location: convert_to_cached_location(import.location),
-            })
-            .collect(),
-        call_sites: syntax
-            .call_sites
-            .iter()
-            .map(|call| strato_cache::CallSiteSyntax {
-                enclosing_qualified_name: call.enclosing_qualified_name.clone(),
-                expression: call.expression.clone(),
-                location: convert_to_cached_location(call.location),
-            })
-            .collect(),
-    }
-}
-
-fn convert_cached_file_syntax(syntax: strato_cache::FileSyntax) -> FileSyntax {
-    FileSyntax {
-        path: syntax.path,
-        kind: match syntax.kind {
-            CachedFileKind::Source => FileKind::Source,
-            CachedFileKind::Stub => FileKind::Stub,
-        },
-        functions: syntax
-            .functions
-            .into_iter()
-            .map(|function| FunctionSyntax {
-                name: function.name,
-                qualified_name: function.qualified_name,
-                is_async: function.is_async,
-                decorators: function.decorators,
-                location: convert_cached_location(function.location),
-            })
-            .collect(),
-        classes: syntax
-            .classes
-            .into_iter()
-            .map(|class| ClassSyntax {
-                name: class.name,
-                qualified_name: class.qualified_name,
-                bases: class.bases,
-                decorators: class.decorators,
-                location: convert_cached_location(class.location),
-            })
-            .collect(),
-        imports: syntax
-            .imports
-            .into_iter()
-            .map(|import| ImportSyntax {
-                module: import.module,
-                name: import.name,
-                alias: import.alias,
-                level: import.level,
-                location: convert_cached_location(import.location),
-            })
-            .collect(),
-        call_sites: syntax
-            .call_sites
-            .into_iter()
-            .map(|call| CallSiteSyntax {
-                enclosing_qualified_name: call.enclosing_qualified_name,
-                expression: call.expression,
-                location: convert_cached_location(call.location),
-            })
-            .collect(),
-    }
-}
-
-fn convert_to_cached_location(location: SourceLocation) -> strato_cache::SyntaxLocation {
-    strato_cache::SyntaxLocation {
-        start: location.start,
-        end: location.end,
-    }
-}
-
-fn convert_cached_location(location: strato_cache::SyntaxLocation) -> SourceLocation {
-    SourceLocation {
-        start: location.start,
-        end: location.end,
     }
 }
 

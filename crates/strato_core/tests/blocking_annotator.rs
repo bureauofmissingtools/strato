@@ -9,7 +9,8 @@ use strato_core::{
     graph_builder::build_call_graph,
     types::{
         BlockingCategory, BlockingConfig, BlockingEntry, CallableParam, FileKind, FileSyntax,
-        FunctionSyntax, SemanticCall, SemanticFacts, SemanticTarget, SourceLocation,
+        FunctionSyntax, SemanticCall, SemanticCallKind, SemanticFacts, SemanticTarget,
+        SourceLocation,
     },
 };
 
@@ -65,6 +66,7 @@ fn externals(names: &[&str]) -> SemanticTarget {
 
 fn call(
     enclosing: &str,
+    kind: SemanticCallKind,
     expression: &str,
     target: SemanticTarget,
     in_executor: bool,
@@ -77,7 +79,7 @@ fn call(
         is_event_loop_run_in_executor: in_executor,
         arguments: vec![],
         invoked: vec![],
-        attribute_read: false,
+        kind,
         callable_param: None,
         module_name: None,
         is_to_thread: false,
@@ -87,6 +89,8 @@ fn call(
 
 fn semantic_facts(path: &Utf8PathBuf, calls: Vec<SemanticCall>) -> SemanticFacts {
     SemanticFacts {
+        unresolved_calls: 0,
+        stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(path.clone(), calls)]),
         warnings: Vec::new(),
@@ -97,7 +101,7 @@ fn semantic_facts(path: &Utf8PathBuf, calls: Vec<SemanticCall>) -> SemanticFacts
 fn blocking_database_contains_documented_builtins_and_aliases() {
     let database = effective_database(&BlockingConfig::default());
 
-    assert_eq!(database.entries.len(), 61);
+    assert_eq!(database.entries.len(), 99);
     assert_eq!(
         database.entries["requests.get"].category,
         BlockingCategory::NetworkIo
@@ -155,21 +159,24 @@ fn annotator_applies_blocking_and_non_blocking_precedence() {
         &path,
         vec![
             call(
-                "custom_slow",
+                "custom_slow@1",
+                SemanticCallKind::Annotation,
                 "blocking",
                 externals(&["strato.blocking"]),
                 false,
                 2,
             ),
             call(
-                "conflicting",
+                "conflicting@10",
+                SemanticCallKind::Annotation,
                 "blocking",
                 externals(&["strato.blocking"]),
                 false,
                 11,
             ),
             call(
-                "conflicting",
+                "conflicting@10",
+                SemanticCallKind::Annotation,
                 "non_blocking",
                 externals(&["strato.non_blocking"]),
                 false,
@@ -212,14 +219,16 @@ fn annotator_keeps_known_non_blocking_local_only() {
         &path,
         vec![
             call(
-                "actually_safe",
+                "actually_safe@1",
+                SemanticCallKind::Annotation,
                 "non_blocking",
                 externals(&["strato.non_blocking"]),
                 false,
                 2,
             ),
             call(
-                "actually_safe",
+                "actually_safe@1",
+                SemanticCallKind::DirectCall,
                 "time.sleep(1)",
                 externals(&["time.sleep"]),
                 false,
@@ -265,16 +274,18 @@ fn annotator_turns_resolved_unblocker_into_protected_executor_edge() {
         &path,
         vec![
             call(
-                "custom_offload",
+                "custom_offload@1",
+                SemanticCallKind::Annotation,
                 "unblocker(callable_param=\"target\")",
                 externals(&["strato.unblocker"]),
                 false,
                 2,
             ),
             call(
-                "handler",
+                "handler@10",
+                SemanticCallKind::DirectCall,
                 "custom_offload(target=time.sleep)",
-                first_party(&path, "custom_offload"),
+                first_party(&path, "custom_offload@1"),
                 false,
                 11,
             ),
@@ -305,7 +316,8 @@ fn event_loop_run_in_executor_marks_callable_argument_edge_protected() {
     let mut semantic_facts = semantic_facts(
         &path,
         vec![call(
-            "handler",
+            "handler@1",
+            SemanticCallKind::DirectCall,
             "loop.run_in_executor(None, time.sleep, 1)",
             externals(&["asyncio.BaseEventLoop.run_in_executor"]),
             true,
@@ -335,14 +347,16 @@ fn blocking_external_nodes_require_resolved_aliases_not_lookalike_text() {
         &path,
         vec![
             call(
-                "handler",
+                "handler@1",
+                SemanticCallKind::DirectCall,
                 "time.sleep(1)",
                 SemanticTarget::Unknown,
                 false,
                 10,
             ),
             call(
-                "handler",
+                "handler@1",
+                SemanticCallKind::DirectCall,
                 "sock.connect(addr)",
                 externals(&["_socket.socket.connect"]),
                 false,

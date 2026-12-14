@@ -66,3 +66,105 @@ fn unicode_and_recursive_handlers_have_stable_diagnostics() {
     assert_eq!(diagnostics[1]["code"], "STRATO001");
     assert_eq!(diagnostics[1]["primary_location"]["line"], 8);
 }
+
+#[test]
+fn each_terminal_in_a_shared_property_has_a_location() {
+    let src = "import time\nclass X:\n    @property\n    def data(self):\n        time.sleep(1)\n        time.sleep(2)\nasync def handler(): return X().data\n";
+    let report: Value = serde_json::from_str(&run(src, "", "json", 1)).unwrap();
+    let diagnostics = report["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 2);
+    for (line, diagnostic) in [5, 6].into_iter().zip(diagnostics) {
+        assert_eq!(diagnostic["code"], "STRATO003");
+        let sites = diagnostic["related_locations"].as_array().unwrap();
+        assert_eq!(sites.last().unwrap()["line"], line);
+    }
+}
+
+#[test]
+fn grouped_reports_expand_to_the_original_entry_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let src = "import time\ndef work(): time.sleep(1)\nasync def alpha(): work()\nasync def beta(): work()\n";
+    fs::write(root.path().join("main.py"), src).unwrap();
+    let report = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_strato"))
+            .current_dir(root.path())
+            .args(["check", "--output", "json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let grouped = report(&[]);
+    assert_eq!(grouped["diagnostics"].as_array().unwrap().len(), 1);
+    assert_eq!(grouped["diagnostics"][0]["additional_paths"], 1);
+    let sarif: Value = serde_json::from_str(&run(src, "", "sarif", 1)).unwrap();
+    assert_eq!(
+        sarif["runs"][0]["results"][0]["properties"]["additionalPaths"],
+        1
+    );
+    let expanded = report(&["--all-paths"]);
+    assert_eq!(expanded["diagnostics"].as_array().unwrap().len(), 2);
+    let text = run(src, "", "text", 1);
+    assert!(text.contains("def work(): time.sleep(1)"));
+    assert!(text.contains('^'));
+    assert!(text.contains("--all-paths"));
+}
+
+#[test]
+fn forwarder_has_an_actual_invocation_site() {
+    let src = "import time\ndef invoke(f):\n    print('running')\n    f(1)\nasync def handler(): invoke(time.sleep)\n";
+    let report: Value = serde_json::from_str(&run(src, "", "json", 1)).unwrap();
+    let hit = &report["diagnostics"][0];
+    assert_eq!(hit["code"], "STRATO002");
+    assert_eq!(hit["primary_location"]["line"], 4);
+    assert_eq!(hit["chain"][1]["function"], "invoke");
+}
+
+#[test]
+fn verbose_reports_skipped_calls_without_polluting_json() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("main.py"), "async def handler(f): f()\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_strato"))
+        .current_dir(root.path())
+        .args(["check", "-v", "--output", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("1 unresolved call"));
+    assert!(serde_json::from_slice::<Value>(&output.stdout).is_ok());
+}
+
+#[test]
+fn sibling_stub_origins_are_portable_and_respect_aliases() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    let stubs = root.path().join("types");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&stubs).unwrap();
+    fs::write(
+        app.join("pyproject.toml"),
+        "[tool.strato]\nstub_paths=['../types']\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("main.py"),
+        "import client\nasync def handler(): client.read()\n",
+    )
+    .unwrap();
+    fs::write(
+        stubs.join("client.pyi"),
+        "from strato import blocking as slow\n@slow\ndef read() -> None: ...\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_strato"))
+        .current_dir(&app)
+        .args(["check", "--output", "json"])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["diagnostics"][0]["related_locations"][1]["file"],
+        "../types/client.pyi"
+    );
+}
