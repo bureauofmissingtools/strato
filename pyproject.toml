@@ -19,3 +19,9 @@ where = ["python"]
 
 [tool.setuptools.package-data]
 strato = ["py.typed"]
+
+[project.optional-dependencies]
+cli = ["strato-cli==0.1.0"]
+
+[tool.uv.sources]
+strato-cli = { path = "crates/strato_cli" }
