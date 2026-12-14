@@ -76,6 +76,21 @@ cargo run -p strato_cli -- check path/to/project --output json
 cargo run -p strato_cli -- check path/to/project --output sarif
 ```
 
+The CLI groups repeated paths to the same intervention and blocking site. Use `--all-paths` for each async caller's selected shortest chain. Add `-v` to see file, unresolved call and warning counts on stderr. Strato skips uncertain calls, so a clean result has limits.
+
+## Optional Python installation
+
+Build local wheels from this checkout with Rust and an active Python virtual environment. The default `strato` package contains only the decorators and typing marker. The `cli` extra pulls in the matching native `strato-cli` wheel.
+
+```bash
+git submodule update --init --depth 1 vendor/ruff
+python -m pip install 'maturin>=1.9,<2'
+python -m pip wheel --no-deps . -w dist
+(cd crates/strato_cli && maturin build --release --locked --out ../../dist)
+python -m pip install --no-index --find-links dist 'strato[cli]'
+strato --version
+```
+
 ## Safe offloading
 
 Strato should not flag a blocking helper when it is explicitly moved off the event loop:
@@ -107,4 +122,4 @@ The mdBook docs live under [`docs/book`](docs/book):
 
 ## Status
 
-Strato is currently focused on one narrow, high-value diagnostic: **transitive blocking-call detection for async Python**. The next credibility milestones are real-world scans, false-positive reduction, packaging, and workflow integration.
+Strato is an asyncio-first alpha. Dynamic dispatch, unfamiliar generator consumers and opaque decorators can hide blockers. See the [benchmark and reviewed examples](docs/book/src/supporting-systems.md#performance-targets) for reproducible measurements and scope.

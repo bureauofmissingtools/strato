@@ -34,7 +34,8 @@ fn analyze(root: &Utf8Path, cache_enabled: Option<bool>, clear_cache: bool) -> s
         },
     )
     .expect("analysis succeeds")
-    .json
+    .report
+    .to_json_value()
 }
 
 fn storage(root: &Utf8Path) -> CacheStorage {
@@ -305,4 +306,107 @@ fn symlinked_cache_namespace_is_rejected() {
             .is_err()
     );
     assert_eq!(fs::read_dir(target).unwrap().count(), 0);
+}
+
+#[test]
+fn sibling_stubs_use_their_canonical_hash_across_edits_and_renames() {
+    let (_temp, root) = project();
+    let app = root.join("app");
+    let stub = root.join("types/client.pyi");
+    write(
+        &app.join("pyproject.toml"),
+        "[tool.strato]\nsrc_roots=['src']\nstub_paths=['../types']\n",
+    );
+    write(
+        &app.join("src/main.py"),
+        "import client\nasync def handler(): client.fetch()\n",
+    );
+
+    let safe = "def fetch() -> None: ...\n";
+    let slow = "from strato import blocking\n@blocking\ndef fetch() -> None: ...\n";
+    for (source, count) in [(safe, 0), (slow, 1), (safe, 0), (slow, 1)] {
+        write(&stub, source);
+        let edited = analyze(&app, Some(true), false);
+        assert_eq!(edited["diagnostics"].as_array().unwrap().len(), count);
+        assert_eq!(edited, analyze(&app, Some(true), false));
+        assert_eq!(edited, analyze(&app, Some(false), false));
+        let manifest = storage(&app).read_manifest().unwrap().unwrap();
+        let key = syntax_key(&app, "client.pyi");
+        assert_eq!(key.key, stub.canonicalize_utf8().unwrap().as_str());
+        assert_eq!(manifest.entries[&key], sha256_hex(source.as_bytes()));
+    }
+    fs::rename(stub, root.join("types/other.pyi")).unwrap();
+    let renamed = analyze(&app, Some(true), false);
+    assert_eq!(renamed, analyze(&app, Some(false), false));
+    assert_eq!(renamed["diagnostics"], serde_json::json!([]));
+}
+
+#[test]
+fn discovery_snapshot_drives_parser_and_semantics_even_if_file_changes() {
+    use strato_core::{
+        discovery::discover_project, parser::parse_project_with_cache, semantics::analyze_semantics,
+    };
+    let (_temp, root) = project();
+    let manifest = discover_project(&root, &AnalysisOptions::defaults()).unwrap();
+    write(&root.join("main.py"), "pass\n");
+    let parsed = parse_project_with_cache(&manifest).unwrap();
+    let path = &manifest.files[0].path;
+    assert_eq!(parsed.syntax_by_path[path].functions[0].name, "handler");
+    let semantics = analyze_semantics(&parsed).unwrap();
+    assert!(
+        semantics.calls_by_path[path]
+            .iter()
+            .any(|call| call.expression == "time.sleep(1)")
+    );
+    // The next run sees the subsequent edit and cannot reuse old syntax.
+    assert_eq!(
+        analyze(&root, Some(true), false)["diagnostics"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn missing_hash_never_authorizes_a_cache_entry() {
+    use strato_core::{discovery::discover_project, parser::parse_project_with_cache};
+    let (_temp, root) = project();
+    let mut manifest = discover_project(&root, &AnalysisOptions::defaults()).unwrap();
+    manifest.files[0].content_hash.clear();
+    let parsed = parse_project_with_cache(&manifest).unwrap();
+    assert_eq!(parsed.syntax_by_path.len(), 1);
+    let key = StorageKey::new(CacheArtifactKind::Syntax, manifest.files[0].path.as_str());
+    assert!(storage(&root).read(&key).unwrap().is_none());
+    assert!(
+        storage(&root)
+            .read_manifest()
+            .unwrap()
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+}
+
+#[test]
+fn parallel_file_queries_preserve_paths_and_warning_order() {
+    let (_temp, root) = project();
+    write(
+        &root.join("main.py"),
+        "import time\ndef run(): time.sleep(1)\n",
+    );
+    for index in 0..36 {
+        write(
+            &root.join(format!("consumer_{index}.py")),
+            &format!("import missing_{index}\nfrom main import run\nasync def f(): run()\n"),
+        );
+    }
+    let report = analyze(&root, Some(true), false);
+    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 36);
+    assert_eq!(report["warnings"].as_array().unwrap().len(), 36);
+    let cache = storage(&root);
+    let manifest = cache.read_manifest().unwrap().unwrap();
+    assert_eq!(manifest.entries.len(), 37);
+    for key in manifest.entries.keys() {
+        assert!(cache.read(key).unwrap().is_some(), "missing {key:?}");
+    }
+    assert_eq!(report, analyze(&root, Some(true), false));
+    assert_eq!(report, analyze(&root, Some(false), false));
 }

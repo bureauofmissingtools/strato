@@ -1,12 +1,15 @@
 //! Project database for the vendored ty integration boundary.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use camino::Utf8PathBuf;
 use ruff_db::files::{File, system_path_to_file};
 use ruff_db::system::{OsSystem, SystemPathBuf};
 use ruff_ranged_value::RangedValue;
-use std::collections::HashSet;
 use ty_project::metadata::{
     Options, options::EnvironmentOptions, python_version::SupportedPythonVersion,
     value::RelativePathBuf,
@@ -17,12 +20,12 @@ use crate::facade::{FacadeError, FacadeResult};
 use crate::targets::{FileId, FileInfo};
 
 /// Strato-owned project handle around a vendored ty project database.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct StratoProject {
     root: PathBuf,
     db: ProjectDatabase,
-    files: Vec<ProjectFile>,
-    raw_files: HashSet<File>,
+    files: Arc<[ProjectFile]>,
+    raw_files: Arc<HashSet<File>>,
     python_version: String,
 }
 
@@ -56,8 +59,52 @@ impl StratoProject {
         stub_paths: &[Utf8PathBuf],
         python_version: &str,
     ) -> FacadeResult<Self> {
-        let root = root.as_ref().to_path_buf();
-        let system_root = system_path(&root)?;
+        let paths = paths
+            .into_iter()
+            .map(|p| system_path(p.as_ref()))
+            .collect::<FacadeResult<Vec<_>>>()?;
+        Self::initialize(
+            root.as_ref(),
+            paths,
+            BTreeMap::new(),
+            source_roots,
+            stub_paths,
+            python_version,
+        )
+    }
+
+    /// Build a project from canonical paths and immutable, run-local sources.
+    pub fn from_snapshot(
+        root: &Path,
+        sources: BTreeMap<Utf8PathBuf, Arc<String>>,
+        source_roots: &[Utf8PathBuf],
+        stub_paths: &[Utf8PathBuf],
+        python_version: &str,
+    ) -> FacadeResult<Self> {
+        let paths = sources
+            .keys()
+            .cloned()
+            .map(SystemPathBuf::from_utf8_path_buf)
+            .collect();
+        Self::initialize(
+            root,
+            paths,
+            sources,
+            source_roots,
+            stub_paths,
+            python_version,
+        )
+    }
+
+    fn initialize(
+        root: &Path,
+        mut paths: Vec<SystemPathBuf>,
+        sources: BTreeMap<Utf8PathBuf, Arc<String>>,
+        source_roots: &[Utf8PathBuf],
+        stub_paths: &[Utf8PathBuf],
+        python_version: &str,
+    ) -> FacadeResult<Self> {
+        let system_root = system_path(root)?;
         let mut metadata = ProjectMetadata::new("strato", system_root.clone());
         let as_paths = |paths: &[Utf8PathBuf]| {
             paths
@@ -81,22 +128,22 @@ impl StratoProject {
             }),
             ..Options::default()
         });
-        let system = OsSystem::new(&system_root);
+        let system = crate::snapshot::SnapshotSystem {
+            os: OsSystem::new(&system_root),
+            sources,
+        };
         let mut db = ProjectDatabase::fallible(metadata, system)
             .map_err(|error| FacadeError::ProjectSetup(error.to_string()))?;
 
-        let mut paths = paths
-            .into_iter()
-            .map(|path| path.as_ref().to_path_buf())
-            .collect::<Vec<_>>();
+        // A one-shot analysis never mutates a file or adds editor buffers.
+        // Freeze file inputs before concurrent read-only queries.
+        db.freeze();
+        db.freeze_open_files();
         paths.sort();
-
         let mut files = Vec::with_capacity(paths.len());
         for (index, path) in paths.into_iter().enumerate() {
-            let system_path = system_path(&path)?;
-            File::sync_path(&mut db, &system_path);
-            let raw = system_path_to_file(&db, &system_path)
-                .map_err(|error| FacadeError::FileLoad(format!("{}: {error}", path.display())))?;
+            let raw = system_path_to_file(&db, &path)
+                .map_err(|error| FacadeError::FileLoad(format!("{path}: {error}")))?;
             files.push(ProjectFile {
                 id: FileId::new(index),
                 raw,
@@ -105,10 +152,10 @@ impl StratoProject {
 
         let raw_files = files.iter().map(|file| file.raw).collect();
         Ok(Self {
-            root,
+            root: root.to_owned(),
             db,
-            files,
-            raw_files,
+            files: files.into(),
+            raw_files: Arc::new(raw_files),
             python_version: python_version.to_owned(),
         })
     }

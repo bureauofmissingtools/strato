@@ -2,5 +2,9 @@
 
 mod callbacks;
 pub mod facade;
+mod identity;
+mod instance;
+mod parallel;
 pub mod project;
+mod snapshot;
 pub mod targets;

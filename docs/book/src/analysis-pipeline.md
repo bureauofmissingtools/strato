@@ -1,8 +1,8 @@
 # Analysis Pipeline
 
-Strato's analysis runs as a seven-phase pipeline, each phase consuming the outputs of the previous:
+Strato's analysis runs as a seven-phase pipeline, each phase consuming the outputs of the previous.
 
-```
+```text
 Discovery → Parse → Semantics → Build → Annotate → Propagate → Report
 ```
 
@@ -12,110 +12,25 @@ Each phase is designed for isolation, testability, and graceful degradation. Fai
 
 **Objective:** Enumerate all Python files in the project and classify them as first-party or third-party.
 
-**Steps:**
-
-1. **Load configuration** from `pyproject.toml` under `[tool.strato]`:
-   - `src_roots`: explicit list of directories containing first-party code
-   - `exclude`: glob patterns for files/directories to skip
-   - blocking database extensions and removals from `[tool.strato.blocking]`
-   - executor-wrapper configuration from `[tool.strato.executor-wrappers]`
-
-2. **Auto-detect source roots** if `src_roots` is not explicitly configured:
-   - Check `[tool.setuptools.packages.find]` for `where` directive
-   - Fall back to common layouts: `src/` directory if present, otherwise project root
-   - Scan for top-level `__init__.py` files to identify package roots
-
-3. **Build file manifest:**
-   - Recursively walk all source roots and collect `.py` and `.pyi` files
-   - Recursively walk `stub_paths` and collect `.pyi` files
-   - Compute SHA-256 content hash for each file (used for incremental analysis caching)
-   - Classify each file:
-     - **Source:** `.py` file used for body analysis and call graph construction
-     - **Stub:** `.pyi` file used for annotation/declaration metadata only
-     - **First-party:** file path is under any configured source root
-     - **Third-party stub:** `.pyi` file under `stub_paths`
-    - Load and normalize the effective blocking database from built-ins plus user config so Phase 4 can materialize external phantom nodes deterministically when resolved calls reference them.
-
-**Output:** `FileManifest` containing:
-- `files: Vec<FileEntry>` where `FileEntry = { path, content_hash, kind: FileKind, is_first_party }`
-- `source_roots: Vec<PathBuf>` (internal derived value from configured `src_roots` or auto-detection)
-- `blocking_database: BlockingDatabase` (built-ins plus config additions/removals)
-- `escape_hatch_config: EscapeHatchConfig`
+Resolve [configuration](./supporting-systems.md#configuration-loading), source roots and stub paths. Infer the import base by walking regular package parents independently of the files selected for analysis. Canonicalize source and stub identities, apply exclusions and keep one source snapshot and content hash per file. Build the effective database and wrapper configuration. Unknown keys in Strato tables are configuration errors.
 
 ### Phase 2: Parse
 
 **Objective:** Load Ruff parsed modules from the vendored Ruff/ty project database and extract Strato-owned syntactic declarations needed by later phases.
 
-**Steps:**
-
-1. **Initialize the vendored Ruff/ty project database** using `ty_project::ProjectDatabase`:
-   - Ruff is vendored as a pinned monorepo submodule under `vendor/ruff`.
-   - Strato may apply surgical patches to vendored Ruff/ty to expose semantic facts required by the facade.
-   - Project settings, source roots, Python version, and include/exclude patterns are translated into ty project metadata.
-   - `stub_paths` are translated to ty `environment.extra-paths` so they participate in module resolution without becoming first-party project roots.
-
-2. **Load parsed modules** through `ruff_db::parsed::parsed_module`:
-    - Ruff's parser remains the parser of record, but Strato does not maintain a second independent AST parse when the ty database can provide one.
-   - Ruff's parser is error-resilient: syntax errors are exposed on the parsed module rather than treated as ordinary parser failure.
-   - Syntax errors are **non-fatal**: collected as `AnalysisWarning::SyntaxError { path, error }`
-   - Analysis continues on every module from which Strato can safely extract declarations.
-
-3. **Extract `FileSyntax`** from each parsed module:
-    - **Function/method definitions:** name, qualified path, `is_async` flag, location
-    - **Class definitions:** name, base classes, location
-    - **Import statements:** module, imported names, aliases, relative level
-    - **Decorator syntax:** raw decorator expressions applied to functions/classes (semantic classification happens after facade resolution)
-   - `.py` source files contribute declarations and bodies for graph construction.
-   - `.pyi` stub files contribute declarations and decorator syntax only; stub bodies are never walked for call edges.
-
-4. **Adapter boundary:**
-   - All direct Ruff/ty access goes through `strato_ty_adapter`.
-   - `strato_core` receives Strato-owned syntax and semantic target types, not raw ty internals except where an opaque handle is required.
-   - Tests mock the adapter facade rather than inventing a separate parser abstraction.
-
-**Output:** `ParsedFiles = BTreeMap<PathBuf, ParsedModuleRef>` plus `FileSyntax` extracted from source and stub modules. The ordered map is part of the determinism contract for Strato-owned iteration.
+Use the pinned Ruff and ty project database over the source snapshot. A valid syntax-cache hit supplies declarations. Ruff supplies current syntax warnings on every run. A miss extracts Strato-owned declarations and positions from Ruff's parsed module. Stub declarations contribute metadata only. Parsing and semantic work can run across files in parallel, with results merged in stable file order. See [cache invalidation](./supporting-systems.md#cache-invalidation).
 
 ### Phase 3: Semantics (Strato ty Facade)
 
 **Objective:** Query a narrow Strato-owned facade over vendored Ruff/ty and expose only the semantic facts Strato needs for blocking analysis.
 
-**Risk:** This is the **highest-risk integration point** of the pipeline. Python's import and type semantics are complex, ty is pre-1.0, and Strato intentionally vendors and patches Ruff/ty APIs where needed.
-
 #### Strato-owned setup
 
-1. Keep `vendor/ruff` pinned to an audited commit and record local Strato patches.
-2. Configure `ty_project::ProjectDatabase` with Strato's source roots, Python version, include/exclude patterns, and stub paths mapped as ty `environment.extra-paths`.
-3. Use `ty_module_resolver` for module and search-path semantics; Strato does not implement a parallel module resolver.
-4. Expose required facts through `strato_ty_adapter::StratoTyFacade`.
-5. Normalize facts consumed from the facade into deterministic Strato identifiers before graph construction.
+The pinned Ruff submodule is unmodified. `strato_ty_adapter` owns the integration with ty's project database, module resolver and semantic model. A new database is created per run. The adapter normalizes results before passing them to the core.
 
 #### Facade API surface
 
-The facade is allowed to call patched vendored Ruff/ty internals. `strato_core` is not.
-
-```rust
-enum ResolvedTarget {
-    FirstPartyDefinition(DefinitionKey),
-    ExternalQualifiedNames(BTreeSet<String>),
-    Unknown,
-}
-
-trait StratoTyFacade {
-    fn files(&self) -> Vec<FileId>;
-    fn parsed_module(&self, file: FileId) -> Option<ParsedModuleRef>;
-    fn callables_in_file(&self, file: FileId) -> Vec<CallableInfo>;
-    fn resolve_call_target(&self, file: FileId, call: &ExprCall) -> ResolvedTarget;
-    fn resolve_callable_reference(&self, file: FileId, expr: &Expr) -> ResolvedTarget;
-    fn resolve_attribute_target(&self, file: FileId, attr: &ExprAttribute) -> ResolvedTarget;
-    fn resolve_property_getter(&self, file: FileId, attr: &ExprAttribute) -> ResolvedTarget;
-    fn resolve_dunder_target(&self, file: FileId, operation: DunderOperation) -> Vec<ResolvedTarget>;
-    fn resolves_to_event_loop_run_in_executor(&self, file: FileId, call: &ExprCall) -> bool;
-}
-```
-
-Vendored Ruff/ty patches should expose facts, not Strato policy. Blocking classification, executor suppression, propagation, and diagnostics remain outside the vendored tree.
-
-The v1 adapter requires explicit vendored Ruff/ty patch APIs for `definitions_for_call`, `definitions_for_callable_reference`, descriptor-aware property getter resolution, `definitions_for_dunder_operation`, external qualified alias derivation, and deterministic definition qualified names. These patch APIs are milestone M-1 deliverables, not optional enhancements.
+`StratoTyFacade::syntax_in_file` exposes syntax, while `semantic_facts_in_file` returns calls, operations, annotation identities, module information, unresolved imports and a count of unknown calls. The adapter records execution scope separately from lexical scope so definition-time expressions and deferred bodies can have different callers. It uses public definition and type queries at the current pin. See the [semantic resolution chapter](./call-graph-type-resolution.md#semantic-resolution-via-vendored-ruffty).
 
 #### Facts Strato consumes from ty
 
@@ -132,13 +47,13 @@ The v1 adapter requires explicit vendored Ruff/ty patch APIs for `definitions_fo
 
 Strato does not serialize ty facts, expose ty's internal types from `strato_core`, or maintain a parallel import resolver. If a supported facade query returns `Unknown` for an individual expression, Strato creates no edge for that expression. External targets carry a deterministic set of possible qualified aliases because ty/typeshed may resolve a public symbol through an implementation module, inherited base class, or re-exported definition.
 
-**Output:** `StratoTyProject` plus deterministic normalized semantic targets queried during this run. The ty project database and facade state are in-memory only.
+**Output:** `StratoProject` plus deterministic normalized semantic targets queried during this run. The ty project database and facade state are in-memory only.
 
 ### Phase 4: Build (Call Graph Construction)
 
 **Objective:** Construct a directed graph of all function calls in the codebase.
 
-This phase starts by preparing a deterministic phantom-node index from the effective `BlockingDatabase` loaded in Phase 1. Phantom nodes are materialized into the call graph only when a resolved call target references them. It then walks the AST of every source-file function body and records call edges. Stub-file bodies are never walked. Callee resolution uses the Strato ty facade from Phase 3 and normalized Strato identifiers, not a separate Strato module resolver.
+Register source definitions by path, lexical name and offset. Bind stub annotations by resolved module, member and accessor role. Construct edges from semantic operations, including explicit callback invocation sites. Match external aliases against the effective database and stub metadata. A first-party definition needs an explicit project rule or annotation to be marked as a root.
 
 **Detailed algorithm in [Call Graph & Type Resolution](./call-graph-type-resolution.md#call-graph--type-resolution).**
 
@@ -148,31 +63,7 @@ This phase starts by preparing a deterministic phantom-node index from the effec
 
 **Objective:** Mark known blocking functions using the blocking database and decorator annotations.
 
-**Steps:**
-
-1. **Use the effective blocking database loaded in Phase 1:** built-ins plus project config mapping qualified names to blocking status:
-   ```json
-   {
-     "requests.get": "blocking",
-     "time.sleep": "blocking",
-     "asyncio.sleep": "non_blocking"
-   }
-   ```
-
-2. **Scan for decorator annotations:**
-   - `@blocking` decorator explicitly marks a function as blocking
-   - `@non_blocking` decorator explicitly marks a function as non-blocking
-   - Decorators override database entries
-
-3. **Apply `.pyi` stub annotations:**
-   - Resolve decorators collected from stubs to `strato` annotations through the facade
-   - Useful for annotating third-party libraries without modifying source
-
-4. **Update `CallGraphNode.blocking_status`:**
-   - Set to `KnownBlocking` or `KnownNonBlocking` for annotated nodes
-   - Leave as `Unknown` for unannotated nodes
-
-**Output:** Updated `CallGraph` with annotated nodes
+Graph construction applies annotation effects during registration. Explicit `@non_blocking` wins over `@blocking`, then project rules and built-ins. Stub bodies add no edges. An executor wrapper protects the designated callback, while its own synchronous setup remains visible.
 
 ### Phase 6: Propagate
 
@@ -188,13 +79,6 @@ If function `f` calls blocking function `g`, then `f` is also blocking (unless t
 
 **Objective:** Generate violation reports for blocking calls in async contexts.
 
-**Steps:**
+Select shortest explanations from the propagation results. Keep distinct terminal sites and include forwarding calls in the chain. The CLI groups repeated callers before allocating full diagnostics and streams the resulting typed report to the requested format.
 
-1. **Find all async functions** in the call graph
-2. **Read each async node's propagated `BlockingReason`**, which stores the selected shortest path from async context to blocking root
-3. **Report violations** for async nodes with `blocking_status = PropagatedBlocking | KnownBlocking` when the selected path is not protected by executor edges
-4. **Format reports** with primary call-site location, call chain, and suggested fixes
-
-**Detailed output format in [Error Reporting & Diagnostics](./error-reporting-diagnostics.md#error-reporting--diagnostics).**
-
-**Output:** `Vec<Violation>`
+See [Error Reporting & Diagnostics](./error-reporting-diagnostics.md#error-reporting--diagnostics).

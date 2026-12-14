@@ -254,6 +254,8 @@ pub struct AdapterCallSiteSyntax {
 /// Semantic facts for one file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterFileSemantics {
+    /// Calls skipped because no target was proven.
+    pub unresolved_calls: usize,
     /// Canonical module supplied by ty.
     pub module_name: Option<String>,
     /// Imports missing from the configured environment.
@@ -269,8 +271,8 @@ pub struct AdapterFileSemantics {
 /// Semantic call fact normalized through the facade.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterCallSemantic {
-    /// An attribute read may invoke a descriptor but does not call a bound method.
-    pub attribute_read: bool,
+    /// Syntactic operation, independent of display text.
+    pub kind: AdapterCallKind,
     /// Enclosing declaration qualified name, if any.
     pub enclosing_qualified_name: Option<String>,
     /// Raw call expression.
@@ -279,10 +281,10 @@ pub struct AdapterCallSemantic {
     pub target: ResolvedTarget,
     /// First-party target module, when known.
     pub module_name: Option<String>,
-    /// Resolved callable arguments at their actual AST positions.
+    /// Explicit non-None arguments and their callable targets, when resolved.
     pub arguments: Vec<(CallableParam, ResolvedTarget)>,
     /// Parameters invoked inline by the resolved implementation.
-    pub invoked: Vec<CallableParam>,
+    pub invoked: Vec<(CallableParam, SourceLocation)>,
     /// Explicit annotation argument selector.
     pub callable_param: Option<CallableParam>,
     /// Recognized `to_thread` for this Python target.
@@ -300,4 +302,27 @@ pub enum CallableParam {
     Position(u64),
     /// Named argument.
     Keyword(String),
+}
+
+/// Kind of operation emitted by a Python AST visitor.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum AdapterCallKind {
+    /// Ordinary function invocation.
+    DirectCall,
+    /// Bound method invocation.
+    MethodCall,
+    /// Method invoked through `super()`.
+    SuperCall,
+    /// Decorator applied while evaluating a definition.
+    DecoratorCall,
+    /// Decorator identity recorded for metadata, never executed at call time.
+    Annotation,
+    /// Attribute read, requiring a descriptor to invoke code.
+    AttributeRead,
+    /// A property accessor selected directly from a descriptor.
+    DescriptorRead,
+    /// Attribute assignment or deletion invoking an accessor.
+    AttributeWrite,
+    /// Implicit Python protocol invocation.
+    ImplicitDunder,
 }

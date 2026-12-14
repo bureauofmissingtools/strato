@@ -206,11 +206,27 @@ fn explain(
     let mut edge = terminal;
     loop {
         let source = &graph.nodes()[edge.from.0];
+        let destination = &graph.nodes()[edge.to.0];
+        let callee = if let (Some(via), Some(site)) = (edge.via, edge.via_location) {
+            let forwarder = &graph.nodes()[via.0];
+            chain_links.push(ChainLink {
+                function_name: forwarder.identity.clone(),
+                function_location: forwarder.location,
+                call_site_location: Some(site),
+                callee_name: destination.identity.clone(),
+                edge_kind: EdgeKind::DirectCall,
+                is_async: forwarder.is_async,
+                is_first_party: forwarder.location.is_some(),
+            });
+            forwarder
+        } else {
+            destination
+        };
         chain_links.push(ChainLink {
             function_name: source.identity.clone(),
             function_location: source.location,
             call_site_location: Some(edge.location),
-            callee_name: graph.nodes()[edge.to.0].identity.clone(),
+            callee_name: callee.identity.clone(),
             edge_kind: edge.kind,
             is_async: source.is_async,
             is_first_party: source.location.is_some(),
@@ -356,6 +372,7 @@ mod tests {
             location: loc(start),
             in_executor: protected,
             via: None,
+            via_location: None,
             protected,
         });
     }

@@ -24,21 +24,14 @@ pub struct FileManifest {
 pub struct FileEntry {
     /// Absolute normalized file path.
     pub path: Utf8PathBuf,
+    /// Source snapshot shared by discovery, ty and reporting for this run only.
+    pub source: std::sync::Arc<String>,
     /// Lowercase SHA-256 content hash.
     pub content_hash: String,
     /// Source or stub classification.
     pub kind: FileKind,
     /// True when the file is under a first-party source root.
     pub is_first_party: bool,
-}
-
-/// Python file kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum FileKind {
-    /// `.py` source file.
-    Source,
-    /// `.pyi` stub file.
-    Stub,
 }
 
 /// Effective Strato configuration.
@@ -105,6 +98,8 @@ pub struct BlockingConfig {
 /// Blocking function database.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BlockingDatabase {
+    /// User-supplied rules may also match first-party definitions.
+    pub configured_entries: BTreeSet<String>,
     /// Blocking entries by qualified name.
     pub entries: BTreeMap<String, BlockingEntry>,
     /// Blocking module prefixes.
@@ -114,9 +109,25 @@ pub struct BlockingDatabase {
 impl BlockingDatabase {
     /// Return the configured canonical blocking name for an alias.
     #[must_use]
-    pub fn canonical_name<'a>(&self, qualified_name: &'a str) -> Option<&'a str> {
+    pub fn canonical_name<'a>(&'a self, qualified_name: &'a str) -> Option<&'a str> {
         if self.entries.contains_key(qualified_name) {
             return Some(qualified_name);
+        }
+        // Public API aliases of definitions in library implementation modules.
+        for (implementation, public) in [
+            ("requests.sessions.Session.", "requests.Session."),
+            ("requests.api.", "requests."),
+            ("httpx._api.", "httpx."),
+            ("httpx._client.Client.", "httpx.Client."),
+            ("sqlite3.dbapi2.", "sqlite3."),
+            ("_sqlite3.", "sqlite3."),
+        ] {
+            if let Some(member) = qualified_name.strip_prefix(implementation) {
+                return self
+                    .entries
+                    .get_key_value(&format!("{public}{member}"))
+                    .map(|(name, _)| name.as_str());
+            }
         }
         let canonical = match qualified_name {
             "_socket.socket.connect" => "socket.socket.connect",
@@ -128,6 +139,16 @@ impl BlockingDatabase {
             _ => return None,
         };
         self.entries.contains_key(canonical).then_some(canonical)
+    }
+
+    /// First-party modules that shadow library names only inherit explicit rules.
+    #[must_use]
+    pub fn matches_configured_target(&self, name: &str) -> bool {
+        self.configured_entries.contains(name)
+            || self
+                .blocking_modules
+                .iter()
+                .any(|prefix| module_boundary_matches(prefix, name))
     }
 
     /// Return whether a facade-provided qualified target is effectively blocking.
@@ -287,91 +308,20 @@ pub enum AnalysisWarning {
     },
 }
 
-/// Source location represented as byte offsets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct SourceLocation {
-    /// Zero-based byte offset where this fact starts.
-    pub start: u32,
-    /// Zero-based byte offset where this fact ends.
-    pub end: u32,
-}
-
-/// Strato-owned syntax facts for one file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileSyntax {
-    /// Source or stub path.
-    pub path: Utf8PathBuf,
-    /// Source or stub classification from discovery.
-    pub kind: FileKind,
-    /// Function and method declarations.
-    pub functions: Vec<FunctionSyntax>,
-    /// Class declarations.
-    pub classes: Vec<ClassSyntax>,
-    /// Import declarations.
-    pub imports: Vec<ImportSyntax>,
-    /// Source call sites. Stub bodies never contribute entries here.
-    pub call_sites: Vec<CallSiteSyntax>,
-}
-
-/// Function or method declaration syntax.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FunctionSyntax {
-    /// Local function name.
-    pub name: String,
-    /// Qualified path within the module.
-    pub qualified_name: String,
-    /// Whether the function is async.
-    pub is_async: bool,
-    /// Raw decorator expressions.
-    pub decorators: Vec<String>,
-    /// Source location.
-    pub location: SourceLocation,
-}
-
-/// Class declaration syntax.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClassSyntax {
-    /// Local class name.
-    pub name: String,
-    /// Qualified path within the module.
-    pub qualified_name: String,
-    /// Raw base expressions.
-    pub bases: Vec<String>,
-    /// Raw decorator expressions.
-    pub decorators: Vec<String>,
-    /// Source location.
-    pub location: SourceLocation,
-}
-
-/// Import declaration syntax.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportSyntax {
-    /// Imported module.
-    pub module: Option<String>,
-    /// Imported symbol for from-imports.
-    pub name: Option<String>,
-    /// Optional alias.
-    pub alias: Option<String>,
-    /// Relative import level.
-    pub level: u32,
-    /// Source location.
-    pub location: SourceLocation,
-}
-
-/// Call-site syntax.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CallSiteSyntax {
-    /// Enclosing declaration qualified path, if any.
-    pub enclosing_qualified_name: Option<String>,
-    /// Raw call expression.
-    pub expression: String,
-    /// Source location.
-    pub location: SourceLocation,
-}
+// These Strato-owned structures are shared by the parser and the syntax
+// cache. Only normalized syntax crosses this boundary, never semantic facts.
+pub use strato_cache::{
+    CachedFileKind as FileKind, CallSiteSyntax, ClassSyntax, FileSyntax, FunctionSyntax,
+    ImportSyntax, SyntaxLocation as SourceLocation,
+};
 
 /// In-memory semantic facts for one analysis run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticFacts {
+    /// Calls skipped because no target was proven.
+    pub unresolved_calls: usize,
+    /// Stub decorators are metadata, distinct from executable calls.
+    pub stub_annotations: BTreeMap<Utf8PathBuf, Vec<SemanticCall>>,
     /// Canonical module by file, including configured stubs.
     pub module_names: BTreeMap<Utf8PathBuf, String>,
     /// Resolved call facts by path.
@@ -383,8 +333,8 @@ pub struct SemanticFacts {
 /// Semantic call fact normalized through the adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticCall {
-    /// An attribute read may invoke a descriptor but does not call a bound method.
-    pub attribute_read: bool,
+    /// Operation determined by the Python AST.
+    pub kind: SemanticCallKind,
     /// Enclosing declaration qualified path, if any.
     pub enclosing_qualified_name: Option<String>,
     /// Raw call expression.
@@ -393,10 +343,10 @@ pub struct SemanticCall {
     pub target: SemanticTarget,
     /// First-party target module, when known.
     pub module_name: Option<String>,
-    /// Resolved callable arguments at their actual AST positions.
+    /// Explicit non-None arguments and their callable targets, when resolved.
     pub arguments: Vec<(CallableParam, SemanticTarget)>,
     /// Parameters invoked inline by the resolved implementation.
-    pub invoked: Vec<CallableParam>,
+    pub invoked: Vec<(CallableParam, SourceLocation)>,
     /// Explicit annotation argument selector.
     pub callable_param: Option<CallableParam>,
     /// Recognized `to_thread` for this Python target.
@@ -416,4 +366,30 @@ pub enum SemanticTarget {
     ExternalQualifiedNames(BTreeSet<String>),
     /// Unknown or unresolved target.
     Unknown,
+}
+
+/// Normalized AST operation.
+pub use strato_ty_adapter::targets::AdapterCallKind as SemanticCallKind;
+
+/// Build the unique identity of a declaration, separate from its display name.
+#[must_use]
+pub fn definition_key(path: &camino::Utf8Path, function: &FunctionSyntax) -> String {
+    if function.name.starts_with("<lambda>") {
+        format!("{path}:{}", function.qualified_name)
+    } else {
+        format!(
+            "{path}:{}@{}",
+            function.qualified_name, function.location.start
+        )
+    }
+}
+
+/// Drop only the final source-position discriminator from a qualified name.
+#[must_use]
+pub fn display_qualified_name(qualified: &str) -> String {
+    qualified
+        .rsplit_once('@')
+        .filter(|(prefix, suffix)| !prefix.ends_with("<lambda>") && suffix.parse::<u32>().is_ok())
+        .map_or(qualified, |(name, _)| name)
+        .to_owned()
 }

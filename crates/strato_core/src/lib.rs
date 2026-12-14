@@ -1,10 +1,9 @@
 //! Core pipeline for the Strato analyzer.
 
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use camino::Utf8PathBuf;
-use reporter::{ReportInput, build_report};
-use serde_json::Value;
+use reporter::{Report, ReportInput, build_report_with_options};
 use thiserror::Error;
 use types::{AnalysisWarning, FileSyntax};
 
@@ -70,6 +69,8 @@ pub struct AnalysisOptions {
     pub clear_cache: bool,
     /// Override first-party module detection.
     pub first_party_modules: Option<Vec<String>>,
+    /// Combine entry paths sharing the same primary and terminal locations.
+    pub group_by_site: bool,
     /// Override Python version.
     pub python_version: Option<String>,
 }
@@ -86,6 +87,7 @@ impl AnalysisOptions {
             cache_enabled: None,
             clear_cache: false,
             first_party_modules: None,
+            group_by_site: false,
             python_version: None,
         }
     }
@@ -98,8 +100,14 @@ pub struct AnalysisOutput {
     pub output_format: types::OutputFormat,
     /// Process-style exit code.
     pub exit_code: i32,
-    /// JSON payload in Strato's v1 schema.
-    pub json: Value,
+    /// Typed diagnostics and warnings, serializable as the v1 JSON report.
+    pub report: Report,
+    /// Number of source files analyzed.
+    pub source_files: usize,
+    /// Number of call expressions without a resolved target.
+    pub unresolved_calls: usize,
+    /// Source lines for text rendering, keyed by relative file and one-based line.
+    pub excerpts: BTreeMap<(String, usize), String>,
 }
 
 /// Analyze a file or directory with explicit options.
@@ -126,7 +134,10 @@ pub fn analyze_paths_with_options(
     } else {
         parser::parse_project(&manifest)?
     };
-    let semantics = semantics::analyze_semantics(&parsed)?;
+    let semantics = semantics::analyze_with_database(&parsed, &manifest.blocking_database)?;
+    // The remaining stages use only Strato facts. Release Salsa before building
+    // potentially large graph explanations and output.
+    drop(parsed.facade);
     let mut warnings = parsed.warnings;
     warnings.extend(semantics.warnings.clone());
     warnings.extend(derived_warnings(
@@ -141,24 +152,56 @@ pub fn analyze_paths_with_options(
         &manifest.escape_hatch_config.executor_wrappers,
     );
     let propagation = propagator::propagate_blocking(&mut graph);
-    let source_text_by_path = source_text_by_path(&parsed.syntax_by_path)?;
-    let report = build_report(ReportInput {
-        project_root: &manifest.config.root,
-        graph: &graph,
-        propagation: &propagation,
-        syntax_by_path: &parsed.syntax_by_path,
-        source_text_by_path: &source_text_by_path,
-        blocking_database: &manifest.blocking_database,
-        warnings: &warnings,
-        severity: manifest.config.severity,
-        intervention_strategy: manifest.config.intervention_strategy,
-    });
+    let source_text_by_path = manifest
+        .files
+        .into_iter()
+        .map(|file| (file.path, std::sync::Arc::unwrap_or_clone(file.source)))
+        .collect::<BTreeMap<_, _>>();
+    let report = build_report_with_options(
+        ReportInput {
+            project_root: &manifest.config.root,
+            graph: &graph,
+            propagation: &propagation,
+            syntax_by_path: &parsed.syntax_by_path,
+            source_text_by_path: &source_text_by_path,
+            blocking_database: &manifest.blocking_database,
+            warnings: &warnings,
+            severity: manifest.config.severity,
+            intervention_strategy: manifest.config.intervention_strategy,
+        },
+        options.group_by_site,
+    );
+    let mut excerpts = BTreeMap::new();
+    if manifest.config.output_format == types::OutputFormat::Text {
+        let mut requested = BTreeMap::<&str, std::collections::BTreeSet<usize>>::new();
+        for diagnostic in &report.diagnostics {
+            let site = &diagnostic.primary_location;
+            requested.entry(&site.file).or_default().insert(site.line);
+        }
+        for (path, source) in &source_text_by_path {
+            let file = reporter::relative_path(path, &manifest.config.root);
+            if let Some(lines) = requested.get(file.as_str()) {
+                for (index, text) in source.lines().enumerate() {
+                    if lines.contains(&(index + 1)) {
+                        excerpts.insert((file.clone(), index + 1), text.to_string());
+                    }
+                }
+            }
+        }
+    }
     let exit_code = i32::from(!report.diagnostics.is_empty());
 
     Ok(AnalysisOutput {
         output_format: manifest.config.output_format,
         exit_code,
-        json: report.to_json_value(),
+        source_files: parsed
+            .syntax_by_path
+            .values()
+            .filter(|s| s.kind == types::FileKind::Source)
+            .count(),
+        unresolved_calls: semantics.unresolved_calls,
+        report,
+        excerpts,
     })
 }
 
@@ -233,13 +276,4 @@ fn validate_python_version(version: &str) -> Result<(), discovery::DiscoverError
     Err(discovery::DiscoverError::Config {
         message: "Invalid python_version: must be '3.7'...'3.15'".to_string(),
     })
-}
-
-fn source_text_by_path(
-    syntax_by_path: &BTreeMap<Utf8PathBuf, FileSyntax>,
-) -> Result<BTreeMap<Utf8PathBuf, String>, std::io::Error> {
-    syntax_by_path
-        .keys()
-        .map(|path| fs::read_to_string(path).map(|text| (path.clone(), text)))
-        .collect()
 }

@@ -29,6 +29,12 @@
             "line": 4,
             "column": 9,
             "message": "dunder method defined here"
+          },
+          {
+            "file": "main.py",
+            "line": 5,
+            "column": 16,
+            "message": "blocking call: requests.get"
           }
         ],
         "chain": [
@@ -54,7 +60,7 @@
             "is_first_party": false
           }
         ],
-        "help": "Avoid blocking I/O in dunder methods invoked from async code. Use aiohttp or httpx",
+        "help": "Avoid blocking I/O in dunder methods invoked from async code. Use aiohttp or httpx.AsyncClient",
         "intervention_strategy": "first-party-deepest"
       }
     ],

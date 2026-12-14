@@ -129,3 +129,74 @@ fn malformed_nested_config_and_invalid_globs_are_fatal() {
         check(root, &["."], 2);
     }
 }
+
+#[test]
+fn package_selection_preserves_its_import_root_without_scanning_siblings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("outer/pkg")).unwrap();
+    fs::write(root.join("outer/__init__.py"), "").unwrap();
+    fs::write(root.join("outer/pkg/__init__.py"), "").unwrap();
+    fs::write(
+        root.join("outer/pkg/worker.py"),
+        "import time\ndef work(): time.sleep(1)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("outer/pkg/web.py"),
+        "from .worker import work\nasync def handler(): work()\n",
+    )
+    .unwrap();
+
+    for path in [".", "outer", "outer/pkg"] {
+        let result = check(root, &[path, "--output", "json", "--no-cache"], 1);
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["warnings"], serde_json::json!([]), "{path}");
+        assert_eq!(report["diagnostics"][0]["code"], "STRATO002", "{path}");
+    }
+    fs::write(root.join("outer/sibling.py"), BLOCKER).unwrap();
+    let output = check(
+        root,
+        &[
+            "outer/pkg",
+            "--output",
+            "json",
+            "--first-party",
+            "outer.pkg",
+        ],
+        1,
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
+    let output = check(root, &["outer/pkg", "--output", "json"], 1);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn reject_misspelled_keys_only_inside_strato_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.py"), "pass\n").unwrap();
+    let config = root.join("pyproject.toml");
+    for (input, key) in [
+        ("[tool.strato]\nexlcude=['tests']", "exlcude"),
+        ("[tool.strato]\npython_verison='3.10'", "python_verison"),
+        ("[tool.strato.blocking]\nremvoe=['time.sleep']", "remvoe"),
+        ("[[tool.strato.blocking.add]]\nhelpp='async'", "helpp"),
+        (
+            "[tool.strato.executor-wrappers]\n'w.run'={callable_params=0}",
+            "callable_params",
+        ),
+    ] {
+        fs::write(&config, input).unwrap();
+        let out = check(root, &["."], 2);
+        assert!(String::from_utf8_lossy(&out.stderr).contains(key));
+    }
+    fs::write(
+        config,
+        "[tool.other]\npython_verison='3.10'\n[tool.strato]\n",
+    )
+    .unwrap();
+    check(root, &["."], 0);
+}

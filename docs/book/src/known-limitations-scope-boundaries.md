@@ -32,18 +32,18 @@ Strato relies on vendored Ruff/ty for static import semantics under configured s
 
 ### Call Graph Limitations
 
-Strato builds a **static call graph** by analyzing function bodies. It cannot resolve calls that depend on runtime state or higher-order function patterns.
+Strato builds a **static call graph** by analyzing function bodies. Runtime state and indirect higher-order patterns can obscure the target.
 
 | Limitation | Impact | Mitigation | Status |
 |-----------|--------|------------|--------|
 | **Callbacks passed as arguments** | Simple direct callback forwarding is modeled at its call site. Arbitrary callback flow remains unresolved. | Use `@blocking` on functions that invoke callbacks. | v1 – partial |
 | **Higher-order functions returning callables** | `handler = get_handler(); handler()` – unresolvable. | Annotate returned callables with `@blocking`. | v1 – unresolvable |
-| **Decorator chains that transform signatures** | Decorators that replace functions with wrappers – Strato analyzes the original function. | Annotate wrappers with `@blocking`. | v1 – original function only |
+| **Decorator chains that transform signatures** | Simple returned wrappers can be followed. Dynamically selected replacements and arbitrary decorator stacks may be missed. | Annotate wrappers with `@blocking`. | v1 – partial |
 | **Monkey-patching** | `MyClass.method = some_other_function` – runtime reassignment invisible. | Avoid monkey-patching in async contexts. | v1 – original definition only |
-| **Generators and `yield`** | Generator bodies visited, but generator **consumption** (`next(gen())`) does not create call edge to body. | Annotate blocking generators with `@blocking`. | v1 – partial support |
+| **Generators and `yield`** | Explicit iteration and familiar consumers are modeled. Escaping generators and custom consumers may hide execution. | Annotate blocking generators with `@blocking`. | v1 – partial support |
 | **`eval()` / `exec()`** | String-based code execution invisible. | Avoid in async contexts. | v1 – out of scope |
 | **`getattr()` / `setattr()`** | Dynamic attribute access unresolvable. | Use explicit attribute access. | v1 – unresolvable |
-| **General `functools.partial` flow** | Partial application is not tracked as a general callable value outside recognized executor-wrapper arguments. | Use direct calls or annotate/configure the wrapper that receives the callable. | v1 – limited support |
+| **General `functools.partial` flow** | A local partial with a single reaching assignment can be followed. Container and arbitrary alias flows can be lost. | Use direct calls or annotate/configure the wrapper that receives the callable. | v1 – limited support |
 
 ### Scope Limitations
 
@@ -57,16 +57,16 @@ Strato builds a **static call graph** by analyzing function bodies. It cannot re
 
 ### "Skip Silently" Behavior
 
-Strato follows a **high-precision policy** ([Precision Policy](./design-overview.md#precision-policy)): when it cannot definitively prove a call is blocking, it skips silently. This section documents every such case.
+Strato follows a **high-precision policy** ([Precision Policy](./design-overview.md#precision-policy)): when it cannot definitively prove a call is blocking, it skips silently. Use `-v` to inspect unresolved calls and warnings. The table summarizes common gaps.
 
 | Case | Behavior | Rationale |
 |------|----------|-----------|
 | **Unresolvable callee** | Facade has no callable target → no call edge created | Unknown != Blocking |
 | **Unknown semantic target → no property/dunder edge** | The facade cannot resolve the property or dunder target → access not checked | Cannot prove which callable would run |
 | **External symbol not in DB** | Third-party symbol without database entry → no phantom node | Only known-blocking third-party functions tracked |
-| **Unresolvable import** | Dynamic import, import hook, runtime path mutation, or missing module → no binding | Cannot analyze what is not available through static filesystem-backed import semantics |
+| **Unresolvable import** | Static missing modules and symbols can produce warnings. Runtime imports can remain invisible. | Cannot analyze what is not available through static filesystem-backed import semantics |
 | **Star import with severe syntax errors** | Target module cannot provide a safe export set → no bindings from star import | Cannot enumerate symbols without reliable declarations |
-| **Decorator replacing function** | Original function analyzed, not wrapper | Decorators not executed statically |
+| **Decorator replacing function** | Opaque wrapper behavior can be lost | Decorators not executed statically |
 | **Callback parameter invoked** | Callback escapes a simple forwarding function | Higher-order requires interprocedural analysis |
 | **Conditional import branch not resolved by ty** | Binding unavailable to Strato | Best-effort static semantics |
 | **Star import not statically enumerable** | Exported names unavailable to Strato | Avoid guessing imported names |

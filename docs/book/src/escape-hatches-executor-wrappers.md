@@ -29,113 +29,22 @@ During call edge construction (Phase 4), the visitor checks if the current call 
 
 #### Pattern Recognition
 
-```
-FUNCTION is_executor_call(call: &ExprCall) -> bool:
-  MATCH call.func:
-    // asyncio.to_thread(func, ...)
-    Attribute(value=Name("asyncio"), attr="to_thread"):
-      IF configured_python_version >= 3.9:
-        RETURN true
-      ELSE:
-        warnings.push("asyncio.to_thread is unavailable for configured python_version; executor protection was not applied")
-        RETURN false
-
-    // loop.run_in_executor(executor, func, ...)
-    Attribute(value, attr="run_in_executor"):
-      RETURN facade.resolves_to_event_loop_run_in_executor(current_file, call)
-
-    _:
-      RETURN false
-
-// The facade performs the semantic check. Strato does not maintain a local
-// assignment resolver for event-loop variables.
-```
+Resolve `asyncio.to_thread` by its imported identity, including aliases. It requires a target of Python 3.9 or newer. Recognize `run_in_executor` by event-loop method identity. Matching an arbitrary method with that spelling could hide a real blocker.
 
 #### Synthetic Edge Rule
 
-When an escape hatch is detected, the **callable argument** is protected. However, passing a callable as an argument (e.g., `run_in_executor(None, time.sleep, 1)`) is NOT a call expression in the AST – it's a `Name` reference. Strato creates a **synthetic call edge** to model the offloading:
+The designated callable reference adds a protected edge. Eager arguments, including arguments bound by `partial`, still run at the call site. A selected wrapper implementation retains its ordinary edge so synchronous setup can still block.
 
-```
-WHEN is_executor_call(call) is true:
-
-  callable_arg = call.args[get_executor_callable_arg_position(call)]
-
-  MATCH callable_arg:
-    // Case 1: Direct name reference – time.sleep, my_func
-    Name(name) | Attribute(value, attr):
-      callee = facade.resolve_callable_reference(current_file, callable_arg)
-      IF callee is Some:
-        // Create SYNTHETIC edge with in_executor=true
-        graph.add_edge(current_function, callee, DirectCall, in_executor=true)
-
-    // Case 2: functools.partial(func, arg1, ...) – unwrap to the underlying callable.
-    // This is semantic, not syntax-only: both `functools.partial(...)` and
-    // `from functools import partial; partial(...)` must resolve to functools.partial.
-    Call(func=partial_ref, args=[real_func, ...])
-      IF facade.resolve_call_target(current_file, partial_ref) == "functools.partial":
-      callee = facade.resolve_callable_reference(current_file, real_func)
-      IF callee is Some:
-        graph.add_edge(current_function, callee, DirectCall, in_executor=true)
-
-    // Case 3: lambda: func(arg1) – connect and walk the lambda under executor protection
-    Lambda(body):
-      lambda_node = graph.node_for_lambda(callable_arg)
-      graph.add_edge(current_function, lambda_node, DirectCall, in_executor=true)
-      previous_function = current_function
-      current_function = lambda_node
-      in_executor_context = true
-      visit(body)  // Any edges found inside are marked in_executor=true
-      in_executor_context = false
-      current_function = previous_function
-
-    // Case 4: Anything else – unresolvable, skip
-    _:
-      PASS
+```python
+await asyncio.to_thread(list, rows())  # generator body executes in the worker
+await asyncio.to_thread(print, read_file())  # read_file executes before offloading
 ```
 
-After the executor wrapper has handled the callable argument, normal AST traversal must skip that same argument. Otherwise lambda or partial bodies would be visited twice: once with `in_executor=true` and once as an ordinary unprotected call path.
-
-**Key invariant**: The synthetic edge ensures that `time.sleep` (a phantom node with `KnownBlocking`) is connected to the calling function but with `in_executor=true`, so blocking status does NOT propagate backward through this edge.
-
-The suppression rule affects propagation and diagnostics only; it does not erase graph facts.
-
-**Executor scope rule**: Only the CALLABLE ARGUMENT position gets `in_executor=true` protection. In `loop.run_in_executor(executor, func, arg1, arg2)`: arg[0] (executor) is NOT protected, arg[1] (func) IS protected, arg[2..] (data arguments) are NOT protected.
+The first example assumes `rows` is a generator function. If it were an eager function returning a list, the call would execute before offloading.
 
 ### Generalized Wrapper Registry
 
-> **Decision recap ([Escape Hatches](./design-overview.md#escape-hatches))**: Strato v1 uses a generalized registry for executor wrappers. Built-in asyncio patterns, configured wrappers, and `@unblocker` annotations all feed the same model: identify the wrapper call and mark only the offloaded callable argument with `in_executor=true`.
-
-```rust
-struct EscapeHatchRegistry {
-    patterns: Vec<EscapeHatchPattern>,
-}
-
-struct EscapeHatchPattern {
-    /// Qualified name of the escape function (e.g., "asyncio.to_thread")
-    function_name: QualifiedName,
-    /// Which argument position contains the callable being offloaded
-    /// For run_in_executor: position 1 (0=executor, 1=func)
-    /// For to_thread: position 0 (0=func)
-    callable_param: CallableParam,
-}
-
-enum CallableParam {
-    Position(usize),
-    Keyword(String),
-}
-```
-
-**Built-in patterns:**
-
-```rust
-vec![
-    EscapeHatchPattern { function_name: "asyncio.to_thread", callable_param: Position(0) },
-    // run_in_executor is detected structurally (method on event loop)
-    // rather than by qualified name, since the loop variable name varies
-]
-```
-
-**Note**: `run_in_executor` is detected through the facade rather than by configured qualified name, since the loop expression may be a variable, method return, or other value whose event-loop type is known only semantically. This detection is a special case outside the registry, but it still goes through `StratoTyFacade` rather than a Strato-owned local resolver.
+The callback is positional argument 0 for `to_thread` and 1 for `run_in_executor`. Configured wrappers and `@unblocker` declarations support a zero-based index or a keyword name. The callback's execution boundary is trusted. It carries no guarantee about other work in the wrapper.
 
 ### Configuration Schema
 

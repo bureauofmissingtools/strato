@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "strato-cli"
+dynamic = ["version"]
+description = "Detect blocking calls reachable from async Python."
+requires-python = ">=3.7"
+license = "MIT"
+
+[tool.maturin]
+bindings = "bin"
+locked = true

@@ -45,6 +45,9 @@ pub(crate) enum Command {
         /// Override Python version.
         #[arg(long, value_name = "VER")]
         python_version: Option<String>,
+        /// Show each async entry path even when several share the same blocking site.
+        #[arg(long)]
+        all_paths: bool,
         /// Suppress non-diagnostic output.
         #[arg(short, long)]
         quiet: bool,

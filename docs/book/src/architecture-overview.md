@@ -31,7 +31,7 @@ strato-cli (Rust binary)
 ├── strato_cache         # Incremental caching system
 └── strato_cli           # CLI entry point, arg parsing, output formatting
 
-vendor/ruff              # Pinned Ruff monorepo submodule with Strato patches
+vendor/ruff              # Pinned Ruff monorepo submodule
 └── crates/
     ├── ruff_db
     ├── ruff_python_ast
@@ -52,45 +52,31 @@ strato (Python package)
 
 | Structure | Purpose | Defined In |
 |-----------|---------|------------|
-| `StratoTyProject` | Owns the vendored Ruff/ty `ProjectDatabase` and exposes parsed modules, files, and semantic queries | [Phase 3: Semantics](./analysis-pipeline.md#phase-3-semantics-strato-ty-facade) |
-| `StratoTyFacade` | Small Strato-owned API over patched vendored Ruff/ty helpers for call, attribute, property, and dunder target resolution | [Phase 3: Semantics](./analysis-pipeline.md#phase-3-semantics-strato-ty-facade) |
+| `StratoProject` | Owns the vendored Ruff/ty `ProjectDatabase` and exposes parsed modules, files, and semantic queries | [Phase 3: Semantics](./analysis-pipeline.md#phase-3-semantics-strato-ty-facade) |
+| `StratoTyFacade` | Small Strato-owned API over vendored Ruff/ty helpers for call, attribute, property, and dunder target resolution | [Phase 3: Semantics](./analysis-pipeline.md#phase-3-semantics-strato-ty-facade) |
 | `ResolvedTarget` | Normalized semantic target: first-party definition, external qualified aliases, or unknown | [Phase 3: Semantics](./analysis-pipeline.md#phase-3-semantics-strato-ty-facade) |
 | `CallGraph` | Directed graph of function call relationships | [Graph Data Model](./call-graph-type-resolution.md#graph-data-model) |
 | `BlockingDatabase` | Registry of known blocking functions | [Database Structure](./blocking-function-database-annotations.md#database-structure) |
-| `EscapeHatchRegistry` | Patterns recognized as safe executor wrapping | [Generalized Wrapper Registry](./escape-hatches-executor-wrappers.md#generalized-wrapper-registry) |
+| `EscapeHatchConfig` | Patterns recognized as safe executor wrapping | [Generalized Wrapper Registry](./escape-hatches-executor-wrappers.md#generalized-wrapper-registry) |
 | `Diagnostic` | Reported issue with location, chain, and help text | [Error Codes](./error-reporting-diagnostics.md#error-codes) |
-| `AnalysisCache` | Serialized per-file results for incremental analysis | [Caching Strategy](./supporting-systems.md#caching-strategy) |
+| `CacheStorage` | Strato-owned manifests and syntax for incremental analysis | [Caching Strategy](./supporting-systems.md#caching-strategy) |
 
 ### Public API Contract (`strato_core`)
 
 ```rust
-/// Top-level entry point: run the full analysis pipeline (Phases 1 – 7).
-pub fn analyze(project_path: &Path, config: &Config) -> Result<AnalysisResult, AnalysisError>;
+use strato_core::{AnalysisError, AnalysisOptions, analyze_path_with_options};
 
-/// Configuration loaded from pyproject.toml [tool.strato] or defaults.
-pub struct Config {
-    pub src_roots: Vec<PathBuf>,            // Default: auto-detected
-    pub python_version: PythonVersion,       // Default: "3.9"; valid 3.7 through 3.15
-    pub intervention_strategy: InterventionStrategy, // Default: FirstPartyDeepest
-    pub severity: Severity,                  // Default: Error
-    pub exclude: Vec<String>,                // Default: []
-    pub stub_paths: Vec<PathBuf>,            // Default: []; mapped to ty environment.extra-paths
-    pub cache_dir: PathBuf,                  // Default: ".strato_cache"
-    pub cache_enabled: bool,                 // Default: true
-    pub blocking_config: BlockingConfig,     // Default: built-in database only
-    pub escape_hatch_config: EscapeHatchConfig, // Default: built-in patterns only
-}
-
-/// Result of a complete analysis run.
-pub struct AnalysisResult {
-    pub diagnostics: Vec<Diagnostic>,    // Sorted per deterministic output rules
-    pub warnings: Vec<AnalysisWarning>,  // Recoverable per-file/config-boundary warnings
-}
-
-/// Errors that can occur during analysis.
-pub enum AnalysisError {
-    ConfigError(ConfigError),   // Exit code 2
-    IoError(std::io::Error),
-    NoAnalyzableSourceFiles,    // Exit code 3
+fn inspect() -> Result<(), AnalysisError> {
+    let mut options = AnalysisOptions::defaults();
+    options.group_by_site = true;
+    let output = analyze_path_with_options("src", &options)?;
+    for issue in &output.report.diagnostics {
+        println!("{} {}", issue.primary_location.file, issue.message);
+    }
+    Ok(())
 }
 ```
+
+Use `analyze_paths_with_options` for several selections in a single graph. `AnalysisOutput` carries a typed `report` with diagnostics and warnings, plus `exit_code`, `output_format`, `source_files`, `unresolved_calls` and text excerpts. Consumers that need a JSON value can call `output.report.to_json_value()`. The CLI serializes the report directly. Library defaults preserve individual entry paths. Set `group_by_site` for the CLI default.
+
+Configuration and I/O failures and empty source selections return an error. Individual syntax, import and recoverable facade failures become warnings. See [exit codes](./supporting-systems.md#exit-codes).

@@ -1,17 +1,20 @@
 //! Annotation classification over Strato-owned syntax and semantic facts.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use camino::Utf8Path;
+use std::collections::BTreeMap;
 
 use crate::{
-    graph::BlockingStatus,
-    types::{CallableParam, ExecutorWrapperConfig, FileSyntax, SemanticFacts, SemanticTarget},
+    graph::{BlockingStatus, CallableKind},
+    types::{
+        CallableParam, ExecutorWrapperConfig, FileSyntax, SemanticCallKind, SemanticFacts,
+        SemanticTarget,
+    },
 };
 
 /// Resolved annotation effects for graph construction.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AnnotationEffects {
+    /// Descriptor and method categories from resolved decorators.
+    pub kinds: BTreeMap<String, CallableKind>,
     /// Blocking status overrides by first-party definition key.
     pub statuses: BTreeMap<String, BlockingStatus>,
     /// First-party executor wrappers declared with `@unblocker`.
@@ -31,39 +34,36 @@ pub fn classify_annotations(
     syntax_by_path: &BTreeMap<camino::Utf8PathBuf, FileSyntax>,
     semantic_facts: &SemanticFacts,
 ) -> AnnotationEffects {
-    let decorators_by_function = syntax_by_path
-        .iter()
-        .flat_map(|(path, syntax)| {
-            syntax
-                .functions
-                .iter()
-                .map(move |function| (path, function))
-        })
-        .map(|(path, function)| {
-            (
-                definition_key(path, &function.qualified_name),
-                function
-                    .decorators
-                    .iter()
-                    .map(|decorator| normalize_decorator_expression(decorator))
-                    .collect::<BTreeSet<_>>(),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-
     let mut effects = AnnotationEffects::default();
-
-    for (path, calls) in &semantic_facts.calls_by_path {
+    for (path, calls) in semantic_facts
+        .calls_by_path
+        .iter()
+        .chain(&semantic_facts.stub_annotations)
+    {
+        if !syntax_by_path.contains_key(path) {
+            continue;
+        }
         for call in calls {
+            if call.kind != SemanticCallKind::Annotation {
+                continue;
+            }
             let Some(enclosing) = call.enclosing_qualified_name.as_deref() else {
                 continue;
             };
-            let enclosing_key = definition_key(path, enclosing);
-            let Some(decorators) = decorators_by_function.get(&enclosing_key) else {
-                continue;
-            };
-            let expression = normalize_decorator_expression(call.expression.as_str());
-            if !decorators.contains(&expression) {
+            let enclosing_key = format!("{path}:{enclosing}");
+            if let SemanticTarget::ExternalQualifiedNames(names) = &call.target
+                && let Some(kind) = names.iter().find_map(|name| match name.as_str() {
+                    "builtins.property"
+                    | "builtins.property.getter"
+                    | "functools.cached_property" => Some(CallableKind::Property),
+                    "builtins.property.setter" => Some(CallableKind::PropertySetter),
+                    "builtins.property.deleter" => Some(CallableKind::PropertyDeleter),
+                    "builtins.staticmethod" => Some(CallableKind::StaticMethod),
+                    "builtins.classmethod" => Some(CallableKind::ClassMethod),
+                    _ => None,
+                })
+            {
+                effects.kinds.insert(enclosing_key, kind);
                 continue;
             }
             let Some(annotation) = annotation_kind(&call.target, call.callable_param.as_ref())
@@ -94,10 +94,6 @@ pub fn classify_annotations(
     effects
 }
 
-fn definition_key(path: &Utf8Path, qualified_name: &str) -> String {
-    format!("{path}:{qualified_name}")
-}
-
 fn annotation_kind(
     target: &SemanticTarget,
     param: Option<&CallableParam>,
@@ -123,8 +119,4 @@ fn annotation_kind(
 
 fn is_strato_annotation(name: &str, annotation: &str) -> bool {
     name == format!("strato.{annotation}") || name == format!("strato._annotations.{annotation}")
-}
-
-fn normalize_decorator_expression(expression: &str) -> String {
-    expression.trim().trim_start_matches('@').trim().to_string()
 }

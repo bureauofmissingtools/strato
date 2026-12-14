@@ -15,7 +15,8 @@ fn report(source: &str) -> serde_json::Value {
     let dir = project(source);
     analyze_path_with_options(dir.path(), &AnalysisOptions::defaults())
         .unwrap()
-        .json
+        .report
+        .to_json_value()
 }
 
 #[test]
@@ -38,7 +39,8 @@ fn canonical_aliases_and_first_party_calls_preserve_transitive_paths() {
         .unwrap();
         let out = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults())
             .unwrap()
-            .json;
+            .report
+            .to_json_value();
         let hits = out["diagnostics"].as_array().unwrap();
         assert_eq!(hits.len(), 2, "{import}: {out}");
         for hit in hits {
@@ -211,7 +213,8 @@ fn standard_library_import_spellings_are_equivalent() {
     }
     let out = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults())
         .unwrap()
-        .json;
+        .report
+        .to_json_value();
     assert_eq!(out["warnings"], serde_json::json!([]));
     for hit in out["diagnostics"].as_array().unwrap() {
         assert_eq!(hit["code"], "STRATO002");

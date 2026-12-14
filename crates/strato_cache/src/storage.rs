@@ -106,22 +106,30 @@ impl CacheStorage {
         }
     }
 
+    fn prepare_namespace(&self) -> io::Result<bool> {
+        if self.available()? {
+            return Ok(true);
+        }
+        if self.root.try_exists()? {
+            // A parallel worker may have published a complete namespace since
+            // the first check. Only proceed if that directory is marked.
+            return self.available();
+        }
+        let parent = self.root.parent().expect("namespace has parent");
+        fs::create_dir_all(parent)?;
+        let staging = tempfile::tempdir_in(parent)?;
+        fs::write(staging.path().join(OWNER), HEADER)?;
+        if let Err(error) = fs::rename(staging.path(), &self.root)
+            && !self.available()?
+        {
+            return Err(error);
+        }
+        Ok(true)
+    }
+
     fn publish(&self, path: &Utf8Path, value: &impl Serialize) -> Result<(), StorageError> {
-        if !self.available()? {
-            // Publish a complete namespace at once. Never claim a pre-existing
-            // unmarked directory, even if it happens to contain manifest.bin.
-            if self.root.try_exists()? {
-                return Ok(());
-            }
-            let parent = self.root.parent().expect("namespace has parent");
-            fs::create_dir_all(parent)?;
-            let staging = tempfile::tempdir_in(parent)?;
-            fs::write(staging.path().join(OWNER), HEADER)?;
-            if let Err(error) = fs::rename(staging.path(), &self.root)
-                && !self.available()?
-            {
-                return Err(error.into());
-            }
+        if !self.prepare_namespace()? {
+            return Ok(());
         }
         let bytes = serde_json::to_vec(value)?;
         let mut temp = tempfile::NamedTempFile::new_in(&self.root)?;

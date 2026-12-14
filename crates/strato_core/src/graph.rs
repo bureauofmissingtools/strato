@@ -21,6 +21,10 @@ pub enum CallableKind {
     AsyncMethod,
     /// Property getter.
     Property,
+    /// Property setter.
+    PropertySetter,
+    /// Property deleter.
+    PropertyDeleter,
     /// Class method.
     ClassMethod,
     /// Static method.
@@ -95,6 +99,8 @@ pub struct CallEdge {
     pub in_executor: bool,
     /// Wrapper node or phantom node used for attribution.
     pub via: Option<NodeId>,
+    /// Invocation site inside a callback forwarder, in the forwarder file.
+    pub via_location: Option<SourceLocation>,
     /// True for synthetic executor-protected callable-argument edges.
     pub protected: bool,
 }
@@ -103,7 +109,8 @@ pub struct CallEdge {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallGraph {
     nodes: Vec<CallGraphNode>,
-    node_by_name: BTreeMap<String, NodeId>,
+    node_by_identity: BTreeMap<String, NodeId>,
+    stub_origins: BTreeMap<NodeId, (camino::Utf8PathBuf, SourceLocation)>,
     edges: Vec<CallEdge>,
     database_names: BTreeMap<NodeId, String>,
 }
@@ -121,18 +128,22 @@ impl CallGraph {
         &self.edges
     }
 
-    /// Returns a node by lookup key.
+    /// Returns the exact node, or a unique display name for inspection.
+    /// Only the strict identity index is used when constructing edges.
     #[must_use]
     pub fn node(&self, key: &str) -> Option<&CallGraphNode> {
-        self.node_by_name
-            .get(key)
-            .and_then(|id| self.nodes.get(id.0))
+        if let Some(id) = self.node_id(key) {
+            return self.nodes.get(id.0);
+        }
+        let mut matches = self.nodes.iter().filter(|node| node.qualified_name == key);
+        let only = matches.next()?;
+        matches.next().is_none().then_some(only)
     }
 
     /// Returns a node id by lookup key.
     #[must_use]
     pub fn node_id(&self, key: &str) -> Option<NodeId> {
-        self.node_by_name.get(key).copied()
+        self.node_by_identity.get(key).copied()
     }
 
     pub(crate) fn add_node(
@@ -162,22 +173,42 @@ impl CallGraph {
         location: Option<SourceLocation>,
         blocking_status: BlockingStatus,
     ) -> NodeId {
-        if let Some(id) = self.node_by_name.get(&identity) {
+        if let Some(id) = self.node_by_identity.get(&identity) {
             return *id;
         }
         let id = NodeId(self.nodes.len());
         self.nodes.push(CallGraphNode {
             id,
             identity: identity.clone(),
-            qualified_name: qualified_name.clone(),
+            qualified_name,
             kind,
             is_async,
             location,
             blocking_status,
         });
-        self.node_by_name.insert(identity, id);
-        self.node_by_name.entry(qualified_name).or_insert(id);
+        self.node_by_identity.insert(identity, id);
+
         id
+    }
+
+    pub(crate) fn record_stub_origin(
+        &mut self,
+        id: NodeId,
+        origin: (camino::Utf8PathBuf, SourceLocation),
+    ) {
+        self.stub_origins.insert(id, origin);
+    }
+
+    pub(crate) fn stub_origins(
+        &self,
+    ) -> impl Iterator<Item = (&str, &camino::Utf8Path, SourceLocation)> {
+        self.stub_origins.iter().map(|(id, (path, location))| {
+            (
+                self.nodes[id.0].identity.as_str(),
+                path.as_path(),
+                *location,
+            )
+        })
     }
 
     /// Record the fully qualified database match independently of display aliases.

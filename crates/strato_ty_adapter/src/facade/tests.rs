@@ -1,0 +1,192 @@
+use super::*;
+use crate::targets::DunderOperation;
+use ruff_python_ast::{Expr, Stmt};
+
+fn facade_with_source(source: &str) -> (tempfile::TempDir, StratoTyFacade, FileId) {
+    let tempdir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(tempdir.path().join("sample.py"), source).expect("write source");
+    let project = StratoProject::from_root(tempdir.path()).expect("project setup");
+    let facade = StratoTyFacade::new(project);
+    let file = facade.files()[0].id();
+    (tempdir, facade, file)
+}
+
+#[test]
+fn facade_resolves_direct_call_callable_reference_property_dunder_and_executor_paths() {
+    let (_tempdir, facade, file) = facade_with_source(
+        r"
+def blocking():
+    return 1
+
+class Box:
+    @property
+    def value(self):
+        return 1
+
+    def __add__(self, other):
+        return self
+
+    def run_in_executor(self, executor, callback):
+        return callback()
+
+def main():
+    box = Box()
+    blocking()
+    blocking
+    box.value
+    box + box
+    box.run_in_executor(None, blocking)
+",
+    );
+    let parsed = facade.parsed_module(file).unwrap().unwrap();
+    let main = parsed
+        .suite()
+        .iter()
+        .find_map(|stmt| match stmt {
+            Stmt::FunctionDef(function) if function.name.as_str() == "main" => Some(function),
+            _ => None,
+        })
+        .expect("main function");
+    let blocking_call = expr_stmt(&main.body[1])
+        .as_call_expr()
+        .expect("blocking call");
+    let alias_ref = expr_stmt(&main.body[2]);
+    let property_attr = expr_stmt(&main.body[3])
+        .as_attribute_expr()
+        .expect("property attr");
+    let dunder = expr_stmt(&main.body[4]).as_bin_op_expr().expect("bin op");
+    let executor_call = expr_stmt(&main.body[5])
+        .as_call_expr()
+        .expect("executor call");
+
+    let call_target = facade.resolve_call_target(file, blocking_call).unwrap();
+    assert!(matches!(
+        call_target,
+        ResolvedTarget::FirstPartyDefinition(_)
+    ));
+
+    let callable_target = facade.resolve_callable_reference(file, alias_ref).unwrap();
+    assert!(!callable_target.is_unknown());
+
+    let attribute_target = facade
+        .resolve_attribute_target(file, property_attr)
+        .unwrap();
+    assert!(!attribute_target.is_unknown());
+
+    let property_target = facade.resolve_property_getter(file, property_attr).unwrap();
+    assert!(!property_target.is_unknown());
+
+    let dunder_targets = facade
+        .resolve_dunder_target(file, DunderOperation::Binary(dunder))
+        .unwrap();
+    assert_eq!(dunder_targets.len(), 1);
+
+    assert!(
+        !facade
+            .resolves_to_event_loop_run_in_executor(file, executor_call)
+            .unwrap()
+    );
+}
+
+#[test]
+fn unresolved_targets_are_none() {
+    let (_tempdir, facade, file) = facade_with_source(
+        r"
+def main(dynamic):
+    dynamic()
+    dynamic.attr
+    dynamic + dynamic
+",
+    );
+    let parsed = facade.parsed_module(file).unwrap().unwrap();
+    let main = parsed.suite()[0].as_function_def_stmt().expect("main");
+    let dynamic_call = expr_stmt(&main.body[0])
+        .as_call_expr()
+        .expect("dynamic call");
+    let dynamic_attr = expr_stmt(&main.body[1])
+        .as_attribute_expr()
+        .expect("dynamic attr");
+    let dynamic_dunder = expr_stmt(&main.body[2])
+        .as_bin_op_expr()
+        .expect("dynamic dunder");
+
+    assert!(
+        facade
+            .resolve_call_target(file, dynamic_call)
+            .unwrap()
+            .is_unknown()
+    );
+    assert!(
+        facade
+            .resolve_property_getter(file, dynamic_attr)
+            .unwrap()
+            .is_unknown()
+    );
+    assert_eq!(
+        facade
+            .resolve_dunder_target(file, DunderOperation::Binary(dynamic_dunder))
+            .unwrap(),
+        Vec::<ResolvedTarget>::new()
+    );
+}
+
+#[test]
+fn facade_resolves_module_attribute_call_to_external_qualified_alias() {
+    let (_tempdir, facade, file) = facade_with_source(
+        r"
+import time
+
+async def main():
+    time.sleep(1)
+",
+    );
+    let parsed = facade.parsed_module(file).unwrap().unwrap();
+    let main = parsed.suite()[1].as_function_def_stmt().expect("main");
+    let sleep_call = expr_stmt(&main.body[0]).as_call_expr().expect("sleep call");
+
+    let target = facade.resolve_call_target(file, sleep_call).unwrap();
+
+    assert!(matches!(
+        target,
+        ResolvedTarget::ExternalQualifiedNames(names) if names.contains("time.sleep")
+    ));
+}
+
+#[test]
+fn facade_emits_property_access_semantic_fact() {
+    let (_tempdir, facade, file) = facade_with_source(
+        r"
+class DataFetcher:
+    @property
+    def data(self):
+        return 1
+
+async def handler():
+    fetcher = DataFetcher()
+    result = fetcher.data
+",
+    );
+
+    let facts = facade.semantic_facts_in_file(file).unwrap();
+    assert!(facts.calls.iter().any(|call| {
+            call.enclosing_qualified_name.as_deref().is_some_and(|name| name.starts_with("handler@"))
+                && call.expression == "fetcher.data"
+                && matches!(call.target, ResolvedTarget::FirstPartyDefinition(ref key) if key.as_str().contains(":DataFetcher.data@"))
+        }));
+}
+
+#[test]
+fn recoverable_errors_are_representable_without_panic() {
+    let (_tempdir, facade, _file) = facade_with_source("def f(): pass");
+    let Err(error) = facade.parsed_module(FileId::new(99)) else {
+        panic!("unknown file should be recoverable");
+    };
+    assert!(matches!(error, FacadeError::UnknownFile(_)));
+}
+
+fn expr_stmt(stmt: &Stmt) -> &Expr {
+    stmt.as_expr_stmt()
+        .expect("expression statement")
+        .value
+        .as_ref()
+}

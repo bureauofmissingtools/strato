@@ -21,14 +21,28 @@ pub enum SemanticError {
 /// Query normalized semantic facts through the adapter facade.
 pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, SemanticError> {
     let database = crate::database::effective_database(&crate::types::BlockingConfig::default());
+    analyze_with_database(parsed, &database)
+}
+
+/// Query semantic facts against the effective project blocking database.
+pub fn analyze_with_database(
+    parsed: &ParsedProject,
+    database: &crate::types::BlockingDatabase,
+) -> Result<SemanticFacts, SemanticError> {
+    let mut unresolved_calls = 0;
     let mut module_names = BTreeMap::new();
+    let mut stub_annotations = BTreeMap::new();
     let mut calls_by_path = BTreeMap::new();
     let mut warnings = Vec::new();
 
-    for file in parsed.facade.files() {
+    for (file, facts) in parsed
+        .facade
+        .map_files(|facade, file| (file.clone(), facade.semantic_facts_in_file(file.id())))
+    {
         let path = utf8_path(file.path());
-        match parsed.facade.semantic_facts_in_file(file.id()) {
+        match facts {
             Ok(semantics) => {
+                unresolved_calls += semantics.unresolved_calls;
                 let path = utf8_path(&semantics.path);
                 if let Some(module) = semantics.module_name {
                     module_names.insert(path.clone(), module);
@@ -61,8 +75,12 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
                         }
                     }
                 }
-                if !calls.is_empty() && !is_stub {
-                    calls_by_path.insert(path, calls);
+                if !calls.is_empty() {
+                    if is_stub {
+                        stub_annotations.insert(path, calls);
+                    } else {
+                        calls_by_path.insert(path, calls);
+                    }
                 }
             }
             Err(error) => warnings.push(AnalysisWarning::Adapter {
@@ -73,6 +91,8 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
     }
 
     Ok(SemanticFacts {
+        unresolved_calls,
+        stub_annotations,
         module_names,
         calls_by_path,
         warnings,
@@ -83,14 +103,18 @@ fn convert_call(call: adapter::AdapterCallSemantic) -> SemanticCall {
     SemanticCall {
         enclosing_qualified_name: call.enclosing_qualified_name,
         expression: call.expression,
-        attribute_read: call.attribute_read,
+        kind: call.kind,
         module_name: call.module_name,
         arguments: call
             .arguments
             .into_iter()
             .map(|(param, target)| (convert_param(param), convert_target(target)))
             .collect(),
-        invoked: call.invoked.into_iter().map(convert_param).collect(),
+        invoked: call
+            .invoked
+            .into_iter()
+            .map(|(param, loc)| (convert_param(param), convert_location(loc)))
+            .collect(),
         callable_param: call.callable_param.map(convert_param),
         is_to_thread: call.is_to_thread,
         target: convert_target(call.target),

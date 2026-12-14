@@ -1,9 +1,8 @@
-//! JSON output formatter.
+//! Stream typed diagnostics directly to the output.
+use std::io::{self, Write};
+use strato_core::reporter::Report;
 
-/// Render the core reporter JSON value with deterministic pretty formatting.
-pub(crate) fn render(report: &serde_json::Value) -> Result<String, serde_json::Error> {
-    serde_json::to_string_pretty(report).map(|mut output| {
-        output.push('\n');
-        output
-    })
+pub(crate) fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
+    serde_json::to_writer_pretty(&mut *out, report)?;
+    writeln!(out)
 }

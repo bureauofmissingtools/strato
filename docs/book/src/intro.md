@@ -59,4 +59,6 @@ The goal is not to replace Ruff, `flake8-async`, runtime `asyncio` debug mode, o
 
 Teams often compensate for blocked event loops by increasing workers, replicas, and CPU. That can be the right emergency move, but it also hides the underlying bug. Strato is meant to make that hidden sync-call tax visible before it turns into production latency or infrastructure spend.
 
+The [CLI and packaging guide](./supporting-systems.md#cli-interface) explains source builds, grouped paths, `--all-paths` and the coverage counts from `-v`.
+
 The rest of this book describes the analysis pipeline, blocking-function database, executor wrappers, annotations, escape hatches, diagnostics, and output formats.
