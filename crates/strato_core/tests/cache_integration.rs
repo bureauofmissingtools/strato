@@ -148,7 +148,7 @@ fn cache_manifest_tracks_added_and_deleted_files() {
 }
 
 #[test]
-fn cache_invalidates_when_config_changes() {
+fn reporting_options_do_not_invalidate_syntax() {
     let (_temp, root) = project();
     let config = root.join("pyproject.toml");
     write(
@@ -177,7 +177,11 @@ fn cache_invalidates_when_config_changes() {
         .expect("read manifest")
         .expect("manifest exists");
 
-    assert_ne!(before.config_hash, after.config_hash);
+    assert_eq!(before, after);
+    write(&config, "[tool.strato]\npython_version='3.10'\n");
+    strato_core::analyze_path_with_options(root.as_std_path(), &options(false)).expect("analysis");
+    let changed = storage(&root).read_manifest().unwrap().unwrap();
+    assert_ne!(before.config_hash, changed.config_hash);
 }
 
 #[test]

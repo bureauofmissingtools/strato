@@ -4,6 +4,7 @@ mod callbacks;
 pub mod facade;
 mod identity;
 mod instance;
+mod nonblocking;
 mod parallel;
 pub mod project;
 mod snapshot;

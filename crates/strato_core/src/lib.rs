@@ -8,11 +8,13 @@ use thiserror::Error;
 use types::{AnalysisWarning, FileSyntax};
 
 pub mod annotator;
+pub mod coverage;
 pub mod database;
 pub mod discovery;
 pub mod graph;
 pub mod graph_builder;
 pub mod parser;
+mod policy;
 pub mod propagator;
 pub mod reporter;
 pub mod semantics;
@@ -54,7 +56,24 @@ pub enum ConfigSource {
 
 /// Options for one analysis run.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct AnalysisOptions {
+    /// Disable expansion to the surrounding project.
+    pub selected_only: bool,
+    /// Include Git-ignored files under the selected roots.
+    pub no_gitignore: bool,
+    /// Baseline to compare against, relative to the working directory.
+    pub baseline: Option<PathBuf>,
+    /// Record all current interventions as a new baseline.
+    pub write_baseline: Option<PathBuf>,
+    /// Minimum severity that counts towards the findings budget.
+    pub fail_on: Option<types::DiagnosticSeverity>,
+    /// Reject any analysis warning.
+    pub fail_on_warning: bool,
+    /// Reject unresolved calls.
+    pub fail_on_unresolved: bool,
+    /// Override the number of findings permitted before failing.
+    pub max_findings: Option<usize>,
     /// Configuration source.
     pub config: ConfigSource,
     /// Override diagnostic intervention strategy.
@@ -80,6 +99,14 @@ impl AnalysisOptions {
     #[must_use]
     pub const fn defaults() -> Self {
         Self {
+            selected_only: false,
+            no_gitignore: false,
+            baseline: None,
+            write_baseline: None,
+            fail_on: None,
+            fail_on_warning: false,
+            fail_on_unresolved: false,
+            max_findings: None,
             config: ConfigSource::Defaults,
             intervention_strategy: None,
             severity: None,
@@ -96,6 +123,10 @@ impl AnalysisOptions {
 /// Result of one analysis run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnalysisOutput {
+    /// Absolute project root for consumers that need to rebase paths.
+    pub project_root: Utf8PathBuf,
+    /// Selection, coverage and gate results for machine-readable output.
+    pub coverage: coverage::Coverage,
     /// Effective output format after applying CLI overrides.
     pub output_format: types::OutputFormat,
     /// Process-style exit code.
@@ -134,29 +165,47 @@ pub fn analyze_paths_with_options(
     } else {
         parser::parse_project(&manifest)?
     };
-    let semantics = semantics::analyze_with_database(&parsed, &manifest.blocking_database)?;
+    let semantics = semantics::analyze_semantics(&parsed)?;
     // The remaining stages use only Strato facts. Release Salsa before building
     // potentially large graph explanations and output.
+    let mut warnings = std::mem::take(&mut manifest.warnings);
+    let mut filter = policy::Filter::new(&manifest, &parsed, options, &mut warnings)?;
     drop(parsed.facade);
-    let mut warnings = parsed.warnings;
+    warnings.extend(parsed.warnings);
     warnings.extend(semantics.warnings.clone());
     warnings.extend(derived_warnings(
         &parsed.syntax_by_path,
         &semantics,
         &manifest.config,
     ));
+    let mut coverage = coverage::Coverage::collect(&manifest, &semantics, &mut warnings);
     let mut graph = graph_builder::build_call_graph(
         &parsed.syntax_by_path,
         &semantics,
         &manifest.blocking_database,
         &manifest.escape_hatch_config.executor_wrappers,
     );
-    let propagation = propagator::propagate_blocking(&mut graph);
+    if !manifest.config.property_dispatch.is_empty() {
+        graph_builder::apply_property_dispatch(
+            &mut graph,
+            &parsed.syntax_by_path,
+            &semantics,
+            &manifest.config.property_dispatch,
+        )?;
+    }
+    let propagation = propagator::propagate_for_report(&mut graph);
+    let selection = manifest
+        .files
+        .iter()
+        .any(|f| f.kind == types::FileKind::Source && !manifest.selected_paths.contains(&f.path))
+        .then_some(&coverage.selected_files);
     let source_text_by_path = manifest
         .files
         .into_iter()
         .map(|file| (file.path, std::sync::Arc::unwrap_or_clone(file.source)))
         .collect::<BTreeMap<_, _>>();
+    let filtering = filter.active();
+    let mut keep = |d: &reporter::Diagnostic| filter.include(d);
     let report = build_report_with_options(
         ReportInput {
             project_root: &manifest.config.root,
@@ -170,28 +219,22 @@ pub fn analyze_paths_with_options(
             intervention_strategy: manifest.config.intervention_strategy,
         },
         options.group_by_site,
+        selection,
+        if filtering { Some(&mut keep) } else { None },
     );
-    let mut excerpts = BTreeMap::new();
-    if manifest.config.output_format == types::OutputFormat::Text {
-        let mut requested = BTreeMap::<&str, std::collections::BTreeSet<usize>>::new();
-        for diagnostic in &report.diagnostics {
-            let site = &diagnostic.primary_location;
-            requested.entry(&site.file).or_default().insert(site.line);
-        }
-        for (path, source) in &source_text_by_path {
-            let file = reporter::relative_path(path, &manifest.config.root);
-            if let Some(lines) = requested.get(file.as_str()) {
-                for (index, text) in source.lines().enumerate() {
-                    if lines.contains(&(index + 1)) {
-                        excerpts.insert((file.clone(), index + 1), text.to_string());
-                    }
-                }
-            }
-        }
+    let excerpts = source_excerpts(&manifest.config, &report, &source_text_by_path);
+    coverage.waived = filter.waived;
+    coverage.baselined = filter.baselined;
+    let exit_code = coverage.evaluate(&manifest.config, &report, options.write_baseline.is_some());
+    if let Some(path) = &options.write_baseline
+        && exit_code == 0
+    {
+        filter.save(path)?;
     }
-    let exit_code = i32::from(!report.diagnostics.is_empty());
 
     Ok(AnalysisOutput {
+        project_root: manifest.config.root,
+        coverage,
         output_format: manifest.config.output_format,
         exit_code,
         source_files: parsed
@@ -203,6 +246,32 @@ pub fn analyze_paths_with_options(
         report,
         excerpts,
     })
+}
+
+fn source_excerpts(
+    config: &types::StratoConfig,
+    report: &Report,
+    source_text_by_path: &BTreeMap<Utf8PathBuf, String>,
+) -> BTreeMap<(String, usize), String> {
+    let mut excerpts = BTreeMap::new();
+    if config.output_format == types::OutputFormat::Text {
+        let mut requested = BTreeMap::<&str, std::collections::BTreeSet<usize>>::new();
+        for diagnostic in &report.diagnostics {
+            let site = &diagnostic.primary_location;
+            requested.entry(&site.file).or_default().insert(site.line);
+        }
+        for (path, source) in source_text_by_path {
+            let file = reporter::relative_path(path, &config.root);
+            if let Some(lines) = requested.get(file.as_str()) {
+                for (index, text) in source.lines().enumerate() {
+                    if lines.contains(&(index + 1)) {
+                        excerpts.insert((file.clone(), index + 1), text.to_string());
+                    }
+                }
+            }
+        }
+    }
+    excerpts
 }
 
 fn derived_warnings(
@@ -218,7 +287,7 @@ fn derived_warnings(
                 .get(path)
                 .is_some_and(|calls| calls.iter().any(is_asyncio_to_thread_call))
         {
-            warnings.push(AnalysisWarning::General {
+            warnings.push(AnalysisWarning::Configuration {
                 path: Some(path.clone()),
                 message: format!(
                     "asyncio.to_thread is unavailable for configured python_version {}; executor protection was not applied",
@@ -247,6 +316,10 @@ fn apply_overrides(
     config: &mut types::StratoConfig,
     options: &AnalysisOptions,
 ) -> Result<(), AnalysisError> {
+    config.fail_on = options.fail_on.unwrap_or(config.fail_on);
+    config.fail_on_warning |= options.fail_on_warning;
+    config.fail_on_unresolved |= options.fail_on_unresolved;
+    config.max_findings = options.max_findings.unwrap_or(config.max_findings);
     if let Some(strategy) = options.intervention_strategy {
         config.intervention_strategy = strategy;
     }

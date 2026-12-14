@@ -9,6 +9,12 @@ use camino::Utf8PathBuf;
 pub struct FileManifest {
     /// Discovered Python files in deterministic path order.
     pub files: Vec<FileEntry>,
+    /// Selected Python paths, before expansion to a project-wide graph.
+    pub selected_paths: BTreeSet<Utf8PathBuf>,
+    /// Pruned paths and the reason for exclusion.
+    pub skipped: BTreeMap<Utf8PathBuf, String>,
+    /// Warnings for explicitly requested inputs that were skipped.
+    pub warnings: Vec<AnalysisWarning>,
     /// Effective first-party source roots.
     pub source_roots: Vec<Utf8PathBuf>,
     /// Effective loaded configuration.
@@ -36,6 +42,7 @@ pub struct FileEntry {
 
 /// Effective Strato configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct StratoConfig {
     /// Directory relative paths in this config resolve against.
     pub root: Utf8PathBuf,
@@ -43,6 +50,18 @@ pub struct StratoConfig {
     pub src_roots: Option<Vec<Utf8PathBuf>>,
     /// Exclude globs from `[tool.strato]`.
     pub exclude: Vec<String>,
+    /// Apply nested .gitignore files during traversal.
+    pub respect_gitignore: bool,
+    /// Optional project-relative or absolute JSON baseline, resolved to an absolute path.
+    pub baseline: Option<Utf8PathBuf>,
+    /// Minimum finding severity that counts toward the exit status.
+    pub fail_on: DiagnosticSeverity,
+    /// Return an unsuccessful status on recoverable analysis warnings.
+    pub fail_on_warning: bool,
+    /// Return an unsuccessful status if a call could not be resolved.
+    pub fail_on_unresolved: bool,
+    /// Number of qualifying findings tolerated before failing.
+    pub max_findings: usize,
     /// Additional third-party stub paths.
     pub stub_paths: Vec<Utf8PathBuf>,
     /// Python version string for later ty initialization.
@@ -59,6 +78,8 @@ pub struct StratoConfig {
     pub cache_enabled: bool,
     /// Blocking database user overrides.
     pub blocking: BlockingConfig,
+    /// Known runtime property dispatch for selected first-party callers.
+    pub property_dispatch: BTreeSet<PropertyDispatch>,
     /// Configured executor wrappers.
     pub executor_wrappers: BTreeMap<String, ExecutorWrapperConfig>,
 }
@@ -77,11 +98,30 @@ impl StratoConfig {
             intervention_strategy: InterventionStrategy::FirstPartyDeepest,
             severity: DiagnosticSeverity::Error,
             output_format: OutputFormat::Text,
-            cache_enabled: true,
+            cache_enabled: false,
+            respect_gitignore: true,
+            baseline: None,
+            fail_on: DiagnosticSeverity::Error,
+            fail_on_warning: false,
+            fail_on_unresolved: false,
+            max_findings: 0,
             blocking: BlockingConfig::default(),
+            property_dispatch: BTreeSet::new(),
             executor_wrappers: BTreeMap::new(),
         }
     }
+}
+
+/// A project-declared runtime override for a statically resolved getter.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PropertyDispatch {
+    /// Qualified function containing the property read.
+    pub caller: String,
+    /// Getter statically resolved at the read.
+    pub declared: String,
+    /// Additional concrete getter reachable in this deployment.
+    pub implementation: String,
 }
 
 /// Blocking config additions and removals.
@@ -121,6 +161,22 @@ impl BlockingDatabase {
             ("httpx._client.Client.", "httpx.Client."),
             ("sqlite3.dbapi2.", "sqlite3."),
             ("_sqlite3.", "sqlite3."),
+            ("_socket.", "socket."),
+            ("_queue.SimpleQueue.", "queue.SimpleQueue."),
+            ("_thread.LockType.", "threading.Lock."),
+            ("_thread.lock.", "threading.Lock."),
+            ("_thread.RLock.", "threading.RLock."),
+            ("threading._RLock.", "threading.RLock."),
+            ("concurrent.futures._base.", "concurrent.futures."),
+            ("_io.", "io."),
+            ("posixpath.", "os.path."),
+            ("ntpath.", "os.path."),
+            ("genericpath.", "os.path."),
+            ("posix.", "os."),
+            ("nt.", "os."),
+            ("pathlib._local.Path.", "pathlib.Path."),
+            ("pathlib.PosixPath.", "pathlib.Path."),
+            ("pathlib.WindowsPath.", "pathlib.Path."),
         ] {
             if let Some(member) = qualified_name.strip_prefix(implementation) {
                 return self
@@ -129,22 +185,17 @@ impl BlockingDatabase {
                     .map(|(name, _)| name.as_str());
             }
         }
-        let canonical = match qualified_name {
-            "_socket.socket.connect" => "socket.socket.connect",
-            "_socket.socket.recv" => "socket.socket.recv",
-            "_socket.socket.send" => "socket.socket.send",
-            "_socket.socket.accept" => "socket.socket.accept",
-            "_socket.socket.sendall" => "socket.socket.sendall",
-            "_socket.socket.recvfrom" => "socket.socket.recvfrom",
-            _ => return None,
-        };
-        self.entries.contains_key(canonical).then_some(canonical)
+        None
     }
 
     /// First-party modules that shadow library names only inherit explicit rules.
     #[must_use]
     pub fn matches_configured_target(&self, name: &str) -> bool {
         self.configured_entries.contains(name)
+            || (!self.configured_entries.is_empty()
+                && self
+                    .canonical_name(name)
+                    .is_some_and(|public| self.configured_entries.contains(public)))
             || self
                 .blocking_modules
                 .iter()
@@ -285,6 +336,13 @@ pub enum OutputFormat {
 /// Recoverable analysis warning collected without halting later phases.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnalysisWarning {
+    /// An explicitly selected path was not included in the graph.
+    SkippedInput {
+        /// Input path the user selected.
+        path: Utf8PathBuf,
+        /// Reason discovery pruned this path.
+        reason: String,
+    },
     /// A Python syntax error reported by the parser of record.
     SyntaxError {
         /// File containing the syntax error.
@@ -298,6 +356,27 @@ pub enum AnalysisWarning {
         path: Option<Utf8PathBuf>,
         /// Human-readable adapter message.
         error: String,
+    },
+    /// Missing import in a source file.
+    Import {
+        /// File containing the import.
+        path: Option<Utf8PathBuf>,
+        /// Human-readable warning message.
+        message: String,
+    },
+    /// Local definitions or sources were not included in analysis.
+    Coverage {
+        /// File referring to a skipped source or definition.
+        path: Option<Utf8PathBuf>,
+        /// Human-readable warning message.
+        message: String,
+    },
+    /// A non-fatal conflict with the configured environment or policy.
+    Configuration {
+        /// File containing the issue.
+        path: Option<Utf8PathBuf>,
+        /// Human-readable warning message.
+        message: String,
     },
     /// General recoverable analysis warning.
     General {
@@ -318,6 +397,12 @@ pub use strato_cache::{
 /// In-memory semantic facts for one analysis run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticFacts {
+    /// Python sources resolved but absent from the graph, grouped by importer.
+    pub unselected_definitions: BTreeMap<Utf8PathBuf, BTreeSet<Utf8PathBuf>>,
+    /// Byte ranges of unresolved calls by source.
+    pub unresolved_sites: BTreeMap<Utf8PathBuf, Vec<SourceLocation>>,
+    /// All missing imports, even where public API aliases support some calls.
+    pub unresolved_imports: BTreeMap<Utf8PathBuf, BTreeSet<String>>,
     /// Calls skipped because no target was proven.
     pub unresolved_calls: usize,
     /// Stub decorators are metadata, distinct from executable calls.
@@ -333,6 +418,16 @@ pub struct SemanticFacts {
 /// Semantic call fact normalized through the adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticCall {
+    /// Required parameter predicates in the enclosing function.
+    pub conditions: Vec<(String, bool)>,
+    /// Proven parameter predicates at the callee for this invocation.
+    pub bindings: Vec<(String, bool)>,
+    /// Callee parameter supplied by an unchanged caller parameter.
+    pub forwarded: Vec<(String, String)>,
+    /// Arguments explicitly set to a nonblocking sentinel such as zero.
+    pub poll_arguments: Vec<CallableParam>,
+    /// A socket receiver known to be nonblocking at this call.
+    pub nonblocking_socket: bool,
     /// Operation determined by the Python AST.
     pub kind: SemanticCallKind,
     /// Enclosing declaration qualified path, if any.

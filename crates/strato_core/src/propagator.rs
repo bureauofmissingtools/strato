@@ -1,6 +1,9 @@
 //! Phase 6 SCC-based blocking propagation.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use crate::{
     graph::{BlockingStatus, CallEdge, CallGraph, EdgeKind, NodeId},
@@ -16,6 +19,9 @@ pub struct PropagationResult {
     pub condensation_edges: Vec<CondensedEdge>,
     /// Shortest explanations for each reportable async entry and distinct blocking site.
     pub blocking_reasons: BTreeMap<NodeId, Vec<BlockingReason>>,
+    // The reporting pipeline visits explanations one at a time to avoid
+    // retaining a full cartesian product of callers and shared sinks.
+    pending: Vec<Vec<NodeId>>,
 }
 
 /// One edge in the SCC condensation DAG.
@@ -60,6 +66,40 @@ pub struct ChainLink {
 /// Propagate blocking facts over a Tarjan condensation DAG.
 #[must_use]
 pub fn propagate_blocking(graph: &mut CallGraph) -> PropagationResult {
+    let mut result = propagate_for_report(graph);
+    let entries = std::mem::take(&mut result.pending);
+    explanations(graph, &entries, None, |entry, reason| {
+        result
+            .blocking_reasons
+            .entry(entry)
+            .or_default()
+            .push(reason);
+    });
+    result
+}
+
+impl PropagationResult {
+    /// Stream the shortest reasons without retaining all of them before grouping.
+    pub(crate) fn visit_reasons(
+        &self,
+        graph: &CallGraph,
+        selected: Option<&[bool]>,
+        mut visit: impl FnMut(NodeId, &BlockingReason),
+    ) {
+        for (&node, reasons) in &self.blocking_reasons {
+            for reason in reasons {
+                visit(node, reason);
+            }
+        }
+        if !self.pending.is_empty() {
+            explanations(graph, &self.pending, selected, |entry, reason| {
+                visit(entry, &reason);
+            });
+        }
+    }
+}
+
+fn transmitting_edges(graph: &CallGraph) -> (Vec<Vec<&CallEdge>>, bool) {
     let mut filtered = false;
     let mut outgoing = vec![Vec::new(); graph.nodes().len()];
     for edge in graph.edges() {
@@ -72,7 +112,11 @@ pub fn propagate_blocking(graph: &mut CallGraph) -> PropagationResult {
             filtered = true;
         }
     }
+    (outgoing, filtered)
+}
 
+pub(crate) fn propagate_for_report(graph: &mut CallGraph) -> PropagationResult {
+    let (outgoing, filtered) = transmitting_edges(graph);
     // Tarjan emits sinks first. Only edges that transmit the effect participate
     // in cycles, so each component can be classified once in this order.
     let mut sccs = components(&outgoing);
@@ -90,7 +134,7 @@ pub fn propagate_blocking(graph: &mut CallGraph) -> PropagationResult {
     sccs.sort_unstable_by_key(|component| component[0]);
     let mut component_of = vec![0; graph.nodes().len()];
     index_components(&mut component_of, &sccs);
-    let blocking_reasons = explanations(graph, &outgoing, &sccs, &component_of, &blocking);
+    let pending = entry_groups(graph, &outgoing, &sccs, &component_of, &blocking);
     // The public graph metadata describes all calls. A protected back-edge
     // may close a structural cycle even though it transmits no effect.
     if filtered {
@@ -106,7 +150,8 @@ pub fn propagate_blocking(graph: &mut CallGraph) -> PropagationResult {
     PropagationResult {
         sccs,
         condensation_edges,
-        blocking_reasons,
+        blocking_reasons: BTreeMap::new(),
+        pending,
     }
 }
 
@@ -138,13 +183,13 @@ fn condensed_edges(graph: &CallGraph, component_of: &[usize]) -> Vec<CondensedEd
         .collect()
 }
 
-fn explanations(
+fn entry_groups(
     graph: &CallGraph,
     outgoing: &[Vec<&CallEdge>],
     components: &[Vec<NodeId>],
     component_of: &[usize],
     blocking: &[bool],
-) -> BTreeMap<NodeId, Vec<BlockingReason>> {
+) -> Vec<Vec<NodeId>> {
     let is_async = |id: NodeId| {
         let node = &graph.nodes()[id.0];
         node.is_async && node.location.is_some()
@@ -159,48 +204,151 @@ fn explanations(
         }
     }
 
-    let mut result = BTreeMap::<NodeId, Vec<BlockingReason>>::new();
-    let mut visited = vec![None; graph.nodes().len()];
-    let mut parent = vec![None; graph.nodes().len()];
-    for (index, component) in components.iter().enumerate() {
-        if nested[index] || !blocking[component[0].0] {
-            continue;
+    components
+        .iter()
+        .enumerate()
+        .filter(|(index, component)| !nested[*index] && blocking[component[0].0])
+        .map(|(_, component)| {
+            component
+                .iter()
+                .copied()
+                .filter(|id| is_async(*id))
+                .collect::<Vec<_>>()
+        })
+        .filter(|group| !group.is_empty())
+        .collect()
+}
+
+type Site = (NodeId, SourceLocation);
+type Facts<'g> = Cow<'g, [(String, bool)]>;
+
+// Reuse the literal bindings unless the callee also receives a parameter
+// unchanged. Both the incoming value and the current branch imply facts.
+fn callee_facts<'g>(edge: &'g CallEdge, incoming: &[(String, bool)]) -> Facts<'g> {
+    let mut next = Cow::Borrowed(edge.bindings.as_slice());
+    for (callee, caller) in &edge.forwarded {
+        for (name, value) in incoming.iter().chain(&edge.conditions) {
+            let key = if name == caller {
+                callee.clone()
+            } else if name.strip_suffix(" is None") == Some(caller.as_str()) {
+                format!("{callee} is None")
+            } else {
+                continue;
+            };
+            next.to_mut().push((key, *value));
         }
-        // Start together at all async members of a recursive component. A
-        // recursive call must never suppress a direct blocker in its caller.
-        let mut queue = VecDeque::new();
-        for &id in component {
-            if is_async(id) {
-                parent[id.0] = None;
-                visited[id.0] = Some(index);
-                queue.push_back(id);
+    }
+    if let Cow::Owned(facts) = &mut next {
+        facts.sort_unstable();
+        facts.dedup();
+    }
+    next
+}
+
+/// One predecessor per (callable, async intervention, parameter context).
+/// A second sync call in the same coroutine is a separate intervention.
+/// Reconverging paths beyond it still share the shortest explanation.
+struct Trace<'g> {
+    node: NodeId,
+    facts: Facts<'g>,
+    // A shorter path entirely outside the selection must not hide a
+    // longer path through a selected file that reaches the same target.
+    in_selection: bool,
+    parent: Option<(usize, &'g CallEdge)>,
+}
+
+fn explanations(
+    graph: &CallGraph,
+    entries: &[Vec<NodeId>],
+    selected: Option<&[bool]>,
+    mut visit: impl FnMut(NodeId, BlockingReason),
+) {
+    let (outgoing, _) = transmitting_edges(graph);
+    let matches = |id: NodeId| selected.is_none_or(|nodes| nodes[id.0]);
+    for group in entries {
+        let mut queue = Vec::new();
+        let mut visited = BTreeSet::new();
+        let mut reported = BTreeSet::new();
+        let mut pending: BTreeMap<(Option<Site>, usize), Vec<Trace<'_>>> = BTreeMap::new();
+        for &node in group {
+            pending.entry((None, 0)).or_default().push(Trace {
+                node,
+                facts: Facts::default(),
+                in_selection: matches(node),
+                parent: None,
+            });
+        }
+        // Process all async prefixes first (None sorts before Some). Then
+        // finish one intervention at a time, freeing its search state before
+        // starting the next. Within each intervention, order by total depth
+        // including the prefix so guard-dependent paths remain shortest.
+        let mut active = None;
+        let mut prefix_len = 0;
+        while let Some(((boundary, depth), batch)) = pending.pop_first() {
+            if active != boundary {
+                queue.truncate(prefix_len);
+                visited.clear();
+                reported.clear();
+                active = boundary;
             }
-        }
-        // One predecessor per visited node. Reconstruct a chain only for
-        // terminal calls, including separate call sites to the same blocker.
-        while let Some(node) = queue.pop_front() {
-            for &edge in &outgoing[node.0] {
-                if !blocking[edge.to.0] {
+            for trace in batch {
+                let node = trace.node;
+                if !visited.insert((node, trace.in_selection, trace.facts.clone())) {
                     continue;
                 }
-                if graph.nodes()[edge.to.0].blocking_status == BlockingStatus::KnownBlocking {
-                    let (entry, reason) = explain(graph, edge, &parent);
-                    result.entry(entry).or_default().push(reason);
-                } else if visited[edge.to.0] != Some(index) {
-                    parent[edge.to.0] = Some(edge);
-                    visited[edge.to.0] = Some(index);
-                    queue.push_back(edge.to);
+                let cursor = queue.len();
+                queue.push(trace);
+                for &edge in &outgoing[node.0] {
+                    let callee = &graph.nodes()[edge.to.0];
+                    if callee.blocking_status == BlockingStatus::Unknown
+                        || edge.conditions.iter().any(|(key, expected)| {
+                            queue[cursor]
+                                .facts
+                                .iter()
+                                .any(|(name, value)| name == key && value != expected)
+                        })
+                    {
+                        continue;
+                    }
+                    let site = (node, edge.location);
+                    let in_selection = queue[cursor].in_selection
+                        || matches(edge.to)
+                        || edge.via.is_some_and(matches);
+                    if callee.blocking_status == BlockingStatus::KnownBlocking {
+                        let terminal = edge.via.zip(edge.via_location).unwrap_or(site);
+                        if in_selection
+                            && reported.insert((boundary.unwrap_or(site), terminal, edge.to))
+                        {
+                            let (entry, reason) = explain(graph, edge, &queue, cursor);
+                            visit(entry, reason);
+                        }
+                    } else {
+                        let boundary = boundary
+                            .or_else(|| (!callee.is_async || edge.via.is_some()).then_some(site));
+                        pending
+                            .entry((boundary, depth + 1))
+                            .or_default()
+                            .push(Trace {
+                                node: edge.to,
+                                facts: callee_facts(edge, &queue[cursor].facts),
+                                in_selection,
+                                parent: Some((cursor, edge)),
+                            });
+                    }
                 }
+            }
+            if boundary.is_none() {
+                prefix_len = queue.len();
             }
         }
     }
-    result
 }
 
-fn explain(
+fn explain<'g>(
     graph: &CallGraph,
-    terminal: &CallEdge,
-    parent: &[Option<&CallEdge>],
+    terminal: &'g CallEdge,
+    queue: &[Trace<'g>],
+    mut cursor: usize,
 ) -> (NodeId, BlockingReason) {
     let mut chain_links = Vec::new();
     let mut edge = terminal;
@@ -231,9 +379,10 @@ fn explain(
             is_async: source.is_async,
             is_first_party: source.location.is_some(),
         });
-        let Some(previous) = parent[edge.from.0] else {
+        let Some((index, previous)) = queue[cursor].parent else {
             break;
         };
+        cursor = index;
         edge = previous;
     }
     chain_links.reverse();
@@ -366,6 +515,9 @@ mod tests {
 
     fn call(graph: &mut CallGraph, from: NodeId, to: NodeId, protected: bool, start: u32) {
         graph.add_edge(CallEdge {
+            conditions: Vec::new(),
+            bindings: Vec::new(),
+            forwarded: Vec::new(),
             from,
             to,
             kind: EdgeKind::DirectCall,
@@ -620,7 +772,7 @@ mod tests {
     }
 
     #[test]
-    fn reconverging_paths_do_not_multiply_diagnostics() {
+    fn reconverging_paths_only_multiply_for_distinct_async_interventions() {
         let mut graph = CallGraph::default();
         let handler = function(&mut graph, "handler", true, BlockingStatus::Unknown, 0);
         let mut prev = handler;
@@ -650,9 +802,43 @@ mod tests {
         graph.finish_edges();
         let result = propagate_blocking(&mut graph);
         let reasons = &result.blocking_reasons[&handler];
-        assert_eq!(reasons.len(), 1);
-        assert_eq!(reasons[0].chain_links.len(), 31);
-        assert_eq!(reasons[0].chain_links[0].call_site_location, Some(loc(3)));
+        assert_eq!(reasons.len(), 3);
+        let by_site = reasons
+            .iter()
+            .map(|reason| {
+                (
+                    reason.chain_links[0].call_site_location.unwrap().start,
+                    reason.chain_links.len(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(by_site, BTreeMap::from([(1, 32), (3, 31), (4, 31)]));
+    }
+
+    #[test]
+    fn streaming_reports_visit_each_intervention_without_storing_the_product() {
+        let mut graph = CallGraph::default();
+        let outer = function(&mut graph, "outer", true, BlockingStatus::Unknown, 0);
+        let inner = function(&mut graph, "inner", true, BlockingStatus::Unknown, 1);
+        let helper = function(&mut graph, "helper", false, BlockingStatus::Unknown, 2);
+        let sleep = external(&mut graph, "time.sleep", BlockingStatus::KnownBlocking);
+        call(&mut graph, outer, inner, false, 3);
+        for i in 0..100 {
+            call(&mut graph, inner, helper, false, 10 + i);
+            call(&mut graph, helper, sleep, false, 110 + i);
+        }
+        graph.finish_edges();
+        let result = super::propagate_for_report(&mut graph);
+        assert!(result.blocking_reasons.is_empty());
+        let mut counts = BTreeMap::new();
+        result.visit_reasons(&graph, None, |entry, reason| {
+            assert_eq!(entry, outer);
+            assert_eq!(reason.chain_links.len(), 3);
+            let intervention = reason.chain_links[1].call_site_location.unwrap();
+            *counts.entry(intervention).or_insert(0) += 1;
+        });
+        assert_eq!(counts.len(), 100);
+        assert!(counts.values().all(|&n| n == 100));
     }
 
     #[test]

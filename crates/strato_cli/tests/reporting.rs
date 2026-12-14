@@ -33,10 +33,10 @@ add = [{name = "time.sleep", category = "sleep", help = "Use our scheduled timer
 #[test]
 fn syntax_warnings_are_visible_and_external_symbols_have_no_fake_locations() {
     let invalid = "def broken(:\n";
-    let text = run(invalid, "", "text", 0);
+    let text = run(invalid, "", "text", 3);
     assert!(text.contains("Syntax error:"));
     assert!(!text.contains("No blocking issues found"));
-    let sarif: Value = serde_json::from_str(&run(invalid, "", "sarif", 0)).unwrap();
+    let sarif: Value = serde_json::from_str(&run(invalid, "", "sarif", 3)).unwrap();
     let notifications = &sarif["runs"][0]["invocations"][0]["toolExecutionNotifications"];
     assert_eq!(notifications[0]["level"], "warning");
     assert_eq!(

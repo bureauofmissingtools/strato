@@ -73,6 +73,11 @@ fn call(
     start: u32,
 ) -> SemanticCall {
     SemanticCall {
+        conditions: vec![],
+        bindings: vec![],
+        forwarded: vec![],
+        poll_arguments: vec![],
+        nonblocking_socket: false,
         enclosing_qualified_name: Some(enclosing.to_string()),
         expression: expression.to_string(),
         target,
@@ -90,6 +95,9 @@ fn call(
 fn semantic_facts(path: &Utf8PathBuf, calls: Vec<SemanticCall>) -> SemanticFacts {
     SemanticFacts {
         unresolved_calls: 0,
+        unselected_definitions: BTreeMap::new(),
+        unresolved_sites: BTreeMap::new(),
+        unresolved_imports: BTreeMap::new(),
         stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(path.clone(), calls)]),
@@ -101,7 +109,7 @@ fn semantic_facts(path: &Utf8PathBuf, calls: Vec<SemanticCall>) -> SemanticFacts
 fn blocking_database_contains_documented_builtins_and_aliases() {
     let database = effective_database(&BlockingConfig::default());
 
-    assert_eq!(database.entries.len(), 99);
+    assert_eq!(database.entries.len(), 254);
     assert_eq!(
         database.entries["requests.get"].category,
         BlockingCategory::NetworkIo
@@ -110,10 +118,18 @@ fn blocking_database_contains_documented_builtins_and_aliases() {
         database.entries["builtins.input"].category,
         BlockingCategory::UserInput
     );
-    assert_eq!(
-        database.canonical_name("_socket.socket.connect"),
-        Some("socket.socket.connect")
-    );
+    for (implementation, public) in [
+        ("_socket.socket.connect", "socket.socket.connect"),
+        ("_io.BufferedReader.read", "io.BufferedReader.read"),
+        ("_thread.LockType.acquire", "threading.Lock.acquire"),
+        ("genericpath.exists", "os.path.exists"),
+        (
+            "concurrent.futures._base.Future.result",
+            "concurrent.futures.Future.result",
+        ),
+    ] {
+        assert_eq!(database.canonical_name(implementation), Some(public));
+    }
 }
 
 #[test]

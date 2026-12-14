@@ -103,6 +103,12 @@ pub struct CallEdge {
     pub via_location: Option<SourceLocation>,
     /// True for synthetic executor-protected callable-argument edges.
     pub protected: bool,
+    /// Predicates of the caller required for the edge to execute.
+    pub conditions: Vec<(String, bool)>,
+    /// Parameter facts passed to the target by this call.
+    pub bindings: Vec<(String, bool)>,
+    /// Callee parameter supplied by an unchanged caller parameter.
+    pub forwarded: Vec<(String, String)>,
 }
 
 /// Deterministic call graph.

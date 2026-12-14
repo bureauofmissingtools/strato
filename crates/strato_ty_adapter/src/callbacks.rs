@@ -27,6 +27,7 @@ pub(super) enum Use {
     Value,
     Await,
     Iterate,
+    Context,
 }
 
 pub(super) fn execution(function: &StmtFunctionDef, model: &SemanticModel<'_>) -> Use {
@@ -121,14 +122,15 @@ impl Invocations<'_, '_> {
             && let Some(kw) = self.call.arguments.find_keyword(name)
         {
             (CallableParam::Keyword(name.to_owned()), &kw.value)
-        } else if index < params.posonlyargs.len() + params.args.len() {
-            let pos = index.checked_sub(usize::from(self.method))?;
-            (
-                CallableParam::Position(pos as u64),
-                self.call.arguments.find_positional(pos)?,
-            )
+        } else if index < params.posonlyargs.len() + params.args.len()
+            && let Some(pos) = index.checked_sub(usize::from(self.method))
+            && let Some(actual) = self.call.arguments.find_positional(pos)
+        {
+            (CallableParam::Position(pos as u64), actual)
         } else {
-            return None;
+            // Missing actuals can bind a callable default resolved in the
+            // callee's defining scope. The caller records only proven defaults.
+            return Some(CallableParam::Keyword(name.to_string()));
         };
         // A forwarded callback can itself produce suspended work.
         let db = self.caller.db();

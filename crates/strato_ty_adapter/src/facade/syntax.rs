@@ -32,6 +32,17 @@ impl<'s> SyntaxCollector<'s> {
     pub(super) fn finish(mut self, file: &FileInfo) -> AdapterFileSyntax {
         self.functions
             .sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name));
+        // Module bodies execute once, on their first import. Represent
+        // that execution separately from each function they define.
+        if !self.is_stub && (!self.imports.is_empty() || !self.call_sites.is_empty()) {
+            self.functions.push(AdapterFunctionSyntax {
+                name: "<module>".into(),
+                qualified_name: "<module>".into(),
+                is_async: false,
+                decorators: vec![],
+                location: SourceLocation { start: 0, end: 0 },
+            });
+        }
         self.classes
             .sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name));
         AdapterFileSyntax {

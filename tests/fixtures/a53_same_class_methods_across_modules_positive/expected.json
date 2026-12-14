@@ -6,10 +6,10 @@
     "warnings"
   ],
   "output": {
-    "version": "1.0",
+    "version": "1.1",
     "diagnostics": [
       {
-        "code": "STRATO002",
+        "code": "STRATO001",
         "severity": "error",
         "primary_location": {
           "file": "async_client.py",
