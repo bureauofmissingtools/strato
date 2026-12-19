@@ -140,6 +140,8 @@ pub struct BlockingConfig {
 pub struct BlockingDatabase {
     /// User-supplied rules may also match first-party definitions.
     pub configured_entries: BTreeSet<String>,
+    /// Implementation prefixes mapped to public names by the library catalog.
+    pub aliases: BTreeMap<String, String>,
     /// Blocking entries by qualified name.
     pub entries: BTreeMap<String, BlockingEntry>,
     /// Blocking module prefixes.
@@ -154,11 +156,17 @@ impl BlockingDatabase {
             return Some(qualified_name);
         }
         // Public API aliases of definitions in library implementation modules.
+        for (i, _) in qualified_name.rmatch_indices('.') {
+            let owner = &qualified_name[..i];
+            if let Some(public) = self.aliases.get(owner) {
+                let suffix = &qualified_name[owner.len()..];
+                return self
+                    .entries
+                    .get_key_value(&format!("{public}{suffix}"))
+                    .map(|(name, _)| name.as_str());
+            }
+        }
         for (implementation, public) in [
-            ("requests.sessions.Session.", "requests.Session."),
-            ("requests.api.", "requests."),
-            ("httpx._api.", "httpx."),
-            ("httpx._client.Client.", "httpx.Client."),
             ("sqlite3.dbapi2.", "sqlite3."),
             ("_sqlite3.", "sqlite3."),
             ("_socket.", "socket."),
@@ -232,7 +240,10 @@ pub struct BlockingEntry {
 }
 
 /// Blocking categories from the documented schema.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize,
+)]
+#[serde(rename_all = "kebab-case")]
 pub enum BlockingCategory {
     /// Sleep APIs.
     Sleep,
@@ -376,6 +387,11 @@ pub enum AnalysisWarning {
         /// File containing the issue.
         path: Option<Utf8PathBuf>,
         /// Human-readable warning message.
+        message: String,
+    },
+    /// Advisory about the coverage of installed library versions.
+    LibraryOverride {
+        /// Explanation and any applicable update instructions.
         message: String,
     },
     /// General recoverable analysis warning.

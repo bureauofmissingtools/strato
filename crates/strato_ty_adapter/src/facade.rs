@@ -65,6 +65,7 @@ pub enum FacadeError {
 #[derive(Clone, Debug)]
 pub struct StratoTyFacade {
     project: StratoProject,
+    self_returning: BTreeSet<String>,
 }
 
 /// Compatibility alias for the original adapter name.
@@ -74,13 +75,40 @@ impl StratoTyFacade {
     /// Creates a facade around a ty-backed Strato project handle.
     #[must_use]
     pub const fn new(project: StratoProject) -> Self {
-        Self { project }
+        Self {
+            project,
+            self_returning: BTreeSet::new(),
+        }
+    }
+
+    /// Replace the known self-returning context managers for one import root.
+    pub fn set_context_managers(&mut self, module: &str, classes: &[String]) {
+        self.self_returning
+            .retain(|name| name.split('.').next() != Some(module));
+        self.self_returning.extend(classes.iter().cloned());
     }
 
     /// Returns the project handle currently owned by this facade.
     #[must_use]
     pub const fn project(&self) -> &StratoProject {
         &self.project
+    }
+
+    /// Installed distribution roots from the same environment ty used for imports.
+    pub fn site_packages(&self) -> FacadeResult<Vec<camino::Utf8PathBuf>> {
+        use ty_module_resolver::{ModuleResolveMode, search_paths};
+        use ty_project::Db as _;
+        recover(|| {
+            let db = self.project.db();
+            let env = db.project().program(db).resolver_environment(db);
+            search_paths(db, env, ModuleResolveMode::Typing)
+                .filter(|p| p.is_site_packages())
+                .filter_map(|p| {
+                    p.as_system_path()
+                        .map(|path| path.as_utf8_path().to_owned())
+                })
+                .collect()
+        })
     }
 
     /// Returns deterministic file metadata for all project Python files.
@@ -390,7 +418,7 @@ impl StratoTyFacade {
         }
         if expr.is_attribute_expr()
             && let Some(alias) = imported_symbol(model, expr, true)
-                .or_else(|| crate::instance::instance_alias(model, expr))
+                .or_else(|| crate::instance::instance_alias(model, expr, &self.self_returning))
         {
             if let ResolvedTarget::ExternalQualifiedNames(names) = &mut resolved {
                 names.insert(alias);

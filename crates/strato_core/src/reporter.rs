@@ -187,6 +187,8 @@ pub enum WarningKind {
     Coverage,
     /// Non-fatal configuration mismatch.
     Configuration,
+    /// Advisory only, independent of the analysis warning gate.
+    LibraryOverride,
     /// Other recoverable warning.
     General,
 }
@@ -917,6 +919,11 @@ fn help_text(code: ErrorCode, root_name: &str, database: &BlockingDatabase) -> S
 
 fn report_warning(warning: &AnalysisWarning, project_root: &Utf8Path) -> ReportWarning {
     match warning {
+        AnalysisWarning::LibraryOverride { message } => ReportWarning {
+            kind: WarningKind::LibraryOverride,
+            file: None,
+            message: message.clone(),
+        },
         AnalysisWarning::SkippedInput { path, reason } => ReportWarning {
             kind: WarningKind::Coverage,
             message: format!("Skipped input: {reason}"),
@@ -1158,6 +1165,7 @@ mod tests {
 
     fn database() -> BlockingDatabase {
         BlockingDatabase {
+            aliases: BTreeMap::new(),
             entries: BTreeMap::from([(
                 "time.sleep".to_string(),
                 BlockingEntry {

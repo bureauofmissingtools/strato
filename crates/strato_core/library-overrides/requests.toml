@@ -1,0 +1,18 @@
+module = "requests"
+
+[base]
+self_returning_context_managers = ["requests.Session", "requests.sessions.Session"]
+
+[base.aliases]
+"requests.sessions.Session" = "requests.Session"
+"requests.api" = "requests"
+[[base.blocking]]
+owner = "requests"
+members = ["delete", "get", "head", "options", "patch", "post", "put", "request"]
+category = "network-io"
+help = "Use aiohttp or httpx.AsyncClient"
+[[base.blocking]]
+owner = "requests.Session"
+members = ["delete", "get", "head", "options", "patch", "post", "put", "request", "send"]
+category = "network-io"
+help = "Use aiohttp.ClientSession"

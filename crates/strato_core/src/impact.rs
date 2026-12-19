@@ -395,7 +395,7 @@ fn analyze(run: AnalysisRun<'_>, fixes: &[String]) -> Result<ImpactOutput, Analy
     coverage.waived = search.filter.waived;
     coverage.baselined = search.filter.baselined;
     coverage.findings = baseline.summary.findings;
-    let exit_code = coverage.evaluate_policy(config, warnings.len(), false);
+    let exit_code = coverage.evaluate_policy(config, &warnings, false);
     let plan = baseline.plan(&mut search, fixes)?;
     let helpers = baseline.ranking(&mut search);
     Ok(ImpactOutput {

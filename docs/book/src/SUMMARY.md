@@ -14,6 +14,7 @@
 - [Read diagnostics](error-reporting-diagnostics.md)
 - [Prioritize blocking fixes](impact.md)
 - [Configure a project](appendix-d-configuration-schema.md)
+- [Library overrides](library-overrides.md)
 - [Annotations and stubs](blocking-function-database-annotations.md)
 - [Executor wrappers](escape-hatches-executor-wrappers.md)
 - [Waivers and baselines](suppressions.md)

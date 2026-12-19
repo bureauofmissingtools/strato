@@ -145,7 +145,15 @@ fn coverage(out: &mut impl Write, report: &ImpactOutput) -> io::Result<()> {
             out,
             "Results may be incomplete. Use --output json for coverage details."
         )?;
-        for warning in report.warnings.iter().take(3) {
+        let advisory = |w: &&strato_core::reporter::ReportWarning| {
+            w.kind == strato_core::reporter::WarningKind::LibraryOverride
+        };
+        for warning in report
+            .warnings
+            .iter()
+            .filter(advisory)
+            .chain(report.warnings.iter().filter(|w| !advisory(w)).take(3))
+        {
             write!(out, "warning: ")?;
             if let Some(file) = &warning.file {
                 write!(out, "{file}: ")?;

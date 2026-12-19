@@ -54,6 +54,7 @@ jobs:
           strato --version
           python tests/test_annotations.py
           python scripts/wheel_smoke.py
+          python -c "import subprocess, pathlib; pathlib.Path('dist/overrides.json').write_bytes(subprocess.check_output(['strato', 'overrides']))"
       - name: Run the quickstart against the local wheel
         run: |
           python -m pip install uv==0.14.0
@@ -67,7 +68,9 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: wheels-${{ matrix.os }}
-          path: dist/*.whl
+          path: |
+            dist/*.whl
+            dist/overrides.json
           if-no-files-found: error
       - name: Check runtime behavior and pinned package sources
         if: runner.os == 'Linux'

@@ -94,7 +94,7 @@ Custom blocking functions with `name`, `help` and `category` fields.
 
 **`remove`** (`list[str]`, default `[]`)
 
-Remove built-in entries by qualified name.
+Remove built-in entries by qualified name. [Version-specific rules](./library-overrides.md) can be removed even when the matching version is absent.
 
 **`blocking_modules`** (`list[str]`, default `[]`)
 

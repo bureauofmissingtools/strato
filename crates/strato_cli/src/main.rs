@@ -17,6 +17,17 @@ fn main() {
 
 fn run(cli: Cli) -> i32 {
     match cli.command {
+        Command::Overrides {
+            distribution,
+            profile,
+            version,
+            python_version,
+        } => inspect_catalog(
+            distribution.as_deref(),
+            version.as_deref(),
+            &python_version,
+            profile.as_deref(),
+        ),
         Command::Impact {
             project,
             fixes,
@@ -88,6 +99,29 @@ fn run(cli: Cli) -> i32 {
             }
         }
     }
+}
+
+fn inspect_catalog(
+    distribution: Option<&str>,
+    version: Option<&str>,
+    python: &str,
+    profile: Option<&str>,
+) -> i32 {
+    let catalog = match strato_core::overrides::inspect(distribution, version, python) {
+        Ok(catalog) => catalog,
+        Err(error) => return handle_error(error.into()),
+    };
+    if let Some(name) = profile {
+        let Some(snippet) = catalog["release"]["profiles"][name].as_str() else {
+            eprintln!("No reviewed profile '{name}' for this distribution, version and target");
+            return 2;
+        };
+        return write_output(0, |out| writeln!(out, "{}", snippet.trim_end()));
+    }
+    write_output(0, |out| {
+        serde_json::to_writer_pretty(&mut *out, &catalog)?;
+        writeln!(out)
+    })
 }
 
 fn write_output(

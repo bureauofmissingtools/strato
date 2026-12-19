@@ -6,7 +6,12 @@ use crate::types::{BlockingCategory, BlockingConfig, BlockingDatabase, BlockingE
 #[must_use]
 pub fn effective_database(config: &BlockingConfig) -> BlockingDatabase {
     let mut database = builtins();
+    crate::overrides::apply_base(&mut database);
+    apply_config(&mut database, config);
+    database
+}
 
+pub(crate) fn apply_config(database: &mut BlockingDatabase, config: &BlockingConfig) {
     for removed in &config.remove {
         database.entries.remove(removed);
     }
@@ -17,8 +22,6 @@ pub fn effective_database(config: &BlockingConfig) -> BlockingDatabase {
     database
         .blocking_modules
         .extend(config.blocking_modules.iter().cloned());
-
-    database
 }
 
 fn builtins() -> BlockingDatabase {
@@ -40,18 +43,6 @@ fn builtins() -> BlockingDatabase {
 // Group by public owner, remediation and category. Each member still has an
 // independent canonical name for lookup, user overrides and diagnostics.
 const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
-    (
-        "psycopg2",
-        "connect",
-        "Use asyncpg",
-        BlockingCategory::DatabaseIo,
-    ),
-    (
-        "pymysql",
-        "connect",
-        "Use aiomysql",
-        BlockingCategory::DatabaseIo,
-    ),
     (
         "sqlite3",
         "connect",
@@ -201,30 +192,6 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
         "http.client.HTTPSConnection",
         "connect getresponse request",
         "Use aiohttp",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx",
-        "delete get head options patch post put request",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "httpx.Client",
-        "delete get head options patch post put request send",
-        "Use httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests",
-        "delete get head options patch post put request",
-        "Use aiohttp or httpx.AsyncClient",
-        BlockingCategory::NetworkIo,
-    ),
-    (
-        "requests.Session",
-        "delete get head options patch post put request send",
-        "Use aiohttp.ClientSession",
         BlockingCategory::NetworkIo,
     ),
     (

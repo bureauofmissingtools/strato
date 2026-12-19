@@ -584,7 +584,7 @@ fn parse_blocking(table: &toml::Table) -> Result<BlockingConfig, DiscoverError> 
     if !config.remove.is_empty() {
         let builtins = effective_database(&BlockingConfig::default());
         for removed in &config.remove {
-            if !builtins.entries.contains_key(removed) {
+            if !builtins.entries.contains_key(removed) && !crate::overrides::known_entry(removed) {
                 return config_error(&format!("Unknown built-in '{removed}' in blocking.remove"));
             }
         }
@@ -604,7 +604,7 @@ fn parse_blocking(table: &toml::Table) -> Result<BlockingConfig, DiscoverError> 
     Ok(config)
 }
 
-fn parse_dispatch(value: &Value) -> Result<BTreeSet<PropertyDispatch>, DiscoverError> {
+pub(crate) fn parse_dispatch(value: &Value) -> Result<BTreeSet<PropertyDispatch>, DiscoverError> {
     let rules: Vec<PropertyDispatch> =
         value
             .clone()
@@ -708,7 +708,7 @@ fn identifier(name: &str) -> bool {
         && chars.all(unicode_ident::is_xid_continue)
 }
 
-fn dotted_name(name: &str) -> bool {
+pub(crate) fn dotted_name(name: &str) -> bool {
     name.split('.').all(identifier)
 }
 

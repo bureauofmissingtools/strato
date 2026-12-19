@@ -93,6 +93,7 @@ fn externals(names: &[&str]) -> SemanticTarget {
 
 fn database() -> BlockingDatabase {
     BlockingDatabase {
+        aliases: BTreeMap::new(),
         configured_entries: BTreeSet::new(),
         entries: BTreeMap::from([(
             "time.sleep".to_string(),

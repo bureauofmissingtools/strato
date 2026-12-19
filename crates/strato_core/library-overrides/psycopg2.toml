@@ -1,0 +1,7 @@
+module = "psycopg2"
+
+[[base.blocking]]
+owner = "psycopg2"
+members = ["connect"]
+category = "database-io"
+help = "Use asyncpg"

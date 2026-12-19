@@ -162,6 +162,20 @@ def check(binary, root):
     assert [d["primary_location"]["line"] for d in wrapped["diagnostics"]] == [7]
     small, dispatch, large = blocks("appendix-d-configuration-schema.md", "toml")
     assert dispatch.strip() == "{{#include ../../../scripts/aiohttp-file-payload.toml}}"
+    inspect, profile_command = blocks("library-overrides.md", "bash")
+
+    def catalog(command):
+        tool, verb, *flags = command.split()
+        assert (tool, verb) == ("strato", "overrides")
+        return subprocess.check_output([binary, verb, *flags], cwd=root, text=True)
+
+    full, library, selected = [
+        json.loads(catalog(line)) for line in inspect.splitlines()
+    ]
+    assert full["libraries"]["aiohttp"] == library["library"]
+    assert selected["supported"] and selected["python"] == "3.12"
+    model = (ROOT / "scripts/aiohttp-file-payload.toml").read_text(encoding="utf-8")
+    assert tomllib.loads(catalog(profile_command)) == tomllib.loads(model)
     files = {
         "pyproject.toml": large,
         "src/main.py": "",

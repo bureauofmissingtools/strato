@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import venv
 from importlib.metadata import version
 from pathlib import Path
 
@@ -64,3 +65,29 @@ with tempfile.TemporaryDirectory() as tmp:
     assert plan["plan"][0]["remaining"] == 0
     helper.write_text("def load(): pass\n", encoding="utf-8")
     assert not check(root, ".", 0)["diagnostics"]
+
+    # Read the catalog from the installed binary, including under isolated uvx.
+    catalog = json.loads(subprocess.check_output([*command, "overrides"], cwd=root))
+    assert catalog["strato"] == version("strato")
+    assert "aiohttp" in catalog["libraries"]
+    # Exercise the resolver's actual environment discovery on each platform.
+    env = root / ".venv"
+    venv.create(env, with_pip=False)
+    site = next(
+        env.glob(
+            "Lib/site-packages" if os.name == "nt" else "lib/python*/site-packages"
+        )
+    )
+    info = site / "aiohttp-3.14.5.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Name: aiohttp\nVersion: 3.14.5\n", encoding="utf-8")
+    (root / "app.py").write_text(
+        "from aiohttp import CookieJar\nasync def run(): CookieJar().save('jar')\n",
+        encoding="utf-8",
+    )
+    os.environ["VIRTUAL_ENV"] = str(env)
+    report = check(root, ".", 1)
+    decision = report["coverage"]["library_overrides"]["aiohttp"]
+    assert decision["status"] == "matched"
+    assert decision["revision"] == catalog["revision"]
+    assert report["coverage"]["findings"] == 1

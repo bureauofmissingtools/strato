@@ -29,7 +29,9 @@ The CLI emits one object with `version` (currently the string `"1.1"`), `diagnos
 
 ### Warnings and coverage
 
-A warning has `kind`, `message` and an optional `file`. Kinds are `syntax`, `adapter`, `import`, `coverage`, `configuration` and `general`.
+A warning has `kind`, `message` and an optional `file`. Kinds are `syntax`, `adapter`, `import`, `coverage`, `configuration`, `general` and `library_override`. The last kind counts toward `warning_count` and appears in SARIF notifications, but never trips the warning gate.
+
+When versioned libraries are detected, `coverage.library_overrides` maps each distribution name to `revision`, `versions`, `platform` and `status` (`matched`, `unsupported`, `ambiguous` or `invalid_metadata`). A match describes the selected [library rules](./library-overrides.md) before project settings.
 
 - `python_version` and `source_roots` describe the analysis environment. `property_dispatch` appears only for active rules.
 - `selected_files` records the request after selection. `analyzed_files` and `failed_files` can include surrounding project sources. `source_files` counts attempts. `stub_files` tracks declarations separately.

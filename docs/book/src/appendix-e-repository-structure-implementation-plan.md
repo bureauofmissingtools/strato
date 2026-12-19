@@ -21,11 +21,18 @@ python scripts/pipeline_probes.py target/debug/strato
 
 For performance work, [measure the release binary](./validation.md).
 
+## Update library rules
+
+1. Open [the catalog directory](https://github.com/tasercake/strato/tree/main/crates/strato_core/library-overrides). Edit the normalized distribution's TOML file, or add one. Cargo includes every TOML file in that directory. Set `module` to the import root. Keep only version-independent behavior under `base`.
+2. Check the installed source and record the relevant function and reason in `evidence`. Add the exact version to an existing `versions` list only if every rule still holds. Otherwise add a new `[[release]]`. Optional `python` and `platforms` arrays restrict selection to specific minors and platform identifiers such as `3.12` and `linux`. An omitted or empty list covers all targets. Overlapping selectors fail validation.
+3. Follow the [HTTPX example](https://github.com/tasercake/strato/blob/main/crates/strato_core/library-overrides/httpx.toml) for `rules.blocking` and `rules.aliases`. Use `rules.remove` for general entries that no longer apply. Set `rules.self_returning_context_managers` to replace the list of classes whose `__enter__` returns the same instance. An empty list clears that assumption. Keep deployment-dependent getter mappings in explicit `profiles` with their preconditions.
+4. Test the affected call, a safe case and a neighboring unsupported version in the [CLI regression tests](https://github.com/tasercake/strato/blob/main/crates/strato_cli/tests/overrides.rs). Run the workspace checks above and inspect the result with [`strato overrides`](./library-overrides.md#inspect-a-release). Update the [reviewed corpus](./validation.md#reviewed-asyncio-examples) if applicable.
+
 ## Publishing wheels
 
 [Build and install the wheel](./installation.md#python-installation) in a clean environment. Run `python scripts/wheel_smoke.py` and, with uv installed, `python scripts/wheel_smoke.py --uvx`. The second command resolves the wheel from `dist` with public indexes disabled.
 
-A successful push to `main` publishes a GitHub release containing the tested Linux, macOS and Windows wheels and a hash-checked index. [Publish to PyPI](https://github.com/tasercake/strato/actions/workflows/publish.yml) uses those same wheels and the `pypi` environment. PyPI receives each package version once. To ship a new version, bump `workspace.package.version` in `Cargo.toml` and refresh `Cargo.lock` and `uv.lock`. Use a three-part version such as `0.1.1`.
+A successful push to `main` publishes a GitHub release containing the tested Linux, macOS and Windows wheels and a hash-checked index. Release assembly checks that all three binaries report identical library catalogs and attaches `overrides.json`. [Publish to PyPI](https://github.com/tasercake/strato/actions/workflows/publish.yml) uses those same wheels and the `pypi` environment. PyPI receives each package version once. To ship a new version, bump `workspace.package.version` in `Cargo.toml` and refresh `Cargo.lock` and `uv.lock`. Use a three-part version such as `0.1.1`.
 
 If an upload is interrupted, retry the original publishing run to keep the artifacts identical. If a released build is broken, pin a known working version, yank the affected release on PyPI and publish a new patch version.
 

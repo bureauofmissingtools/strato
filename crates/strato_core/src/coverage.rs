@@ -48,6 +48,9 @@ pub struct Coverage {
     /// Explicit runtime dispatch assumptions applied to the graph.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub property_dispatch: BTreeSet<crate::types::PropertyDispatch>,
+    /// Installed distributions with version-specific rules in this build.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub library_overrides: BTreeMap<String, crate::overrides::Selection>,
     /// Number of recoverable warnings.
     pub warning_count: usize,
     /// Number of intervention records removed by inline waivers.
@@ -169,22 +172,24 @@ impl Coverage {
             .iter()
             .map(|d| 1 + d.additional_paths.map_or(0, std::num::NonZeroUsize::get))
             .sum();
-        self.evaluate_policy(config, report.warnings.len(), !writing)
+        self.evaluate_policy(config, &report.warnings, !writing)
     }
 
     pub(crate) fn evaluate_policy(
         &mut self,
         config: &StratoConfig,
-        warnings: usize,
+        warnings: &[crate::reporter::ReportWarning],
         gate_findings: bool,
     ) -> i32 {
-        self.warning_count = warnings;
+        self.warning_count = warnings.len();
+        let has_warnings = warnings
+            .iter()
+            .any(|w| w.kind != crate::reporter::WarningKind::LibraryOverride);
         if self.analyzed_files.is_disjoint(&self.selected_files) {
             self.policy_failures.push("no_analyzable_sources");
             return 3;
         }
-        if config.fail_on_warning && (self.warning_count > 0 || !self.unresolved_imports.is_empty())
-        {
+        if config.fail_on_warning && (has_warnings || !self.unresolved_imports.is_empty()) {
             self.policy_failures.push("analysis_warnings");
         }
         if config.fail_on_unresolved && self.unresolved_calls > 0 {

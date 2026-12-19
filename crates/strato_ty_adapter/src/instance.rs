@@ -11,7 +11,11 @@ use ty_python_semantic::{
 
 use crate::facade::imported_symbol;
 
-pub(crate) fn instance_alias(model: &SemanticModel<'_>, expr: &Expr) -> Option<String> {
+pub(crate) fn instance_alias(
+    model: &SemanticModel<'_>,
+    expr: &Expr,
+    self_returning: &std::collections::BTreeSet<String>,
+) -> Option<String> {
     let Expr::Attribute(attr) = expr else {
         return None;
     };
@@ -74,13 +78,7 @@ pub(crate) fn instance_alias(model: &SemanticModel<'_>, expr: &Expr) -> Option<S
             };
             let class = imported_symbol(model, &call.func, false)?;
             // Only infer the constructed type for known self-returning context managers.
-            if !matches!(
-                class.as_str(),
-                "requests.Session"
-                    | "requests.sessions.Session"
-                    | "httpx.Client"
-                    | "httpx._client.Client"
-            ) {
+            if !self_returning.contains(&class) {
                 return None;
             }
             class

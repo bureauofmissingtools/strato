@@ -70,7 +70,8 @@ fn parse_project_inner(
         &manifest.config.stub_paths,
         &manifest.config.python_version,
     )?;
-    let facade = StratoTyFacade::new(project);
+    let mut facade = StratoTyFacade::new(project);
+    crate::overrides::configure_base_context_managers(&mut facade);
     let cache = storage
         .map(|store| SyntaxCache::open(store, manifest))
         .transpose()?;

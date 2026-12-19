@@ -29,6 +29,7 @@ strato check [PATHS...] [OPTIONS]
 | `--no-cache` | Skip reading and populating the syntax cache. |
 | `--clear-cache` | Clear Strato-owned cache artifacts before analysis. |
 | `--first-party MODULES` | Restrict first-party analysis to comma-separated dotted module prefixes. |
+| `--site-packages DIR` | Supply [installed library metadata](./library-overrides.md#how-selection-works). Repeat to combine directories. |
 | `--python-version VER` | Target Python 3.7 through 3.15. Defaults to the lowest compatible minor in `project.requires-python`, falling back to 3.9. |
 | `--all-paths` | Expand grouped findings to show each selected async entry path. |
 | `-q`, `--quiet` | Suppress progress, summaries and clean text output. Preserve diagnostics, warnings and machine-readable output. |
@@ -37,6 +38,8 @@ strato check [PATHS...] [OPTIONS]
 The CLI defaults to the current directory. Use `strato --version` to inspect the installed binary and `strato check --help` for the full option list.
 
 In text, JSON and SARIF, the CLI groups paths with the same diagnostic code, primary site, terminal site and root cause. The report shows a representative shortest chain and counts other paths. Two different terminal calls within the same getter remain separate. Use `--all-paths` to inspect the other async callers. Each caller still uses shortest paths to distinct terminal calls. Strato does not enumerate every possible route through cycles.
+
+Use [`strato overrides`](./library-overrides.md#inspect-a-release) to inspect the installed library catalog. Version coverage advisories never fail a gate.
 
 ## Impact options
 

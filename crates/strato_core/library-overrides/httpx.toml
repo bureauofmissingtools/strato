@@ -1,0 +1,29 @@
+module = "httpx"
+
+[base]
+self_returning_context_managers = ["httpx.Client", "httpx._client.Client"]
+
+[base.aliases]
+"httpx._api" = "httpx"
+"httpx._client.Client" = "httpx.Client"
+[[base.blocking]]
+owner = "httpx"
+members = ["delete", "get", "head", "options", "patch", "post", "put", "request"]
+category = "network-io"
+help = "Use httpx.AsyncClient"
+[[base.blocking]]
+owner = "httpx.Client"
+members = ["delete", "get", "head", "options", "patch", "post", "put", "request", "send"]
+category = "network-io"
+help = "Use httpx.AsyncClient"
+
+[[release]]
+versions = ["0.28.1"]
+evidence = "httpx/_auth.py, NetRCAuth.__init__ immediately reads the file via netrc.netrc."
+[release.rules.aliases]
+"httpx._auth" = "httpx"
+[[release.rules.blocking]]
+owner = "httpx"
+members = ["NetRCAuth"]
+category = "file-io"
+help = "Load netrc credentials outside the event loop or offload NetRCAuth construction"

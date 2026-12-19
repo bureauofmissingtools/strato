@@ -21,6 +21,19 @@ pub(crate) struct Cli {
 /// Supported top-level commands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Print the bundled library catalog or check an installed version (JSON).
+    Overrides {
+        /// Python distribution name.
+        distribution: Option<String>,
+        /// Exact installed version.
+        version: Option<String>,
+        /// Print a conditional TOML recipe for an exact version instead of JSON.
+        #[arg(long, requires = "version")]
+        profile: Option<String>,
+        /// Python target for checking a version.
+        #[arg(long, default_value = "3.9")]
+        python_version: String,
+    },
     /// Analyze Python files under a path.
     Check {
         #[command(flatten)]
@@ -109,6 +122,9 @@ pub(crate) struct Project {
     /// Limit first-party source analysis to these dotted module prefixes.
     #[arg(long, value_name = "MODULES", value_delimiter = ',')]
     first_party: Vec<String>,
+    /// Read installed versions from this metadata directory instead of auto-discovery (repeatable).
+    #[arg(long, value_name = "DIR")]
+    site_packages: Vec<PathBuf>,
     /// Override Python version.
     #[arg(long, value_name = "VER")]
     python_version: Option<String>,
@@ -128,6 +144,7 @@ impl Project {
             fail_on_unresolved: self.fail_on_unresolved || self.strict,
             clear_cache: self.clear_cache,
             first_party_modules: (!self.first_party.is_empty()).then_some(self.first_party),
+            site_packages: self.site_packages,
             python_version: self.python_version,
             ..AnalysisOptions::defaults()
         };

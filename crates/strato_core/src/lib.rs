@@ -14,6 +14,7 @@ pub mod discovery;
 pub mod graph;
 pub mod graph_builder;
 pub mod impact;
+pub mod overrides;
 pub mod parser;
 mod policy;
 pub mod propagator;
@@ -93,6 +94,8 @@ pub struct AnalysisOptions {
     pub first_party_modules: Option<Vec<String>>,
     /// Combine entry paths sharing the same primary and terminal locations.
     pub group_by_site: bool,
+    /// Explicit directories containing installed distribution metadata.
+    pub site_packages: Vec<PathBuf>,
     /// Override Python version.
     pub python_version: Option<String>,
 }
@@ -118,6 +121,7 @@ impl AnalysisOptions {
             clear_cache: false,
             first_party_modules: None,
             group_by_site: false,
+            site_packages: Vec::new(),
             python_version: None,
         }
     }
@@ -224,15 +228,16 @@ fn with_analysis<T>(
         strato_cache::CacheStorage::new(manifest.config.cache_dir.clone()).clear()?;
     }
 
-    let parsed = if manifest.config.cache_enabled {
+    let mut parsed = if manifest.config.cache_enabled {
         parser::parse_project_with_cache(&manifest)?
     } else {
         parser::parse_project(&manifest)?
     };
+    let mut warnings = std::mem::take(&mut manifest.warnings);
+    let libraries = overrides::select(&mut parsed.facade, &mut manifest, options, &mut warnings)?;
     let semantics = semantics::analyze_semantics(&parsed)?;
     // The remaining stages use only Strato facts. Release Salsa before building
     // potentially large graph explanations and output.
-    let mut warnings = std::mem::take(&mut manifest.warnings);
     let filter = policy::Filter::new(&manifest, &parsed, options, &mut warnings)?;
     drop(parsed.facade);
     warnings.extend(parsed.warnings);
@@ -242,7 +247,8 @@ fn with_analysis<T>(
         &semantics,
         &manifest.config,
     ));
-    let coverage = coverage::Coverage::collect(&manifest, &semantics, &mut warnings);
+    let mut coverage = coverage::Coverage::collect(&manifest, &semantics, &mut warnings);
+    coverage.library_overrides = libraries;
     let mut graph = graph_builder::build_call_graph(
         &parsed.syntax_by_path,
         &semantics,

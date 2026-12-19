@@ -1,0 +1,7 @@
+module = "pymysql"
+
+[[base.blocking]]
+owner = "pymysql"
+members = ["connect"]
+category = "database-io"
+help = "Use aiomysql"
