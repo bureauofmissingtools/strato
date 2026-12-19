@@ -1,3 +1,8 @@
+Async entry             Paths    Sites
+Application/library         1        1
+Total                       1        1
+
+1. load_profile · file-io · application/library · 1 path, 1 site
 main.py:8:12: error STRATO002: Transitive blocking call reachable from async context
   8 |     return load_profile()
     |            ^

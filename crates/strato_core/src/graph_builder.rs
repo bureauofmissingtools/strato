@@ -137,10 +137,14 @@ impl GraphBuilder<'_> {
                     .unwrap_or(BlockingStatus::Unknown),
                 stub.as_ref().map_or(BlockingStatus::Unknown, |s| s.status),
             );
-            let status = if configured.is_some() && annotation == BlockingStatus::Unknown {
-                BlockingStatus::KnownBlocking
-            } else {
+            let status = if annotation != BlockingStatus::Unknown {
                 annotation
+            } else if configured.is_some() {
+                BlockingStatus::KnownBlocking
+            } else if !function.is_async && effects.offloaded.contains(&identity) {
+                BlockingStatus::KnownNonBlocking
+            } else {
+                BlockingStatus::Unknown
             };
             let id = self.graph.add_node_with_identity(
                 identity,
@@ -272,7 +276,27 @@ impl GraphBuilder<'_> {
         };
         match &call.target {
             SemanticTarget::ExternalQualifiedNames(names) => {
-                names.iter().find_map(|name| configured(name))
+                names.iter().find_map(|name| configured(name)).or_else(|| {
+                    let name = names.iter().find(|name| {
+                        crate::annotator::is_sync_adapter(name)
+                            || matches!(
+                                name.as_str(),
+                                "starlette.concurrency.run_in_threadpool"
+                                    | "fastapi.concurrency.run_in_threadpool"
+                            )
+                    })?;
+                    let selector =
+                        call.arguments
+                            .iter()
+                            .find_map(|(selector, _)| match selector {
+                                CallableParam::Position(0) => Some(selector.clone()),
+                                CallableParam::Keyword(key) if key == "func" => {
+                                    Some(selector.clone())
+                                }
+                                _ => None,
+                            })?;
+                    Some((name.clone(), selector))
+                })
             }
             SemanticTarget::FirstPartyDefinition(key) => configured(key).or_else(|| {
                 let module = call.module_name.as_ref()?;

@@ -334,3 +334,31 @@ class Other:
         "httpx.Client.get"
     );
 }
+
+#[test]
+fn numeric_address_flags_require_both_host_and_service_for_unknown_ports() {
+    assert_handlers(
+        r"
+import socket as s
+from socket import AI_NUMERICHOST as host_only, AI_NUMERICSERV as service_only
+NUMERIC = s.AI_NUMERICHOST | s.AI_NUMERICSERV
+async def named(host, port):
+    return s.getaddrinfo(host, port, flags=NUMERIC)
+async def direct(host, port):
+    return s.getaddrinfo(host, port, 0, 0, 0, service_only | host_only)
+async def lookup_host(host, port):
+    return s.getaddrinfo(host, port, flags=service_only)
+async def lookup_service(host, port):
+    return s.getaddrinfo(host, port, flags=host_only)
+async def mask(host, port):
+    return s.getaddrinfo(host, port, flags=host_only & service_only)
+async def shadowed(host, port, service_only):
+    return s.getaddrinfo(host, port, flags=host_only | service_only)
+async def mixed(host, port, mode):
+    flags = s.AI_NUMERICHOST | s.AI_NUMERICSERV
+    if mode: flags = host_only
+    return s.getaddrinfo(host, port, flags=flags)
+",
+        &["lookup_host", "lookup_service", "mask", "mixed", "shadowed"],
+    );
+}

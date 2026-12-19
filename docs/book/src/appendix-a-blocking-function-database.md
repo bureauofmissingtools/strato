@@ -1,10 +1,16 @@
 # Blocking functions
 
-The 254 general entries come from [the standard library rules](https://github.com/tasercake/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Version-specific entries are listed by `strato overrides`. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
+The 334 general entries come from [the standard library rules](https://github.com/tasercake/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Version-specific entries are listed by `strato overrides`. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
 
 The rules identify APIs that can block. Strato exempts recognized polling forms such as `q.get(block=False)`, `event.wait(0)`, `lock.acquire(blocking=False)` and `future.result(timeout=0)`. A literal zero in an unrelated parameter, such as the item in `q.put(0)`, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A `typing.BinaryIO` or `typing.TextIO` annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.
 
 Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a literal integer port because it needs no DNS or service-name lookup.
+
+Library rules match the receiver and operation together. For example, `boto3.client.get_object` represents a [client operation](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_object.html) such as `boto3.client("s3").get_object(...)`. Constructing the client alone does not trigger that rule. The Redis rules cover the synchronous [Redis client](https://redis.io/docs/latest/develop/clients/redis-py/) and exclude `redis.asyncio`.
+
+Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/select/) in `Annotated` parameters, including a dependency alias from another module. It also follows a typed [SQLAlchemy scoped session](https://docs.sqlalchemy.org/en/20/orm/contextual.html#implicit-method-access) through a class variable to the statement it executes. Unresolved receivers and dynamic factories can leave gaps.
+
+[Celery task publishing](https://docs.celeryq.dev/en/stable/userguide/calling.html) can contact a broker synchronously. Strato recognizes `delay` and `apply_async` on tasks with a resolved outermost `@shared_task` or `@app.task` decorator and the default task base. The finding concerns publishing the message. Strato does not trace the task body through a publish call.
 
 ## Sleep
 
@@ -16,6 +22,21 @@ Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a litera
 
 | Public name | Suggested fix |
 |---|---|
+| `boto3.client.copy_object` | Use an async AWS client |
+| `boto3.client.delete_object` | Use an async AWS client |
+| `boto3.client.download_file` | Use an async AWS client |
+| `boto3.client.download_fileobj` | Use an async AWS client |
+| `boto3.client.get_object` | Use an async AWS client |
+| `boto3.client.head_object` | Use an async AWS client |
+| `boto3.client.list_objects_v2` | Use an async AWS client |
+| `boto3.client.put_object` | Use an async AWS client |
+| `boto3.client.upload_file` | Use an async AWS client |
+| `boto3.client.upload_fileobj` | Use an async AWS client |
+| `celery.Celery.send_task` | Move Celery publishing to a dedicated worker |
+| `celery.Task.apply_async` | Move Celery publishing to a dedicated worker |
+| `celery.Task.delay` | Move Celery publishing to a dedicated worker |
+| `celery.result.AsyncResult.get` | Use a Celery callback instead of waiting for the result |
+| `celery.result.AsyncResult.wait` | Use a Celery callback instead of waiting for the result |
 | `http.client.HTTPConnection.connect` | Use aiohttp |
 | `http.client.HTTPConnection.getresponse` | Use aiohttp |
 | `http.client.HTTPConnection.request` | Use aiohttp |
@@ -43,6 +64,27 @@ Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a litera
 | `httpx.post` | Use httpx.AsyncClient |
 | `httpx.put` | Use httpx.AsyncClient |
 | `httpx.request` | Use httpx.AsyncClient |
+| `redis.Redis.blpop` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.brpop` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.delete` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.execute_command` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.exists` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.expire` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.get` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.hget` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.hgetall` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.hset` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.incr` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.keys` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.lpush` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.mget` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.mset` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.ping` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.publish` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.rpush` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.scan` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.set` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.setex` | Use redis.asyncio.Redis and await the command |
 | `requests.Session.delete` | Use aiohttp.ClientSession |
 | `requests.Session.get` | Use aiohttp.ClientSession |
 | `requests.Session.head` | Use aiohttp.ClientSession |
@@ -244,8 +286,43 @@ Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a litera
 
 | Public name | Suggested fix |
 |---|---|
+| `django.db.models.Model.delete` | Use the async model method |
+| `django.db.models.Model.refresh_from_db` | Use the async model method |
+| `django.db.models.Model.save` | Use the async model method |
+| `django.db.models.QuerySet.aggregate` | Use the async QuerySet method |
+| `django.db.models.QuerySet.bulk_create` | Use the async QuerySet method |
+| `django.db.models.QuerySet.bulk_update` | Use the async QuerySet method |
+| `django.db.models.QuerySet.count` | Use the async QuerySet method |
+| `django.db.models.QuerySet.create` | Use the async QuerySet method |
+| `django.db.models.QuerySet.delete` | Use the async QuerySet method |
+| `django.db.models.QuerySet.exists` | Use the async QuerySet method |
+| `django.db.models.QuerySet.first` | Use the async QuerySet method |
+| `django.db.models.QuerySet.get` | Use the async QuerySet method |
+| `django.db.models.QuerySet.get_or_create` | Use the async QuerySet method |
+| `django.db.models.QuerySet.last` | Use the async QuerySet method |
+| `django.db.models.QuerySet.update` | Use the async QuerySet method |
+| `django.db.models.QuerySet.update_or_create` | Use the async QuerySet method |
 | `psycopg2.connect` | Use asyncpg |
 | `pymysql.connect` | Use aiomysql |
+| `sqlalchemy.engine.Connection.commit` | Use SQLAlchemy AsyncConnection with an async driver |
+| `sqlalchemy.engine.Connection.exec_driver_sql` | Use SQLAlchemy AsyncConnection with an async driver |
+| `sqlalchemy.engine.Connection.execute` | Use SQLAlchemy AsyncConnection with an async driver |
+| `sqlalchemy.engine.Connection.rollback` | Use SQLAlchemy AsyncConnection with an async driver |
+| `sqlalchemy.engine.Connection.scalar` | Use SQLAlchemy AsyncConnection with an async driver |
+| `sqlalchemy.engine.Connection.scalars` | Use SQLAlchemy AsyncConnection with an async driver |
+| `sqlalchemy.engine.Engine.connect` | Use SQLAlchemy create_async_engine with an async driver |
+| `sqlalchemy.engine.Engine.raw_connection` | Use SQLAlchemy create_async_engine with an async driver |
+| `sqlalchemy.orm.Session.commit` | Use SQLAlchemy AsyncSession with an async driver |
+| `sqlalchemy.orm.Session.execute` | Use SQLAlchemy AsyncSession with an async driver |
+| `sqlalchemy.orm.Session.flush` | Use SQLAlchemy AsyncSession with an async driver |
+| `sqlalchemy.orm.Session.get` | Use SQLAlchemy AsyncSession with an async driver |
+| `sqlalchemy.orm.Session.refresh` | Use SQLAlchemy AsyncSession with an async driver |
+| `sqlalchemy.orm.Session.rollback` | Use SQLAlchemy AsyncSession with an async driver |
+| `sqlalchemy.orm.Session.scalar` | Use SQLAlchemy AsyncSession with an async driver |
+| `sqlalchemy.orm.Session.scalars` | Use SQLAlchemy AsyncSession with an async driver |
+| `sqlalchemy.orm.scoped_session.execute` | Use an async SQLAlchemy session with an async driver |
+| `sqlalchemy.orm.scoped_session.scalar` | Use an async SQLAlchemy session with an async driver |
+| `sqlalchemy.orm.scoped_session.scalars` | Use an async SQLAlchemy session with an async driver |
 | `sqlite3.Connection.commit` | Use aiosqlite |
 | `sqlite3.Connection.execute` | Use aiosqlite |
 | `sqlite3.Connection.executemany` | Use aiosqlite |
@@ -258,6 +335,15 @@ Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a litera
 | `sqlite3.Cursor.fetchmany` | Use aiosqlite |
 | `sqlite3.Cursor.fetchone` | Use aiosqlite |
 | `sqlite3.connect` | Use aiosqlite |
+| `sqlmodel.Session.commit` | Use an async SQLModel session |
+| `sqlmodel.Session.exec` | Use an async SQLModel session |
+| `sqlmodel.Session.execute` | Use an async SQLModel session |
+| `sqlmodel.Session.flush` | Use an async SQLModel session |
+| `sqlmodel.Session.get` | Use an async SQLModel session |
+| `sqlmodel.Session.refresh` | Use an async SQLModel session |
+| `sqlmodel.Session.rollback` | Use an async SQLModel session |
+| `sqlmodel.Session.scalar` | Use an async SQLModel session |
+| `sqlmodel.Session.scalars` | Use an async SQLModel session |
 
 ## User Input
 

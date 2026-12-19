@@ -8,6 +8,7 @@ use thiserror::Error;
 use types::{AnalysisWarning, FileSyntax};
 
 pub mod annotator;
+pub mod context;
 pub mod coverage;
 pub mod database;
 pub mod discovery;
@@ -62,6 +63,8 @@ pub enum ConfigSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct AnalysisOptions {
+    /// Treat public async APIs as independent roots.
+    pub public_api: bool,
     /// Disable expansion to the surrounding project.
     pub selected_only: bool,
     /// Include Git-ignored files under the selected roots.
@@ -106,6 +109,7 @@ impl AnalysisOptions {
     pub const fn defaults() -> Self {
         Self {
             selected_only: false,
+            public_api: false,
             no_gitignore: false,
             baseline: None,
             write_baseline: None,
@@ -127,9 +131,61 @@ impl AnalysisOptions {
     }
 }
 
+/// Settings needed to compare reports without persisting local checkout paths.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct ScanMetadata {
+    /// Build version producing this report.
+    pub strato_version: String,
+    /// Each diagnostic describes one path.
+    pub all_paths: bool,
+    /// Scan included the project root without selection filters.
+    pub full_project: bool,
+    /// A baseline was configured or created.
+    pub baseline: bool,
+    /// Public async APIs are treated as independent roots.
+    pub public_api: bool,
+    /// Digest of rules and selection policy, independent of presentation and gate settings.
+    pub config_fingerprint: String,
+}
+
+impl ScanMetadata {
+    fn new(config: &types::StratoConfig, options: &AnalysisOptions, full_root: bool) -> Self {
+        let stubs = config
+            .stub_paths
+            .iter()
+            .map(|p| reporter::relative_path(p, &config.root))
+            .collect::<Vec<_>>();
+        let policy = (
+            &config.blocking,
+            &config.executor_wrappers,
+            &config.exclude,
+            config.respect_gitignore,
+            stubs,
+            options.public_api,
+        );
+        Self {
+            strato_version: STRATO_VERSION.to_owned(),
+            all_paths: !options.group_by_site,
+            full_project: full_root
+                && !options.selected_only
+                && options.first_party_modules.is_none(),
+            baseline: config.baseline.is_some()
+                || options.baseline.is_some()
+                || options.write_baseline.is_some(),
+            public_api: options.public_api,
+            config_fingerprint: strato_cache::sha256_hex(
+                &serde_json::to_vec(&policy).expect("serializable scan policy"),
+            ),
+        }
+    }
+}
+
 /// Result of one analysis run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnalysisOutput {
+    /// Scan identity and options for comparing exposures.
+    pub scan: ScanMetadata,
     /// Absolute project root for consumers that need to rebase paths.
     pub project_root: Utf8PathBuf,
     /// Selection, coverage and gate results for machine-readable output.
@@ -161,10 +217,35 @@ pub fn analyze_paths_with_options(
     paths: &[impl AsRef<std::path::Path>],
     options: &AnalysisOptions,
 ) -> Result<AnalysisOutput, AnalysisError> {
-    with_analysis(paths, options, |run| check(run, options))
+    with_analysis(paths, options, |run| {
+        check(run, options, options.write_baseline.is_none(), paths)
+    })
 }
 
-fn check(run: AnalysisRun<'_>, options: &AnalysisOptions) -> Result<AnalysisOutput, AnalysisError> {
+/// Inspect the effective settings and coverage for a check. Findings are
+/// counted, but only coverage gates determine the status. Never write a baseline.
+pub fn diagnose_paths(
+    paths: &[impl AsRef<std::path::Path>],
+    options: &AnalysisOptions,
+) -> Result<(types::StratoConfig, AnalysisOutput), AnalysisError> {
+    if options.write_baseline.is_some() {
+        return Err(discovery::DiscoverError::Config {
+            message: "Use strato check to write a baseline".into(),
+        }
+        .into());
+    }
+    with_analysis(paths, options, |run| {
+        let config = run.config.clone();
+        Ok((config, check(run, options, false, paths)?))
+    })
+}
+
+fn check(
+    run: AnalysisRun<'_>,
+    options: &AnalysisOptions,
+    gate_findings: bool,
+    paths: &[impl AsRef<std::path::Path>],
+) -> Result<AnalysisOutput, AnalysisError> {
     let AnalysisRun {
         input,
         config,
@@ -184,14 +265,21 @@ fn check(run: AnalysisRun<'_>, options: &AnalysisOptions) -> Result<AnalysisOutp
     let excerpts = source_excerpts(config, &report, input.source_text_by_path);
     coverage.waived = filter.waived;
     coverage.baselined = filter.baselined;
-    let exit_code = coverage.evaluate(config, &report, options.write_baseline.is_some());
+    let exit_code = coverage.evaluate(config, &report, gate_findings);
     if let Some(path) = &options.write_baseline
         && exit_code == 0
     {
         filter.save(path)?;
     }
 
+    let full_root = !limited
+        && paths.iter().any(|p| {
+            p.as_ref()
+                .canonicalize()
+                .is_ok_and(|path| path == config.root.as_std_path())
+        });
     Ok(AnalysisOutput {
+        scan: ScanMetadata::new(config, options, full_root),
         project_root: config.root.clone(),
         coverage,
         output_format: config.output_format,
@@ -234,7 +322,14 @@ fn with_analysis<T>(
         parser::parse_project(&manifest)?
     };
     let mut warnings = std::mem::take(&mut manifest.warnings);
-    let libraries = overrides::select(&mut parsed.facade, &mut manifest, options, &mut warnings)?;
+    let site_packages = parsed.facade.site_packages();
+    let libraries = overrides::select(
+        &mut parsed.facade,
+        &mut manifest,
+        options,
+        &mut warnings,
+        &site_packages,
+    )?;
     let semantics = semantics::analyze_semantics(&parsed)?;
     // The remaining stages use only Strato facts. Release Salsa before building
     // potentially large graph explanations and output.
@@ -249,6 +344,7 @@ fn with_analysis<T>(
     ));
     let mut coverage = coverage::Coverage::collect(&manifest, &semantics, &mut warnings);
     coverage.library_overrides = libraries;
+    coverage.site_packages = site_packages.ok();
     let mut graph = graph_builder::build_call_graph(
         &parsed.syntax_by_path,
         &semantics,
@@ -263,7 +359,12 @@ fn with_analysis<T>(
             &manifest.config.property_dispatch,
         )?;
     }
-    let propagation = propagator::propagate_for_report(&mut graph);
+    let propagation = propagator::propagate_for_project(
+        &mut graph,
+        &parsed.syntax_by_path,
+        &manifest.config.root,
+        options.public_api,
+    );
     let limited = manifest
         .files
         .iter()

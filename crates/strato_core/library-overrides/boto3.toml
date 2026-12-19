@@ -1,0 +1,10 @@
+# https://docs.aws.amazon.com/boto3/latest/reference/services/s3.html
+# The public factory identifies the returned client. Creating it alone is
+# insufficient evidence of a service call.
+module = "boto3"
+
+[[base.blocking]]
+owner = "boto3.client"
+members = ["copy_object", "delete_object", "download_file", "download_fileobj", "get_object", "head_object", "list_objects_v2", "put_object", "upload_file", "upload_fileobj"]
+category = "network-io"
+help = "Use an async AWS client"

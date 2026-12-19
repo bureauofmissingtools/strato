@@ -18,11 +18,18 @@ Fatal setup failures can precede serialization. A write failure can leave partia
 
 ## JSON format
 
-The CLI emits one object with `version` (currently the string `"1.1"`), `diagnostics`, `warnings`, `coverage` and integer `exit_code`. The [Rust report](./architecture-overview.md#public-api-contract-strato_core) supplies only the first three. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.
+The CLI emits one object with `version` (currently the string `"1.1"`), `diagnostics`, `warnings`, `scan`, `summary`, `coverage` and integer `exit_code`. The [Rust report](./architecture-overview.md#public-api-contract-strato_core) supplies only the first three. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.
+
+### Scan and summary
+
+On the [unstable build](./installation.md#unstable), `scan` records the Strato version, full-project selection, path expansion, baseline and public API settings and a configuration fingerprint. [Diff](./ci.md#compare-two-revisions) checks compatibility before comparing callers.
+
+`summary.paths` equals `coverage.findings`. `summary.sites` counts distinct terminal positions. `origins` gives both counts for each source category present. A shared site can appear in multiple categories. `candidates` contains the full [ranked list](./error-reporting-diagnostics.md#choose-what-to-review), including tests and examples. Each candidate supplies an example terminal location and context, the enclosing function, category, operations, counts of paths, application paths and sites, and review guidance.
 
 ### Diagnostic fields
 
 - `code` is STRATO001 through STRATO004. `severity` is `error` or `warning`. `message` and `help` are strings. `intervention_strategy` records the selected strategy.
+- `category` describes the operation. `context` includes the entry file's `source` (`application`, `test` or `example`), an `entry` role or `unknown`, an optional `framework` and a `repeated` flag for a loop or comprehension.
 - `primary_location` is displayed. `intervention_location` and `terminal_location` determine [waivers](./suppressions.md#choose-the-line). Each has project-relative `file`, one-based `line` and Unicode code point `column`. Optional `end_line` and `end_column` describe an exclusive end.
 - `related_locations` adds messages to source positions. `chain` lists functions in call order, with `is_async` and `is_first_party` flags. Unknown external files and lines are null. `additional_paths` is a positive integer only when more paths share the group.
 - `fingerprint` and `terminal_fingerprint` identify the intervention pair and blocking site respectively.
@@ -80,6 +87,7 @@ Use `--output sarif` for one SARIF run. Each displayed diagnostic produces a res
 | Primary site | `locations[0].physicalLocation` |
 | Related sites | `relatedLocations` |
 | Chain | `codeFlows[0].threadFlows[0].locations` |
+| Operation and execution context | `properties.category` and `properties.context` |
 | Additional entry paths | `properties.additionalPaths` when grouped |
 | Warnings | `invocations[0].toolExecutionNotifications` |
 | Intervention and terminal hashes | `partialFingerprints` |

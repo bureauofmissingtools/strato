@@ -110,7 +110,7 @@ fn ancestry<'db>(model: &SemanticModel<'db>, root: Definition<'db>) -> Option<Ve
     Some(classes)
 }
 
-fn builtin_check(model: &SemanticModel<'_>, func: &Expr) -> Option<()> {
+pub(super) fn builtin_check(model: &SemanticModel<'_>, func: &Expr) -> Option<()> {
     let db = model.db();
     let ty @ Type::FunctionLiteral(_) = func.inferred_type(model)? else {
         return None;

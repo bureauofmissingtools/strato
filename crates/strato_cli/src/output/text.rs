@@ -15,6 +15,7 @@ pub(crate) fn render(
     out: &mut impl Write,
     analysis: &AnalysisOutput,
     quiet: bool,
+    details: bool,
 ) -> io::Result<()> {
     let report = &analysis.report;
     let coverage = &analysis.coverage;
@@ -45,15 +46,27 @@ pub(crate) fn render(
             writeln!(out, "Analysis failed: {failure}")?;
         }
     }
-    for diagnostic in &report.diagnostics {
-        render_diagnostic(out, analysis, diagnostic)?;
+    if !quiet && !details && !report.diagnostics.is_empty() {
+        render_priorities(out, analysis)?;
+    } else {
+        for diagnostic in &report.diagnostics {
+            render_diagnostic(out, analysis, diagnostic)?;
+        }
     }
-    for warning in &report.warnings {
+    let warning_limit = if details || quiet { usize::MAX } else { 3 };
+    for warning in report.warnings.iter().take(warning_limit) {
         write!(out, "warning: ")?;
         if let Some(file) = &warning.file {
             write!(out, "{file}: ")?;
         }
         writeln!(out, "{}", warning.message)?;
+    }
+    if report.warnings.len() > warning_limit {
+        writeln!(
+            out,
+            "{}. Use --details or strato doctor for coverage.",
+            count(report.warnings.len() - warning_limit, "more warning")
+        )?;
     }
     if !quiet && (!report.diagnostics.is_empty() || !report.warnings.is_empty()) {
         write!(out, "{}", count(coverage.findings, "finding"))?;
@@ -65,6 +78,71 @@ pub(crate) fn render(
             ", {} across {}",
             count(report.warnings.len(), "warning"),
             count(analysis.source_files, "source file")
+        )?;
+    }
+    Ok(())
+}
+
+fn render_priorities(out: &mut impl Write, analysis: &AnalysisOutput) -> io::Result<()> {
+    use super::summary::{Summary, role};
+    use strato_core::propagator::SourceContext;
+
+    let summary = Summary::new(&analysis.report.diagnostics);
+    writeln!(out, "Async entry             Paths    Sites")?;
+    for (origin, counts) in &summary.origins {
+        let name = match origin {
+            SourceContext::Application => "Application/library",
+            SourceContext::Test => "Tests",
+            SourceContext::Example => "Examples",
+        };
+        writeln!(out, "{name:<22} {:>6}   {:>6}", counts.paths, counts.sites)?;
+    }
+    writeln!(
+        out,
+        "{:<22} {:>6}   {:>6}",
+        "Total", summary.paths, summary.sites
+    )?;
+    if !summary.origins.contains_key(&SourceContext::Application) {
+        writeln!(
+            out,
+            "Only tests or examples start these paths. Verify application callers before optimizing."
+        )?;
+    }
+    let has_application = summary.origins.contains_key(&SourceContext::Application);
+    let candidates = summary
+        .candidates
+        .iter()
+        .take_while(|c| !has_application || c.application_paths > 0)
+        .take(3);
+    let mut shown = 0;
+    for c in candidates {
+        shown += 1;
+        let ctx = c.context;
+        let framework = ctx.framework.map_or(String::new(), |f| format!("{f} "));
+        let repeated = if ctx.repeated { ", in a loop" } else { "" };
+        let mut paths = count(c.paths, "path");
+        if c.application_paths > 0 && c.application_paths != c.paths {
+            paths = format!("{} application / {paths} total", c.application_paths);
+        }
+        writeln!(
+            out,
+            "\n{shown}. {} · {} · {framework}{}{repeated} · {paths}, {}",
+            c.function,
+            c.category.as_str(),
+            role(ctx),
+            count(c.sites, "site")
+        )?;
+        render_diagnostic(out, analysis, c.diagnostic)?;
+        if c.guidance != c.diagnostic.help {
+            writeln!(out, "  review: {}", c.guidance)?;
+        }
+    }
+    if analysis.report.diagnostics.len() > shown {
+        writeln!(
+            out,
+            "\nShowing {} from {}. Use --details for all groups or --all-paths for every caller.",
+            count(shown, "example"),
+            count(summary.candidates.len(), "candidate")
         )?;
     }
     Ok(())

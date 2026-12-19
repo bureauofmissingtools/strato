@@ -1,0 +1,25 @@
+# https://docs.celeryq.dev/en/stable/userguide/calling.html
+# https://docs.celeryq.dev/en/stable/reference/celery.result.html
+module = "celery"
+
+[base.aliases]
+"celery.app.base.Celery" = "celery.Celery"
+"celery.app.task.Task" = "celery.Task"
+
+[[base.blocking]]
+owner = "celery.Celery"
+members = ["send_task"]
+category = "network-io"
+help = "Move Celery publishing to a dedicated worker"
+
+[[base.blocking]]
+owner = "celery.Task"
+members = ["apply_async", "delay"]
+category = "network-io"
+help = "Move Celery publishing to a dedicated worker"
+
+[[base.blocking]]
+owner = "celery.result.AsyncResult"
+members = ["get", "wait"]
+category = "network-io"
+help = "Use a Celery callback instead of waiting for the result"

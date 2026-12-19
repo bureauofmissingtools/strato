@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
+    context::{ContextIndex, ExecutionContext},
     graph::{CallGraph, EdgeKind, NodeId},
     propagator::{BlockingReason, ChainLink, PropagationResult},
     types::{
@@ -51,6 +52,10 @@ pub struct Diagnostic {
     pub intervention_location: ReportLocation,
     /// Terminal blocking operation, independent of the selected display strategy.
     pub terminal_location: ReportLocation,
+    /// Execution context of the reported async path.
+    pub context: ExecutionContext,
+    /// Operation family of the terminal blocking call.
+    pub category: crate::types::BlockingCategory,
     /// Extra entry paths to this same primary and terminal site.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub additional_paths: Option<std::num::NonZeroUsize>,
@@ -281,6 +286,7 @@ pub(crate) fn build_report_with_options(
                 site(primary),
                 chain.last().map(site),
                 reason.root_cause,
+                context.execution.classify(chain),
             );
             let (best, sample, count) = groups
                 .entry(key)
@@ -332,6 +338,7 @@ pub(crate) fn report_warnings(input: &ReportInput<'_>) -> Vec<ReportWarning> {
 }
 
 pub(crate) struct ReportContext {
+    execution: ContextIndex,
     occurrences: BTreeMap<(SourceLocation, NodeId), usize>,
     definitions: BTreeMap<String, DefinitionLocation>,
     stub_origins: BTreeMap<String, ReportLocation>,
@@ -422,6 +429,7 @@ impl ReportContext {
         }
         let occurrences = site_occurrences(input, &definitions);
         Self {
+            execution: ContextIndex::new(input.project_root, input.syntax_by_path),
             occurrences,
             definitions,
             stub_origins,
@@ -569,6 +577,14 @@ pub(crate) fn diagnostic_for_reason(
         terminal_fingerprint,
         intervention_location: location(intervention)?,
         terminal_location: location(terminal)?,
+        context: context.execution.classify(chain),
+        category: input
+            .blocking_database
+            .entries
+            .get(sink)
+            .map_or(crate::types::BlockingCategory::Other, |entry| {
+                entry.category
+            }),
         additional_paths: None,
         code,
         severity: input.severity.into(),
@@ -1144,6 +1160,7 @@ mod tests {
         BTreeMap::from([(
             path.clone(),
             FileSyntax {
+                context: Box::default(),
                 path: path.clone(),
                 kind: FileKind::Source,
                 functions: functions
@@ -1262,6 +1279,8 @@ mod tests {
             json!({
                 "version": "1.1",
                 "diagnostics": [{
+                    "category": "sleep",
+                    "context": {"source": "application", "entry": "unknown", "repeated": false},
                     "fingerprint": first["diagnostics"][0]["fingerprint"],
                     "terminal_fingerprint": first["diagnostics"][0]["terminal_fingerprint"],
                     "intervention_location": {"file": "main.py", "line": 2, "column": 5, "end_line": 2, "end_column": 13},

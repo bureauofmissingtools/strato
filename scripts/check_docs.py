@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -89,6 +90,61 @@ def check_impact(binary, root):
     return capture
 
 
+def check_diff(binary, project):
+    source = project / "main.py"
+    head = source.read_text(encoding="utf-8")
+    base = head.split("async def handler_b")[0]
+    _, before, after = blocks("ci.md", "bash")
+    for snippet, name, contents in [(before, "base", base), (after, "head", head)]:
+        assert f"strato check . --all-paths --output json > {name}.json" in snippet
+        source.write_text(contents, encoding="utf-8")
+        data = run(binary, project, 1, "--all-paths", "--output", "json")
+        (project / f"{name}.json").write_text(data, encoding="utf-8")
+    assert "strato diff base.json head.json" in after
+    args = ("head.json", "--output", "json")
+    result = run(binary, project, 1, *args, path="base.json", command="diff")
+    diff = json.loads(result)
+    (new,) = diff["new_exposures"]
+    assert new["entry"]["function"] == "handler_b" and new["existing_terminal"]
+    assert diff["unchanged"] == 1 and not diff["no_longer_observed"]
+    run(binary, project, 0, "head.json", path="head.json", command="diff")
+
+
+def check_runtime(binary, root):
+    project = shutil.copytree(ROOT / "examples" / "runtime", root / "runtime")
+    (example,) = blocks("runtime.md")
+    assert example.strip() == "{{#include ../../../examples/runtime/main.py}}"
+    scan, commands = blocks("runtime.md", "bash")
+    assert scan.strip() == "strato check . --all-paths --output json > check.json"
+    assert commands.splitlines() == [
+        "strato record -- python main.py",
+        "strato report --check check.json",
+    ]
+
+    def measure(status):
+        data = run(binary, project, status, "--all-paths", "--output", "json")
+        (project / "check.json").write_text(data, encoding="utf-8")
+        # Only run the bundled sleep demo, never a command parsed from Markdown.
+        subprocess.run(
+            [binary, "record", "--", sys.executable, "main.py"], cwd=project, check=True
+        )
+        args = [binary, "report", "--check", "check.json"]
+        subprocess.run(args, cwd=project, check=True, capture_output=True)
+        output = subprocess.check_output([*args, "--output", "json"], cwd=project)
+        return [row for row in json.loads(output)["sites"] if row["file"] == "main.py"]
+
+    (site,) = measure(1)
+    assert (site["operation"], site["line"], site["match"]) == ("time.sleep", 6, "site")
+    assert site["calls"] == site["over_threshold"] == 1
+    assert site["static_callers"] == ["preview"]
+    source = project / "main.py"
+    fixed = source.read_text(encoding="utf-8").replace(
+        "    load()", "    await asyncio.to_thread(load)"
+    )
+    source.write_text(fixed, encoding="utf-8")
+    assert not measure(0)
+
+
 def check(binary, root):
     def project(name, files):
         directory = root / name
@@ -113,6 +169,12 @@ def check(binary, root):
         "fixtures.md": fixture_index(),
         "impact.txt": check_impact(binary, root),
     }
+    check_runtime(binary, root)
+    (public,) = blocks("supporting-systems.md")
+    library = project("library", {"app.py": public})
+    run(binary, library, 0)
+    (api,) = report(library, 1, "--public-api")["diagnostics"]
+    assert api["chain"][0]["function"] == "send"
     (quickstart,) = blocks("intro.md", "bash")
     unstable = blocks("installation.md", "bash")[0]
     assert blocks(ROOT / "README.md", "bash") == [quickstart, unstable], (
@@ -199,6 +261,7 @@ def check(binary, root):
     }
 
     a12 = fixture(12)
+    check_diff(binary, a12)
     assert len(report(a12, 1)["diagnostics"]) == 2
     group = ("--intervention-strategy", "first-party-deepest", "--max-findings", "1")
     examples["grouped.txt"] = run(binary, a12, 1, *group)
@@ -231,6 +294,18 @@ def check(binary, root):
         assert len(report(path, 1 - status)["diagnostics"]) == 1 - status
 
     gap = fixture(51)
+    (doctor,) = blocks("supporting-systems.md", "bash")
+    for status, line in zip((0, 1), doctor.splitlines(), strict=True):
+        tool, command, path, *args = line.split()
+        assert (tool, command) == ("strato", "doctor")
+        assert path == f"tests/fixtures/{gap.name}"
+        result = run(binary, ROOT, status, *args, path=path, command=command)
+        assert "does_not_exist" in result
+        if status:
+            data = json.loads(result)
+            assert data["exit_code"] == 1 and data["advice"]
+            assert not data["coverage"]["unresolved_calls"]
+            assert data["coverage"]["policy_failures"] == ["analysis_warnings"]
     examples["gap.json"] = run(binary, gap, 1, "--strict", "--output", "json")
     assert not json.loads(examples["gap.json"])["coverage"]["unresolved_calls"]
     assert report(fixture(31), 1, "--strict")["coverage"]["unresolved_calls"] == 1

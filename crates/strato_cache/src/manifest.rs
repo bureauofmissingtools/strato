@@ -143,6 +143,23 @@ pub struct FileSyntax {
     pub imports: Vec<ImportSyntax>,
     /// Source call sites.
     pub call_sites: Vec<CallSiteSyntax>,
+    /// Lexical facts for entry and repetition classification.
+    pub context: Box<ContextSyntax>,
+}
+
+/// Raw Python syntax, independent of any framework or graph interpretation.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextSyntax {
+    /// Byte offsets of direct module-level import aliases.
+    pub imports: Vec<u32>,
+    /// Module-level bindings with a dotted constructor name for direct calls.
+    pub bindings: Vec<(String, Option<String>)>,
+    /// Decorated definition offset, dotted decorator name and optional string literal.
+    pub decorators: Vec<(u32, String, Option<String>)>,
+    /// Direct callback arguments as (callee path, parameter or index, local name).
+    pub callbacks: Vec<(String, String, String)>,
+    /// Loop and comprehension ranges keyed by enclosing definition offset.
+    pub repeated: std::collections::BTreeMap<u32, Vec<SyntaxLocation>>,
 }
 
 /// Cached source file kind.

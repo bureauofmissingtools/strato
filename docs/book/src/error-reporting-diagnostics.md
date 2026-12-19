@@ -2,6 +2,16 @@
 
 Start at the highlighted expression, then follow `chain` from the async entry to the operation that can block. The first useful fix may be several frames away from the highlighted line.
 
+## Choose what to review
+
+The [unstable CLI](./installation.md#unstable) starts a text report with a table. **Paths** count unsuppressed findings. **Sites** count distinct terminal file, line and column positions. A shared helper can appear in both the test and application rows and count once in the total. A thousand test callers can still lead to one fix.
+
+The shortlist groups operations of one category inside the same function. It shows one example per candidate, up to three. When application or library paths exist, only candidates reachable from those entries make the shortlist. Otherwise Strato shows examples and tests. Use `--details` for all groups and `--all-paths` for all reported paths. Both preserve the same exit status.
+
+Registered routes, message handlers, workers and background tasks rank first. Connection setup and repeated work follow, then other application paths, then startup, shutdown and lazy initialization. Within the same context, explicit waits and operations involving a database, network or subprocess take priority over filesystem operations. A loop anywhere in the chain can indicate repeated work. Framework labels come from recognized imports and registrations. A lifecycle label can also come from a method name farther down the chain. Check the actual caller and arguments before changing code. Neither the rank nor the path count measures traffic or elapsed time.
+
+For a trusted workload, [measure the event loop](./runtime.md) to see which supported operations ran. Use [doctor](./supporting-systems.md#doctor-options) to investigate missing inputs.
+
 ## Error codes
 
 **STRATO001 · Direct call.** An async function calls a blocking root directly. This includes a call to a function marked `@blocking`. An outer coroutine awaiting the async function does not turn the inner call into STRATO002.
@@ -30,6 +40,6 @@ Here the property read lives in a sync helper. To waive just the caller, [use th
 
 Strato keeps a shortest explanation for each async intervention and terminal call, breaking ties in stable graph order. Calling the same helper twice on different lines creates two interventions. Different blockers in one getter remain distinct. Inline callback chains retain the forwarder and its invocation site.
 
-The CLI groups results sharing code, primary location, terminal site and root cause. The summary counts findings before grouping. `--all-paths` expands those findings, without enumerating longer detours through cycles. [See a two-caller example](./suppressions.md#how-many-findings-count). Use [`strato impact`](./impact.md) to check whether another route would still reach a blocker after a fix.
+The CLI groups results sharing code, primary location, terminal site, root cause and execution context. The summary counts findings before grouping. `--all-paths` expands those findings, without enumerating longer detours through cycles. [See a two-caller example](./suppressions.md#how-many-findings-count). Use [`strato impact`](./impact.md) to check whether another route would still reach a blocker after a fix.
 
 Diagnostics sort by primary file, line, column and code, then chain, message and related locations. Warnings sort by file and message. Use [structured output](./appendix-c-output-format-specifications.md) for automation.

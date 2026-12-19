@@ -282,3 +282,160 @@ async def combined():
         &["combined", "registered"],
     );
 }
+
+#[test]
+fn eager_comprehensions_forward_outer_arguments_but_not_loop_variables() {
+    assert_handlers(
+        r"
+import os
+def check(verify):
+    if isinstance(verify, str):
+        return os.path.isdir(verify)
+class Client:
+    def __init__(self, entries, verify=True):
+        self.proxies = {key: check(verify=verify) for key in entries}
+def shadow(entries, verify=True):
+    return [check(verify) for verify in entries]
+async def default():
+    Client([1])
+async def explicit():
+    Client([1], 'ca')
+async def unknown(value):
+    Client([1], value)
+async def shadowed():
+    shadow(['ca'])
+",
+        &["explicit", "shadowed", "unknown"],
+    );
+}
+
+#[test]
+fn literal_identity_and_disjunctive_exits_are_call_specific() {
+    assert_handlers(
+        r"
+import time
+def run(path='', flag=False):
+    if not path or flag is False: return
+    elif isinstance(path, bytes): return
+    time.sleep(1)
+def uncertain(path, flag):
+    if flag: pass
+    elif path is None: return
+    time.sleep(2)
+def mutable(items):
+    if items: return
+    items.append(1)
+    if items: time.sleep(3)
+async def defaults(): run()
+async def empty(): run('', True)
+async def disabled(): run('x', False)
+async def buffered(): run(b'x', True)
+async def enabled(): run('x', True)
+async def number(): run('x', 0)
+async def unknown(x): run(x, True)
+async def through(): uncertain(None, True)
+async def changed(): mutable([])
+",
+        &["changed", "enabled", "number", "through", "unknown"],
+    );
+}
+
+#[test]
+fn property_guard_requires_exact_constructor_and_unmodified_field() {
+    assert_handlers(
+        r"
+import time
+class Config:
+    def __init__(self, app, reload=False):
+        self.app = app
+        self.reload = reload
+        self.configure()
+        if self.should_reload:
+            time.sleep(1)
+    def configure(self):
+        self.other = False
+    @property
+    def should_reload(self):
+        return isinstance(self.app, str) and self.reload
+class Override(Config):
+    def __init__(self):
+        super().__init__('x')
+    @property
+    def should_reload(self):
+        return True
+class Changed:
+    def __init__(self, reload=False):
+        self.reload = reload
+        self.configure()
+        if self.enabled: time.sleep(2)
+    @property
+    def enabled(self): return self.reload
+    def configure(self): self.reload = True
+class Escaped:
+    def __init__(self, callback, reload=False):
+        self.reload = reload
+        callback(self)
+        if self.enabled: time.sleep(3)
+    @property
+    def enabled(self): return self.reload
+class Conditional:
+    def __init__(self, flag, reload=False):
+        self.reload = reload
+        if flag: self.reload = True
+        if self.enabled: time.sleep(4)
+    @property
+    def enabled(self): return self.reload
+async def condition(flag): Conditional(flag)
+async def escape(fn): Escaped(fn)
+async def default(): Config('x')
+async def explicit(): Config('x', True)
+async def maybe(flag): Config('x', flag)
+async def unknown(**kwargs): Config('x', **kwargs)
+async def mutated(): Changed()
+async def overridden(): Override()
+",
+        &[
+            "condition",
+            "escape",
+            "explicit",
+            "maybe",
+            "mutated",
+            "overridden",
+            "unknown",
+        ],
+    );
+}
+
+#[test]
+fn descriptor_excludes_socket_path_only_while_config_is_unchanged() {
+    assert_handlers(
+        r"
+import os
+class Config:
+    def __init__(self, fd, uds):
+        self.fd = fd
+        self.uds = uds
+def startup(config: Config):
+    if config.fd is not None:
+        return
+    elif config.uds is not None:
+        os.path.exists(config.uds)
+def run(fd=None, uds=None):
+    config = Config(fd, uds)
+    startup(config)
+def with_hook(hook, fd=None, uds=None):
+    config = Config(fd, uds)
+    hook(config)
+    startup(config)
+def switch(config):
+    config.fd = None
+    config.uds = 'changed.sock'
+async def descriptor(): run(fd=0, uds='unused.sock')
+async def unix_socket(): run(uds='active.sock')
+async def neither(): run()
+async def changed(): with_hook(switch, fd=7)
+async def dynamic(hook): with_hook(hook, fd=7)
+",
+        &["changed", "dynamic", "unix_socket"],
+    );
+}

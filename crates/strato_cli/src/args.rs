@@ -21,6 +21,51 @@ pub(crate) struct Cli {
 /// Supported top-level commands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Run a trusted Python workload with opt-in local asyncio instrumentation.
+    Record {
+        /// Path for the recording. Replaces the file on success.
+        #[arg(long, default_value = "strato-runtime.json")]
+        output: PathBuf,
+        /// Project directory used for recording relative paths.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Threshold in milliseconds for slow operations and lag.
+        #[arg(long, default_value = "10")]
+        threshold_ms: f64,
+        /// Python command and arguments after -- (e.g. -- python -m myapp).
+        #[arg(last = true, required = true, num_args = 1..)]
+        command: Vec<std::ffi::OsString>,
+    },
+    /// Review an asyncio recording and optionally join it with static findings.
+    Report {
+        /// A local recording made with strato record.
+        #[arg(default_value = "strato-runtime.json")]
+        file: PathBuf,
+        /// JSON from strato check . --all-paths --output json.
+        #[arg(long)]
+        check: Option<PathBuf>,
+        /// Observation report format.
+        #[arg(long, value_enum, default_value = "text")]
+        output: ImpactFormat,
+    },
+    /// Inspect the project environment and explain gaps in analysis.
+    Doctor {
+        #[command(flatten)]
+        project: Project,
+        /// Diagnostic report format.
+        #[arg(long, value_enum, default_value = "text")]
+        output: ImpactFormat,
+    },
+    /// Compare two full, unsuppressed check reports produced with --all-paths --output json.
+    Diff {
+        /// Earlier JSON report.
+        base: PathBuf,
+        /// Current JSON report.
+        head: PathBuf,
+        /// Comparison format.
+        #[arg(long, value_enum, default_value = "text")]
+        output: ImpactFormat,
+    },
     /// Print the bundled library catalog or check an installed version (JSON).
     Overrides {
         /// Python distribution name.
@@ -59,6 +104,9 @@ pub(crate) enum Command {
         /// Show individual async interventions even when several share the same blocking site.
         #[arg(long)]
         all_paths: bool,
+        /// Print every grouped diagnostic and warning instead of the top fixes.
+        #[arg(long)]
+        details: bool,
         /// Suppress non-diagnostic output.
         #[arg(short, long)]
         quiet: bool,
@@ -92,6 +140,9 @@ pub(crate) struct Project {
     /// Path to pyproject.toml.
     #[arg(long, value_name = "PATH")]
     config: Option<PathBuf>,
+    /// Analyze public async APIs as entry points even when called from other application code.
+    #[arg(long)]
+    public_api: bool,
     /// Analyze only the supplied files, without surrounding project sources.
     #[arg(long)]
     selected_only: bool,
@@ -138,6 +189,7 @@ impl Project {
                 .map_or(ConfigSource::Defaults, ConfigSource::Path),
             cache_enabled: (self.cache || self.no_cache).then_some(self.cache),
             selected_only: self.selected_only,
+            public_api: self.public_api,
             no_gitignore: self.no_gitignore,
             baseline: self.baseline,
             fail_on_warning: self.fail_on_warning || self.strict,

@@ -1,0 +1,19 @@
+# https://redis.io/docs/latest/develop/clients/redis-py/
+# Exclude shared command mixins. Both redis.asyncio and buffered pipelines use them.
+module = "redis"
+
+[base]
+self_returning_context_managers = ["redis.Redis", "redis.StrictRedis", "redis.client.Redis", "redis.from_url", "redis.Redis.from_url"]
+
+[base.aliases]
+"redis.StrictRedis" = "redis.Redis"
+"redis.client.Redis" = "redis.Redis"
+"redis.client.StrictRedis" = "redis.Redis"
+"redis.from_url" = "redis.Redis"
+"redis.Redis.from_url" = "redis.Redis"
+
+[[base.blocking]]
+owner = "redis.Redis"
+members = ["blpop", "brpop", "delete", "execute_command", "exists", "expire", "get", "hget", "hgetall", "hset", "incr", "keys", "lpush", "mget", "mset", "ping", "publish", "rpush", "scan", "set", "setex"]
+category = "network-io"
+help = "Use redis.asyncio.Redis and await the command"

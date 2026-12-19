@@ -7,8 +7,8 @@ pub mod storage;
 pub use invalidation::CacheInvalidation;
 pub use manifest::{
     CacheArtifact, CacheArtifactKind, CacheManifest, CachedFileKind, CachedFileResult,
-    CallSiteSyntax, ClassSyntax, DecoratorSyntax, FileSyntax, FunctionSyntax, ImportSyntax,
-    StorageKey, SyntaxLocation, sha256_hex,
+    CallSiteSyntax, ClassSyntax, ContextSyntax, DecoratorSyntax, FileSyntax, FunctionSyntax,
+    ImportSyntax, StorageKey, SyntaxLocation, sha256_hex,
 };
 pub use storage::{CacheStorage, StorageError};
 

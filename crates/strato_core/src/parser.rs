@@ -16,12 +16,12 @@ use thiserror::Error;
 use crate::{
     STRATO_VERSION,
     types::{
-        AnalysisWarning, CallSiteSyntax, ClassSyntax, FileKind, FileManifest, FileSyntax,
-        FunctionSyntax, ImportSyntax, SourceLocation,
+        AnalysisWarning, CallSiteSyntax, ClassSyntax, ContextSyntax, FileKind, FileManifest,
+        FileSyntax, FunctionSyntax, ImportSyntax, SourceLocation,
     },
 };
 
-const CACHE_FORMAT_VERSION: u32 = 4;
+const CACHE_FORMAT_VERSION: u32 = 5;
 
 /// Output from Phase 2 parsing.
 pub struct ParsedProject {
@@ -200,6 +200,18 @@ impl<'a> SyntaxCache<'a> {
 fn convert_file_syntax(syntax: adapter::AdapterFileSyntax) -> FileSyntax {
     FileSyntax {
         path: utf8_path(&syntax.path),
+        context: Box::new(ContextSyntax {
+            imports: syntax.context.imports,
+            bindings: syntax.context.bindings,
+            decorators: syntax.context.decorators,
+            callbacks: syntax.context.callbacks,
+            repeated: syntax
+                .context
+                .repeated
+                .into_iter()
+                .map(|(owner, ranges)| (owner, ranges.into_iter().map(convert_location).collect()))
+                .collect(),
+        }),
         kind: if syntax.is_stub {
             FileKind::Stub
         } else {

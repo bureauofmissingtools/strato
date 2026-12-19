@@ -1,0 +1,19 @@
+# https://docs.djangoproject.com/en/5.2/ref/models/querysets/
+# Leave lazy queryset construction and async methods alone.
+module = "django"
+
+[base.aliases]
+"django.db.models.query.QuerySet" = "django.db.models.QuerySet"
+"django.db.models.base.Model" = "django.db.models.Model"
+
+[[base.blocking]]
+owner = "django.db.models.QuerySet"
+members = ["aggregate", "bulk_create", "bulk_update", "count", "create", "delete", "exists", "first", "get", "get_or_create", "last", "update", "update_or_create"]
+category = "database-io"
+help = "Use the async QuerySet method"
+
+[[base.blocking]]
+owner = "django.db.models.Model"
+members = ["delete", "refresh_from_db", "save"]
+category = "database-io"
+help = "Use the async model method"

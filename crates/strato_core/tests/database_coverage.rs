@@ -122,7 +122,11 @@ fn every_documented_builtin_resolves_from_its_public_spelling() {
         );
         let (owner, member) = name.rsplit_once('.').unwrap();
         let class = owner.rsplit('.').next().unwrap();
-        let invocation = if owner == "socket.socket" || class.starts_with(char::is_uppercase) {
+        let invocation = if owner == "boto3.client" {
+            format!("{owner}('s3').{member}()")
+        } else if matches!(owner, "socket.socket" | "sqlalchemy.orm.scoped_session")
+            || class.starts_with(char::is_uppercase)
+        {
             format!("{owner}().{member}()")
         } else {
             format!("{name}()")

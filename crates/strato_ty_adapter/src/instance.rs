@@ -3,13 +3,116 @@
 
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::Expr;
-use ty_python_core::definition::DefinitionKind;
+use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_semantic::{
     SemanticModel,
-    types::ide_support::{ResolvedDefinition, definitions_for_attribute},
+    types::ide_support::{
+        ImportAliasResolution, ResolvedDefinition, definitions_for_attribute, definitions_for_name,
+    },
 };
 
-use crate::facade::imported_symbol;
+use crate::facade::{StratoTyFacade, imported_symbol};
+
+fn named_definition<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Option<Definition<'db>> {
+    let name = expr.as_name_expr()?;
+    let defs = definitions_for_name(
+        model,
+        name.id.as_str(),
+        name.into(),
+        ImportAliasResolution::ResolveAliases,
+    );
+    let [ResolvedDefinition::Definition(def)] = defs.as_slice() else {
+        return None;
+    };
+    Some(*def)
+}
+
+/// A task's publish methods contact the broker without executing the task
+/// body. Recover the receiver only from a known outermost Celery decorator.
+pub(crate) fn task_method(
+    facade: &StratoTyFacade,
+    model: &SemanticModel<'_>,
+    expr: &Expr,
+) -> Option<String> {
+    let attr = expr.as_attribute_expr()?;
+    if !matches!(attr.attr.as_str(), "delay" | "apply_async") {
+        return None;
+    }
+    let def = named_definition(model, &attr.value)?;
+    let db = model.db();
+    let DefinitionKind::Function(function) = def.kind(db) else {
+        return None;
+    };
+    let parsed = parsed_module(db, def.python_file(db)).load(db);
+    let decorator = &function.node(&parsed).decorator_list.first()?.expression;
+    let decorator = match decorator {
+        Expr::Call(call) if call.arguments.find_keyword("base").is_none() => &call.func,
+        Expr::Call(_) => return None,
+        _ => decorator,
+    };
+    let origin = SemanticModel::new(db, def.program_file(db));
+    let target = imported_symbol(&origin, decorator, true)?;
+    if !matches!(target.as_str(), "celery.shared_task" | "celery.Celery.task")
+        || origin
+            .resolve_module(Some("celery"), 0)
+            .and_then(|m| m.file(db))
+            .is_some_and(|file| facade.project().contains_raw_file(file))
+    {
+        return None;
+    }
+    Some(format!("celery.Task.{}", attr.attr))
+}
+
+/// `FastAPI` commonly publishes a dependency as `Annotated[Session, Depends(...)]`.
+/// Read the underlying type in its defining module. Never treat arbitrary
+/// generic arguments (e.g. the contents of a list) as the receiver.
+fn annotated_type(model: &SemanticModel<'_>, expr: &Expr) -> Option<String> {
+    let Expr::Subscript(subscript) = expr else {
+        return None;
+    };
+    let wrapper = imported_symbol(model, &subscript.value, false)?;
+    match wrapper.as_str() {
+        "typing.Annotated" | "typing_extensions.Annotated" => {
+            let Expr::Tuple(args) = &*subscript.slice else {
+                return None;
+            };
+            imported_symbol(model, args.elts.first()?, false)
+        }
+        "django.db.models.QuerySet"
+        | "django.db.models.query.QuerySet"
+        | "sqlalchemy.orm.scoped_session"
+        | "sqlalchemy.orm.scoping.scoped_session" => Some(wrapper),
+        _ => None,
+    }
+}
+
+fn receiver_type(model: &SemanticModel<'_>, expr: &Expr) -> Option<String> {
+    let expr = match expr {
+        Expr::Subscript(subscript)
+            if matches!(
+                imported_symbol(model, &subscript.value, false).as_deref(),
+                Some("typing.ClassVar" | "typing_extensions.ClassVar")
+            ) =>
+        {
+            &*subscript.slice
+        }
+        _ => expr,
+    };
+    if expr.is_subscript_expr() {
+        return annotated_type(model, expr);
+    }
+    let direct = imported_symbol(model, expr, false);
+    let db = model.db();
+    if let Some(def) = named_definition(model, expr)
+        && let DefinitionKind::Assignment(alias) = def.kind(db)
+        && alias.unpack().is_none()
+    {
+        let parsed = parsed_module(db, def.python_file(db)).load(db);
+        let origin = SemanticModel::new(db, def.program_file(db));
+        return annotated_type(&origin, alias.value(&parsed)).or(direct);
+    }
+    direct
+}
 
 pub(crate) fn instance_alias(
     model: &SemanticModel<'_>,
@@ -44,11 +147,9 @@ pub(crate) fn instance_alias(
     }
     let parsed = parsed_module(db, def.python_file(db)).load(db);
     let receiver = match def.kind(db) {
-        DefinitionKind::Parameter(param) => {
-            imported_symbol(model, param.annotation(&parsed)?, false)?
-        }
+        DefinitionKind::Parameter(param) => receiver_type(model, param.annotation(&parsed)?)?,
         DefinitionKind::AnnotatedAssignment(field) => {
-            imported_symbol(model, field.annotation(&parsed), false)?
+            receiver_type(model, field.annotation(&parsed))?
         }
         DefinitionKind::Assignment(field)
             if field.target(&parsed).is_attribute_expr() && field.unpack().is_none() =>
@@ -65,7 +166,7 @@ pub(crate) fn instance_alias(
                 let DefinitionKind::Parameter(param) = source.kind(db) else {
                     return None;
                 };
-                imported_symbol(model, param.annotation(&parsed)?, false)?
+                receiver_type(model, param.annotation(&parsed)?)?
             } else {
                 imported_symbol(model, &value.as_call_expr()?.func, false)?
             }

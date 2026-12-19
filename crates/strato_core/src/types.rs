@@ -125,7 +125,7 @@ pub struct PropertyDispatch {
 }
 
 /// Blocking config additions and removals.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct BlockingConfig {
     /// Custom blocking entries to add.
     pub add: Vec<BlockingEntry>,
@@ -229,7 +229,7 @@ fn module_boundary_matches(prefix: &str, qualified_name: &str) -> bool {
 }
 
 /// One blocking callable entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct BlockingEntry {
     /// Qualified callable name.
     pub name: String,
@@ -293,14 +293,14 @@ impl BlockingCategory {
 }
 
 /// Executor wrapper escape hatch configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct ExecutorWrapperConfig {
     /// Which wrapper parameter receives the callable.
     pub callable_param: CallableParam,
 }
 
 /// Callable parameter selector.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub enum CallableParam {
     /// Positional parameter index.
     Position(u64),
@@ -406,8 +406,8 @@ pub enum AnalysisWarning {
 // These Strato-owned structures are shared by the parser and the syntax
 // cache. Only normalized syntax crosses this boundary, never semantic facts.
 pub use strato_cache::{
-    CachedFileKind as FileKind, CallSiteSyntax, ClassSyntax, FileSyntax, FunctionSyntax,
-    ImportSyntax, SyntaxLocation as SourceLocation,
+    CachedFileKind as FileKind, CallSiteSyntax, ClassSyntax, ContextSyntax, FileSyntax,
+    FunctionSyntax, ImportSyntax, SyntaxLocation as SourceLocation,
 };
 
 /// In-memory semantic facts for one analysis run.

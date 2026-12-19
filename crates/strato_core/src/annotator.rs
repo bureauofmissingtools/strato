@@ -1,6 +1,6 @@
 //! Annotation classification over Strato-owned syntax and semantic facts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     graph::{BlockingStatus, CallableKind},
@@ -19,6 +19,8 @@ pub struct AnnotationEffects {
     pub statuses: BTreeMap<String, BlockingStatus>,
     /// First-party executor wrappers declared with `@unblocker`.
     pub executor_wrappers: BTreeMap<String, ExecutorWrapperConfig>,
+    /// Decorated sync callables that run on a worker by default.
+    pub offloaded: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +28,18 @@ enum AnnotationKind {
     Blocking,
     NonBlocking,
     Unblocker { callable_param: CallableParam },
+}
+
+/// These adapters replace a decorated synchronous callable with an awaitable
+/// that runs the original body in a worker. They can also wrap a callback inline.
+pub(crate) fn is_sync_adapter(name: &str) -> bool {
+    matches!(
+        name,
+        "asgiref.sync.sync_to_async"
+            | "asgiref.sync.SyncToAsync"
+            | "channels.db.database_sync_to_async"
+            | "channels.db.DatabaseSyncToAsync"
+    )
 }
 
 /// Classify resolved Strato annotations from syntax plus facade-normalized call facts.
@@ -51,6 +65,12 @@ pub fn classify_annotations(
                 continue;
             };
             let enclosing_key = format!("{path}:{enclosing}");
+            if let SemanticTarget::ExternalQualifiedNames(names) = &call.target
+                && names.iter().any(|name| is_sync_adapter(name))
+            {
+                effects.offloaded.insert(enclosing_key);
+                continue;
+            }
             if let SemanticTarget::ExternalQualifiedNames(names) = &call.target
                 && let Some(kind) = names.iter().find_map(|name| match name.as_str() {
                     "builtins.property"

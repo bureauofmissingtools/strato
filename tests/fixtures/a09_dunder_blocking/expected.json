@@ -25,6 +25,12 @@
           "end_line": 5,
           "end_column": 62
         },
+        "context": {
+          "source": "application",
+          "entry": "unknown",
+          "repeated": false
+        },
+        "category": "network-io",
         "code": "STRATO004",
         "severity": "error",
         "message": "Async function 'handler' calls blocking dunder method 'RemoteObject.__str__'",
@@ -83,6 +89,49 @@
       }
     ],
     "warnings": [],
+    "scan": {
+      "strato_version": "0.1.0",
+      "all_paths": false,
+      "full_project": true,
+      "baseline": false,
+      "public_api": false,
+      "config_fingerprint": "46b040456287cb1b72dd96d43c29a466c1f77f41288a3628bcfba25780f6ae0a"
+    },
+    "summary": {
+      "paths": 1,
+      "sites": 1,
+      "origins": {
+        "application": {
+          "paths": 1,
+          "sites": 1
+        }
+      },
+      "candidates": [
+        {
+          "function": "RemoteObject.__str__",
+          "category": "network-io",
+          "example": {
+            "file": "main.py",
+            "line": 5,
+            "column": 16,
+            "end_line": 5,
+            "end_column": 62
+          },
+          "context": {
+            "source": "application",
+            "entry": "unknown",
+            "repeated": false
+          },
+          "paths": 1,
+          "sites": 1,
+          "application_paths": 1,
+          "operations": [
+            "requests.get"
+          ],
+          "guidance": "Use an async client and reuse connections where possible."
+        }
+      ]
+    },
     "coverage": {
       "python_version": "3.9",
       "source_roots": [

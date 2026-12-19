@@ -7,6 +7,8 @@ use strato_core::{AnalysisOutput, coverage::Coverage, reporter::Report};
 struct Document<'a> {
     #[serde(flatten)]
     report: &'a Report,
+    scan: &'a strato_core::ScanMetadata,
+    summary: super::summary::Summary<'a>,
     coverage: &'a Coverage,
     exit_code: i32,
 }
@@ -16,6 +18,8 @@ pub(crate) fn render(out: &mut impl Write, analysis: &AnalysisOutput) -> io::Res
         &mut *out,
         &Document {
             report: &analysis.report,
+            scan: &analysis.scan,
+            summary: super::summary::Summary::new(&analysis.report.diagnostics),
             coverage: &analysis.coverage,
             exit_code: analysis.exit_code,
         },

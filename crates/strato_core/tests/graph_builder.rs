@@ -43,6 +43,7 @@ fn syntax(path: &Utf8PathBuf, functions: Vec<FunctionSyntax>) -> BTreeMap<Utf8Pa
     BTreeMap::from([(
         path.clone(),
         FileSyntax {
+            context: Box::default(),
             path: path.clone(),
             kind: FileKind::Source,
             functions,

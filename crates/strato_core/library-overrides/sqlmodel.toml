@@ -1,0 +1,14 @@
+# https://sqlmodel.tiangolo.com/tutorial/select/
+module = "sqlmodel"
+
+[base]
+self_returning_context_managers = ["sqlmodel.Session", "sqlmodel.orm.session.Session"]
+
+[base.aliases]
+"sqlmodel.orm.session.Session" = "sqlmodel.Session"
+
+[[base.blocking]]
+owner = "sqlmodel.Session"
+members = ["commit", "exec", "execute", "flush", "get", "refresh", "rollback", "scalar", "scalars"]
+category = "database-io"
+help = "Use an async SQLModel session"

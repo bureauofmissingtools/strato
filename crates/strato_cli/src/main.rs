@@ -1,7 +1,10 @@
 //! Strato command-line entry point.
 
 mod args;
+mod diff;
+mod doctor;
 mod output;
+mod runtime;
 
 use args::{Cli, Command};
 use clap::Parser;
@@ -17,6 +20,19 @@ fn main() {
 
 fn run(cli: Cli) -> i32 {
     match cli.command {
+        Command::Record {
+            output,
+            root,
+            threshold_ms,
+            command,
+        } => runtime::record(output, root, threshold_ms, command),
+        Command::Report {
+            file,
+            check,
+            output,
+        } => runtime::report(file, check, output),
+        Command::Doctor { project, output } => doctor::run(project, output),
+        Command::Diff { base, head, output } => diff::run(&base, &head, output),
         Command::Overrides {
             distribution,
             profile,
@@ -51,6 +67,7 @@ fn run(cli: Cli) -> i32 {
             fail_on,
             max_findings,
             all_paths,
+            details,
             quiet,
             verbose,
         } => {
@@ -72,31 +89,39 @@ fn run(cli: Cli) -> i32 {
             }
             match strato_core::analyze_paths_with_options(&paths, &options) {
                 Ok(analysis) => {
-                    if verbose > 0 && !quiet {
-                        eprintln!(
-                            "{}, {}, {}",
-                            output::text::count(analysis.source_files, "source file"),
-                            output::text::count(analysis.unresolved_calls, "unresolved call"),
-                            output::text::count(analysis.report.warnings.len(), "analysis warning")
-                        );
-                    }
-                    if verbose > 1 && !quiet {
-                        eprintln!(
-                            "Python {}, roots {:?}",
-                            analysis.coverage.python_version, analysis.coverage.source_roots
-                        );
-                        for (path, reason) in &analysis.coverage.skipped {
-                            eprintln!("Skipped {path} ({reason})");
-                        }
+                    if !quiet {
+                        print_progress(&analysis, verbose);
                     }
                     write_output(analysis.exit_code, |out| match analysis.output_format {
-                        OutputFormat::Text => output::text::render(out, &analysis, quiet),
+                        OutputFormat::Text => {
+                            output::text::render(out, &analysis, quiet, details || all_paths)
+                        }
                         OutputFormat::Json => output::json::render(out, &analysis),
                         OutputFormat::Sarif => output::sarif::render(out, &analysis),
                     })
                 }
                 Err(error) => handle_error(error),
             }
+        }
+    }
+}
+
+fn print_progress(analysis: &strato_core::AnalysisOutput, verbose: u8) {
+    if verbose > 0 {
+        eprintln!(
+            "{}, {}, {}",
+            output::text::count(analysis.source_files, "source file"),
+            output::text::count(analysis.unresolved_calls, "unresolved call"),
+            output::text::count(analysis.report.warnings.len(), "analysis warning")
+        );
+    }
+    if verbose > 1 {
+        eprintln!(
+            "Python {}, roots {:?}",
+            analysis.coverage.python_version, analysis.coverage.source_roots
+        );
+        for (path, reason) in &analysis.coverage.skipped {
+            eprintln!("Skipped {path} ({reason})");
         }
     }
 }

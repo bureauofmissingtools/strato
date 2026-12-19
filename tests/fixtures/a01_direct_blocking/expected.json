@@ -25,6 +25,12 @@
           "end_line": 4,
           "end_column": 18
         },
+        "context": {
+          "source": "application",
+          "entry": "unknown",
+          "repeated": false
+        },
+        "category": "sleep",
         "code": "STRATO001",
         "severity": "error",
         "message": "Direct blocking call to 'time.sleep' in async function 'handler'",
@@ -64,6 +70,49 @@
       }
     ],
     "warnings": [],
+    "scan": {
+      "strato_version": "0.1.0",
+      "all_paths": false,
+      "full_project": true,
+      "baseline": false,
+      "public_api": false,
+      "config_fingerprint": "46b040456287cb1b72dd96d43c29a466c1f77f41288a3628bcfba25780f6ae0a"
+    },
+    "summary": {
+      "paths": 1,
+      "sites": 1,
+      "origins": {
+        "application": {
+          "paths": 1,
+          "sites": 1
+        }
+      },
+      "candidates": [
+        {
+          "function": "handler",
+          "category": "sleep",
+          "example": {
+            "file": "main.py",
+            "line": 4,
+            "column": 5,
+            "end_line": 4,
+            "end_column": 18
+          },
+          "context": {
+            "source": "application",
+            "entry": "unknown",
+            "repeated": false
+          },
+          "paths": 1,
+          "sites": 1,
+          "application_paths": 1,
+          "operations": [
+            "time.sleep"
+          ],
+          "guidance": "Use asyncio.sleep() or offload the call from the async function"
+        }
+      ]
+    },
     "coverage": {
       "python_version": "3.9",
       "source_roots": [

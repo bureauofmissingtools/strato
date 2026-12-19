@@ -177,3 +177,50 @@ fn sibling_stub_origins_are_portable_and_respect_aliases() {
         "../types/client.pyi"
     );
 }
+
+#[test]
+fn mixed_origins_rank_application_work_and_keep_full_counts() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("app.py"),
+        "import time\ndef shared():\n    time.sleep(1)\n    time.sleep(2)\nasync def serve(): shared()\n").unwrap();
+    fs::write(root.path().join("test_app.py"),
+        "import time\nfrom app import shared\nasync def test_a(): shared()\nasync def test_b(): shared()\nasync def test_only(): time.sleep(3)\n").unwrap();
+    let check = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_strato"))
+            .current_dir(root.path())
+            .arg("check")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let json: Value = serde_json::from_str(&check(&["--output", "json"])).unwrap();
+    let expanded: Value =
+        serde_json::from_str(&check(&["--output", "json", "--all-paths"])).unwrap();
+    let summary = &json["summary"];
+    assert_eq!(summary, &expanded["summary"]);
+    assert_eq!(summary["paths"], 7);
+    assert_eq!(summary["sites"], 3);
+    assert_eq!(summary["origins"]["test"]["paths"], 5);
+    assert_eq!(summary["origins"]["application"]["sites"], 2);
+    let first = &summary["candidates"][0];
+    assert_eq!(first["sites"], 2);
+    assert_eq!(first["paths"], 6);
+    assert_eq!(first["application_paths"], 2);
+    assert_eq!(first["category"], "sleep");
+    let text = check(&[]);
+    assert!(text.contains("2 application / 6 paths total"), "{text}");
+    assert!(!text.contains("test_only"), "{text}");
+    assert!(check(&["--details"]).contains("test_only"));
+    assert_eq!(check(&["--all-paths"]).matches("error STRATO").count(), 7);
+}
+
+#[test]
+fn equal_context_prefers_external_waits_to_frequent_metadata_checks() {
+    let source = "import os, time\ndef exists(): os.stat('.')\nasync def serve():\n    exists()\n    exists()\n    time.sleep(1)\n";
+    let report: Value = serde_json::from_str(&run(source, "", "json", 1)).unwrap();
+    let candidates = &report["summary"]["candidates"];
+    assert_eq!(candidates[0]["category"], "sleep");
+    assert_eq!(candidates[1]["paths"], 2);
+}

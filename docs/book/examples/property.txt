@@ -1,3 +1,8 @@
+Async entry             Paths    Sites
+Application/library         1        1
+Total                       1        1
+
+1. load_remote · network-io · application/library · 1 path, 1 site
 main.py:12:20: error STRATO003: Async function 'handler' accesses blocking property 'DataFetcher.data'
   12 |     return fetcher.data
      |                    ^
@@ -7,4 +12,5 @@ main.py:12:20: error STRATO003: Async function 'handler' accesses blocking prope
   main.py:9:12: blocking call: requests.get
   main.py:16:5: async boundary
   help: Avoid blocking I/O in property accessors used from async code. Use aiohttp or httpx.AsyncClient
+  review: Use an async client and reuse connections where possible.
 1 finding, 0 warnings across 1 source file

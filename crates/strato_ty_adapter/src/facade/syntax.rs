@@ -1,8 +1,8 @@
 //! Strato-owned syntax extraction. No semantic queries or database handles.
 use super::{Expr, Stmt, ast, lambda_name, qualify, snippet};
 use crate::targets::{
-    AdapterCallSiteSyntax, AdapterClassSyntax, AdapterFileSyntax, AdapterFunctionSyntax,
-    AdapterImportSyntax, FileInfo, SourceLocation,
+    AdapterCallSiteSyntax, AdapterClassSyntax, AdapterContextSyntax, AdapterFileSyntax,
+    AdapterFunctionSyntax, AdapterImportSyntax, FileInfo, SourceLocation,
 };
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, walk_expr, walk_stmt};
 use ruff_text_size::Ranged;
@@ -11,6 +11,8 @@ pub(super) struct SyntaxCollector<'s> {
     source: &'s str,
     is_stub: bool,
     scope: Option<String>,
+    owner: Option<u32>,
+    context: AdapterContextSyntax,
     functions: Vec<AdapterFunctionSyntax>,
     classes: Vec<AdapterClassSyntax>,
     imports: Vec<AdapterImportSyntax>,
@@ -23,12 +25,104 @@ impl<'s> SyntaxCollector<'s> {
             source,
             is_stub,
             scope: None,
+            owner: None,
+            context: AdapterContextSyntax::default(),
             functions: vec![],
             classes: vec![],
             imports: vec![],
             call_sites: vec![],
         }
     }
+    pub(super) fn collect(&mut self, body: &[Stmt]) {
+        // Only unconditional module-level imports and direct assignments
+        // establish potential decorator receivers. Ignore local lookalikes.
+        if !self.is_stub {
+            for stmt in body {
+                match stmt {
+                    Stmt::Import(i) => self.module_imports(&i.names),
+                    Stmt::ImportFrom(i) => self.module_imports(&i.names),
+                    Stmt::Assign(a) => {
+                        for target in &a.targets {
+                            self.binding(target, Some(&a.value));
+                        }
+                    }
+                    Stmt::AnnAssign(a) => self.binding(&a.target, a.value.as_deref()),
+                    _ => {}
+                }
+            }
+        }
+        self.visit_body(body);
+    }
+
+    fn module_imports(&mut self, aliases: &[ast::Alias]) {
+        self.context
+            .imports
+            .extend(aliases.iter().map(|a| u32::from(a.start())));
+    }
+
+    fn binding(&mut self, target: &Expr, value: Option<&Expr>) {
+        if let Some(name) = target.as_name_expr() {
+            let constructor = value
+                .and_then(Expr::as_call_expr)
+                .and_then(|c| dotted(&c.func));
+            self.context
+                .bindings
+                .push((name.id.to_string(), constructor));
+        }
+    }
+
+    fn repeated(&mut self, location: SourceLocation) {
+        if let Some(owner) = self.owner {
+            self.context
+                .repeated
+                .entry(owner)
+                .or_default()
+                .push(location);
+        }
+    }
+
+    fn repeated_body(&mut self, body: &[Stmt]) {
+        if let (Some(first), Some(last)) = (body.first(), body.last()) {
+            self.repeated(SourceLocation {
+                start: first.start().into(),
+                end: last.end().into(),
+            });
+        }
+    }
+
+    fn comprehension(&mut self, element: &Expr, generators: &[ast::Comprehension]) {
+        self.repeated(SourceLocation::from_range(element.range()));
+        for (index, generator) in generators.iter().enumerate() {
+            // The outer iterable is evaluated once, before iteration.
+            if index > 0 {
+                self.repeated(SourceLocation::from_range(generator.iter.range()));
+            }
+            for filter in &generator.ifs {
+                self.repeated(SourceLocation::from_range(filter.range()));
+            }
+        }
+    }
+
+    fn callbacks(&mut self, call: &ast::ExprCall) {
+        let Some(path) = dotted(&call.func) else {
+            return;
+        };
+        for (index, arg) in call.arguments.args.iter().take(2).enumerate() {
+            if let Some(name) = arg.as_name_expr() {
+                self.context
+                    .callbacks
+                    .push((path.clone(), index.to_string(), name.id.to_string()));
+            }
+        }
+        for arg in &call.arguments.keywords {
+            if let (Some(key), Some(name)) = (&arg.arg, arg.value.as_name_expr()) {
+                self.context
+                    .callbacks
+                    .push((path.clone(), key.to_string(), name.id.to_string()));
+            }
+        }
+    }
+
     pub(super) fn finish(mut self, file: &FileInfo) -> AdapterFileSyntax {
         self.functions
             .sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name));
@@ -46,6 +140,7 @@ impl<'s> SyntaxCollector<'s> {
         self.classes
             .sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name));
         AdapterFileSyntax {
+            context: self.context,
             file: file.id(),
             path: file.path().to_path_buf(),
             is_stub: self.is_stub,
@@ -71,8 +166,29 @@ impl<'a> SourceOrderVisitor<'a> for SyntaxCollector<'_> {
                 });
                 if !self.is_stub {
                     self.visit_parameters(&f.parameters);
+                    let offset = f.name.start().into();
+                    if self.owner.is_none() {
+                        for decorator in &f.decorator_list {
+                            let expr = &decorator.expression;
+                            let (callee, literal) = if let Expr::Call(call) = expr {
+                                let value = call
+                                    .arguments
+                                    .find_argument_value("event_type", 0)
+                                    .and_then(Expr::as_string_literal_expr)
+                                    .map(|s| s.value.to_str().to_owned());
+                                (call.func.as_ref(), value)
+                            } else {
+                                (expr, None)
+                            };
+                            if let Some(path) = dotted(callee) {
+                                self.context.decorators.push((offset, path, literal));
+                            }
+                        }
+                    }
                     let old = self.scope.replace(name);
+                    let owner = self.owner.replace(offset);
                     self.visit_body(&f.body);
+                    self.owner = owner;
                     self.scope = old;
                 }
             }
@@ -115,6 +231,15 @@ impl<'a> SourceOrderVisitor<'a> for SyntaxCollector<'_> {
                         location: SourceLocation::from_range(alias.range()),
                     }));
             }
+            Stmt::For(stmt_for) => {
+                self.repeated_body(&stmt_for.body);
+                walk_stmt(self, stmt);
+            }
+            Stmt::While(stmt_while) => {
+                self.repeated(SourceLocation::from_range(stmt_while.test.range()));
+                self.repeated_body(&stmt_while.body);
+                walk_stmt(self, stmt);
+            }
             _ => walk_stmt(self, stmt),
         }
     }
@@ -136,11 +261,28 @@ impl<'a> SourceOrderVisitor<'a> for SyntaxCollector<'_> {
                 location: SourceLocation::from_range(lambda.range()),
             });
             let old = self.scope.replace(qualified_name);
+            let owner = self.owner.replace(lambda.start().into());
             self.visit_expr(&lambda.body);
+            self.owner = owner;
             self.scope = old;
             return;
         }
-        if expr.is_call_expr() {
+        match expr {
+            Expr::ListComp(c) => self.comprehension(&c.elt, &c.generators),
+            Expr::SetComp(c) => self.comprehension(&c.elt, &c.generators),
+            Expr::Generator(c) => self.comprehension(&c.elt, &c.generators),
+            Expr::DictComp(c) => {
+                if let Some(key) = &c.key {
+                    self.repeated(SourceLocation::from_range(key.range()));
+                }
+                self.comprehension(&c.value, &c.generators);
+            }
+            _ => {}
+        }
+        if let Expr::Call(call) = expr {
+            if self.scope.is_none() {
+                self.callbacks(call);
+            }
             self.call_sites.push(AdapterCallSiteSyntax {
                 enclosing_qualified_name: self.scope.clone(),
                 expression: snippet(self.source, expr.range()),
@@ -156,4 +298,8 @@ fn decorators(source: &str, decorators: &[ast::Decorator]) -> Vec<String> {
         .iter()
         .map(|decorator| snippet(source, decorator.expression.range()))
         .collect()
+}
+
+fn dotted(expr: &Expr) -> Option<String> {
+    Some(ast::name::UnqualifiedName::from_expr(expr)?.to_string())
 }

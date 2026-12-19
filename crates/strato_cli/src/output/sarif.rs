@@ -167,8 +167,9 @@ fn result(prefix: &str, diagnostic: &Diagnostic) -> Value {
             "locations": diagnostic.chain.iter().map(|link|thread_flow_location(prefix,link)).collect::<Vec<_>>()
         }]}],
     });
+    value["properties"] = json!({"context":diagnostic.context, "category":diagnostic.category});
     if let Some(additional) = diagnostic.additional_paths {
-        value["properties"] = json!({"additionalPaths":additional});
+        value["properties"]["additionalPaths"] = json!(additional);
     }
     if !diagnostic.related_locations.is_empty() {
         value["relatedLocations"] = Value::Array(

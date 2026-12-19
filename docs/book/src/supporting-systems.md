@@ -1,10 +1,14 @@
 # CLI and exit codes
 
+This page tracks [the unstable build](./installation.md#unstable). The 0.1.0 release lacks the new summary, `--public-api`, `--details`, `doctor`, `diff`, `record` and `report`.
+
 ## CLI interface
 
 Pass files or directories that belong to one project. File arguments with a project boundary pull in surrounding source for the call graph. The CLI reports chains touching selected files. See [source selection](./appendix-d-configuration-schema.md#source-selection-and-python-version) for directory and loose-file behavior.
 
-Use `strato check` to report blocking calls and enforce a finding budget. Use [`strato impact`](./impact.md) to compare possible fixes.
+Use `strato check` to report blocking calls and enforce a finding budget. Use [`doctor`](#doctor-options) to investigate coverage, [`impact`](./impact.md) to compare fixes and [`diff`](./ci.md#compare-two-revisions) to catch new paths. To measure a trusted Python workload, see [`record` and `report`](./runtime.md).
+
+## Check options
 
 ```text
 strato check [PATHS...] [OPTIONS]
@@ -24,6 +28,7 @@ strato check [PATHS...] [OPTIONS]
 | `--write-baseline PATH` | Record accepted interventions in a versioned JSON file. |
 | `--baseline PATH` | Report interventions absent from this file. |
 | `--selected-only` | Restrict graph construction to selected sources. |
+| `--public-api` | Treat [public async functions and methods](#public-api-entry-points) in application code as independent entry points. |
 | `--no-gitignore` | Include Git-ignored sources. |
 | `--cache` | Persist syntax artifacts locally. |
 | `--no-cache` | Skip reading and populating the syntax cache. |
@@ -31,15 +36,58 @@ strato check [PATHS...] [OPTIONS]
 | `--first-party MODULES` | Restrict first-party analysis to comma-separated dotted module prefixes. |
 | `--site-packages DIR` | Supply [installed library metadata](./library-overrides.md#how-selection-works). Repeat to combine directories. |
 | `--python-version VER` | Target Python 3.7 through 3.15. Defaults to the lowest compatible minor in `project.requires-python`, falling back to 3.9. |
+| `--details` | Print every grouped diagnostic and warning in text. |
 | `--all-paths` | Expand grouped findings to show each selected async entry path. |
 | `-q`, `--quiet` | Suppress progress, summaries and clean text output. Preserve diagnostics, warnings and machine-readable output. |
 | `-v`, `--verbose` | Print input paths, source file count, unresolved call count and analysis warning count to stderr. Repeat as `-vv` for target version, roots and skipped paths. |
 
 The CLI defaults to the current directory. Use `strato --version` to inspect the installed binary and `strato check --help` for the full option list.
 
-In text, JSON and SARIF, the CLI groups paths with the same diagnostic code, primary site, terminal site and root cause. The report shows a representative shortest chain and counts other paths. Two different terminal calls within the same getter remain separate. Use `--all-paths` to inspect the other async callers. Each caller still uses shortest paths to distinct terminal calls. Strato does not enumerate every possible route through cycles.
+In text, JSON and SARIF, the CLI groups paths with the same diagnostic code, primary site, terminal site, root cause and execution context. Each group shows a representative shortest chain and counts other paths. Two different terminal calls within the same getter remain separate.
+
+The default text report shows up to three [fix candidates](./error-reporting-diagnostics.md) and three warnings. Use `--details` to see every group in text or `--all-paths` to inspect individual async callers. Neither flag changes the finding budget. Each caller still uses shortest paths to distinct terminal calls. Strato does not enumerate every possible route through cycles.
 
 Use [`strato overrides`](./library-overrides.md#inspect-a-release) to inspect the installed library catalog. Version coverage advisories never fail a gate.
+
+## Public API entry points
+
+Use `--public-api` when callers outside the project can invoke an async function with arguments that local callers never supply. Save this as `app.py` in an empty directory.
+
+```python
+import time
+
+async def send(slow=True):
+    if slow:
+        time.sleep(1)
+
+async def fast():
+    await send(False)
+```
+
+`strato check .` follows the call from `fast`. Its argument rules out the blocking branch, so the check exits 0. Run `strato check . --public-api` and expect exit 1. Strato now also considers `send` on its own and reports the path to `time.sleep`.
+
+The function and any enclosing classes must have names without leading underscores. Functions nested inside other functions do not qualify. Public application functions already remain independent when their only callers are tests or examples. The option extends this behavior to callers in application code. It applies to `check`, `doctor` and `impact`. Use the same setting for both sides of a [comparison](./ci.md#compare-two-revisions).
+
+## Doctor options
+
+```text
+strato doctor [PATHS...] [OPTIONS]
+```
+
+Run `strato doctor .` with the same project, environment and selection flags as `check`. Start with the project root, configuration file, Python target, source roots and counts of selected, analyzed and failed files. Then look for skipped files, missing imports and unresolved call locations. The advice at the end suggests what to check next.
+
+Compare **Import site-packages** with **Metadata** if Strato appears to use the wrong dependency version. `--site-packages DIR` selects installed version metadata for [library overrides](./library-overrides.md#how-selection-works). Import resolution still uses the Python environment. The catalog lists reviewed versions for the target even when Strato detected no installed version.
+
+The default format is text. Use `--output json` for scan settings, `environment`, `catalog`, [`coverage`](./appendix-c-output-format-specifications.md#warnings-and-coverage), `warnings`, `advice` and `exit_code`. Compare `environment.site_packages` with `environment.metadata_directories` and inspect `coverage.library_overrides` for detected versions. Review local paths before sharing the report.
+
+For example, run these commands from the root of a Strato checkout.
+
+```bash
+strato doctor tests/fixtures/a51_unresolved_import_precision
+strato doctor tests/fixtures/a51_unresolved_import_precision --strict --output json
+```
+
+The first command exits 0 and shows the missing import from `does_not_exist`. The second exits 1 because `--strict` rejects the import warning, even though `coverage.unresolved_calls` is zero.
 
 ## Impact options
 
@@ -55,16 +103,35 @@ strato impact [PATHS...] [OPTIONS]
 
 The command shares project selection, `--config`, Python version, cache options, `--baseline` and analysis coverage checks with `check`. Run `strato impact --help` for the full list. A plan changes the projection only. It never edits the selected files.
 
+## Diff options
+
+```text
+strato diff BASE.json HEAD.json [--output text|json]
+```
+
+Compare two full, expanded `check` reports in base-to-head order. The default text output lists new exposures and coverage losses. Use `--output json` to also inspect individual paths that disappeared. See [how to generate compatible reports](./ci.md#compare-two-revisions).
+
+## Record and report options
+
+```text
+strato record [--output FILE] [--root DIR] [--threshold-ms MS] -- python ...
+strato report [FILE] [--check FILE] [--output text|json]
+```
+
+`record` **executes the command** following `--`. Its output file defaults to `strato-runtime.json`, the project root to the current directory and the threshold to 10 ms. Supply a positive finite threshold. `report` reads that default file or the named recording and prints text by default. Pass `--check` a JSON report from the same source revision to [compare observed calls with static paths](./runtime.md).
+
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Policy passed. Advisory findings and analysis warnings may still be present. |
-| 1 | A coverage check failed, or `check` exceeded its finding budget. |
+| 1 | A coverage check failed, `check` exceeded its finding budget or `diff` found new exposures. |
 | 2 | Invalid arguments, invalid configuration or fatal setup, I/O or reporting failure. |
 | 3 | No usable selected sources, including when all selected files fail to parse. |
 
-`impact` returns 0 with findings when the coverage policy passes. Use `--strict` to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.
+`impact` and `doctor` return 0 with findings when the coverage policy passes. Use `--strict` to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.
+
+`diff` exits 0 for coverage losses alone and 2 for incompatible reports. `report` exits 0 on success regardless of measured durations. `record` passes through the child command's status, which can fall outside this table. If the child succeeds but recording fails, `record` exits 2.
 
 A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use `strato check -v` to inspect analysis coverage, particularly after changing import paths.
 

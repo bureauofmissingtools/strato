@@ -24,6 +24,10 @@ jobs:
           python-version: '3.12'
       - name: Test release planning and packaging
         run: python -m unittest discover -s tests -p 'test_release*.py'
+      - name: Verify opt-in asyncio instrumentation
+        run: python tests/test_runtime.py
+      - name: Test the offline audit comparison harness
+        run: python -m unittest discover -s experiments/audits
       - name: Check published examples against the CLI
         run: |
           cargo build --locked -p strato_cli

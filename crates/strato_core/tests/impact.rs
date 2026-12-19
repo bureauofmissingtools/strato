@@ -4,6 +4,147 @@ use std::{collections::BTreeSet, fs};
 use strato_core::{AnalysisOptions, analyze_impact, analyze_path_with_options};
 
 #[test]
+fn a_safe_test_call_does_not_hide_an_application_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let options = AnalysisOptions::defaults();
+    fs::write(
+        root.join("app.py"),
+        "import time
+async def send(slow=True):
+    if slow: time.sleep(1)
+",
+    )
+    .unwrap();
+    let before = analyze_path_with_options(root, &options).unwrap();
+    assert_eq!(before.report.diagnostics.len(), 1);
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(
+        root.join("tests/test_app.py"),
+        "from app import send\nasync def test_fast(): await send(False)\n",
+    )
+    .unwrap();
+    let after = analyze_path_with_options(root, &options).unwrap();
+    assert_eq!(after.report.diagnostics, before.report.diagnostics);
+    let impact = analyze_impact(&[root], &options, &[]).unwrap();
+    assert_eq!(impact.summary.entries, 1);
+    assert_eq!(impact.summary.findings, 1);
+}
+
+#[test]
+fn independent_origins_share_a_fix_but_nested_callers_stay_nested() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let options = AnalysisOptions::defaults();
+    fs::write(root.join("pyproject.toml"), "[tool.strato]\n").unwrap();
+    fs::write(
+        root.join("app.py"),
+        "import time
+def wait(): time.sleep(1)
+async def nested(): wait()
+async def send(): await nested()
+async def _private(slow):
+    if slow: time.sleep(2)
+",
+    )
+    .unwrap();
+    fs::create_dir(root.join("examples")).unwrap();
+    fs::write(
+        root.join("examples/client.py"),
+        "from app import send\nasync def example(): await send()\n",
+    )
+    .unwrap();
+    let test = root.join("test_app.py");
+    fs::write(
+        &test,
+        "from app import send, _private
+async def exercise(): await send()
+async def test_send():
+    await exercise()
+    await _private(False)
+",
+    )
+    .unwrap();
+    let result = analyze_path_with_options(root, &options).unwrap();
+    let mut origins = result
+        .report
+        .diagnostics
+        .iter()
+        .map(|d| d.chain[0].function.as_str())
+        .collect::<Vec<_>>();
+    origins.sort_unstable();
+    assert_eq!(origins, ["example", "send", "test_send"]);
+    let impact = analyze_impact(&[root], &options, &["app.py:2".into()]).unwrap();
+    assert_eq!(impact.summary.entries, 3);
+    assert_eq!(impact.summary.findings, 3);
+    assert_eq!(impact.summary.terminal_sites, 1);
+    assert_eq!(impact.helpers[0].cleared, 3);
+    assert_eq!(impact.plan[0].remaining, 0);
+
+    let selected = analyze_path_with_options(&test, &options).unwrap();
+    assert_eq!(selected.report.diagnostics.len(), 1);
+    assert_eq!(
+        selected.report.diagnostics[0].chain[0].function,
+        "test_send"
+    );
+    assert_eq!(
+        analyze_impact(&[test], &options, &[])
+            .unwrap()
+            .summary
+            .entries,
+        1
+    );
+}
+
+#[test]
+fn public_api_entries_are_optional_within_the_application() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("app.py"),
+        "import time
+class Client:
+    async def send(self, slow=True):
+        if slow: time.sleep(1)
+    async def _send(self, slow=True):
+        if slow: time.sleep(2)
+async def fast():
+    async def local(slow=True):
+        if slow: time.sleep(3)
+    await Client().send(False)
+    await Client()._send(False)
+    await local(False)
+",
+    )
+    .unwrap();
+    let options = AnalysisOptions::defaults();
+    assert_eq!(
+        analyze_path_with_options(root, &options)
+            .unwrap()
+            .report
+            .diagnostics,
+        []
+    );
+    let public = AnalysisOptions {
+        public_api: true,
+        ..options
+    };
+    let result = analyze_path_with_options(root, &public).unwrap();
+    assert_eq!(result.report.diagnostics.len(), 1);
+    assert_eq!(
+        result.report.diagnostics[0].chain[0].function,
+        "Client.send"
+    );
+    assert_eq!(
+        analyze_impact(&[root], &public, &[])
+            .unwrap()
+            .summary
+            .entries,
+        1
+    );
+}
+
+#[test]
 fn projections_match_fresh_scans_for_every_subset_of_overlapping_fixes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

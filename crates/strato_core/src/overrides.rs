@@ -79,6 +79,13 @@ struct Release {
     rules: Rules,
 }
 
+impl Release {
+    fn supports_target(&self, python: &str, platform: &str) -> bool {
+        (self.python.is_empty() || self.python.iter().any(|v| v == python))
+            && (self.platforms.is_empty() || self.platforms.iter().any(|v| v == platform))
+    }
+}
+
 #[derive(Deserialize, Serialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Rules {
@@ -232,11 +239,9 @@ impl Library {
     }
 
     fn find(&self, version: &Version, python: &str, platform: &str) -> Option<&Release> {
-        self.release.iter().find(|r| {
-            r.versions.contains(version)
-                && (r.python.is_empty() || r.python.iter().any(|v| v == python))
-                && (r.platforms.is_empty() || r.platforms.iter().any(|v| v == platform))
-        })
+        self.release
+            .iter()
+            .find(|r| r.versions.contains(version) && r.supports_target(python, platform))
     }
 }
 
@@ -299,12 +304,50 @@ pub fn inspect(
     Ok(output)
 }
 
-fn platform() -> &'static str {
+/// Runtime platform used by catalog selectors.
+#[must_use]
+pub fn platform() -> &'static str {
     match std::env::consts::OS {
         "windows" => "win32",
         "macos" => "darwin",
         os => os,
     }
+}
+
+/// Bundled releases reviewed for the host platform and target Python.
+/// Libraries with only base rules need no installed metadata.
+#[derive(Serialize)]
+pub struct CatalogSummary {
+    /// Identifier shared with the overrides command.
+    pub revision: &'static str,
+    /// Distributions that have no release-specific rules.
+    pub base_only: BTreeSet<&'static str>,
+    /// Distributions with release-specific rules and eligible versions.
+    pub reviewed: BTreeMap<&'static str, BTreeSet<&'static Version>>,
+}
+
+/// Summarize available rules using the same selectors as an installed release.
+#[must_use]
+pub fn catalog_summary(python: &str) -> CatalogSummary {
+    let mut summary = CatalogSummary {
+        revision: &REVISION,
+        base_only: BTreeSet::new(),
+        reviewed: BTreeMap::new(),
+    };
+    for (&name, library) in CATALOG.iter() {
+        if library.release.is_empty() {
+            summary.base_only.insert(name);
+        } else {
+            let versions = library
+                .release
+                .iter()
+                .filter(|release| release.supports_target(python, platform()))
+                .flat_map(|release| &release.versions)
+                .collect();
+            summary.reviewed.insert(name, versions);
+        }
+    }
+    summary
 }
 
 /// Details of the per-distribution decision in a coverage report.
@@ -346,10 +389,11 @@ pub(crate) fn select(
     manifest: &mut FileManifest,
     options: &AnalysisOptions,
     warnings: &mut Vec<AnalysisWarning>,
+    site_packages: &strato_ty_adapter::facade::FacadeResult<Vec<camino::Utf8PathBuf>>,
 ) -> Result<BTreeMap<String, Selection>, DiscoverError> {
     let mut found = BTreeMap::new();
     if options.site_packages.is_empty() {
-        match facade.site_packages() {
+        match site_packages {
             Ok(paths) => {
                 for path in paths {
                     if let Err(err) = installed::scan(path.as_std_path(), &mut found) {

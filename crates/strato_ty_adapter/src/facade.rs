@@ -159,7 +159,7 @@ impl StratoTyFacade {
             let source = source_text(self.project.db(), project_file.raw);
             let file_info = self.project.file_info(file).expect("file id was checked");
             let mut collector = SyntaxCollector::new(source.as_str(), file_info.is_stub());
-            collector.visit_body(parsed.suite());
+            collector.collect(parsed.suite());
             collector.finish(&file_info)
         })
     }
@@ -396,6 +396,11 @@ impl StratoTyFacade {
         }
         if matches!(resolved, ResolvedTarget::FirstPartyDefinition(_)) {
             return resolved;
+        }
+        if resolved.is_unknown()
+            && let Some(alias) = crate::instance::task_method(self, model, expr)
+        {
+            return external(alias);
         }
         // Public library names govern database overrides (io.open and
         // builtins.open may be configured independently). For project exports

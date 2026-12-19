@@ -5,12 +5,54 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+use camino::{Utf8Path, Utf8PathBuf};
+use serde::Serialize;
 use strato_ty_adapter::predicates::{contradicts, forward};
 
 use crate::{
+    context::framework_entries,
     graph::{BlockingStatus, CallEdge, CallGraph, EdgeKind, NodeId},
-    types::SourceLocation,
+    reporter::relative_path,
+    types::{FileKind, FileSyntax, SourceLocation, definition_key},
 };
+
+/// Source of an async entry, independent of its downstream call sites.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceContext {
+    /// Application or library code.
+    #[default]
+    Application,
+    /// Tests and their fixtures.
+    Test,
+    /// Example programs.
+    Example,
+}
+
+impl SourceContext {
+    /// Classify a project-relative source path using directory and file names.
+    #[must_use]
+    pub fn from_path(relative: &str) -> Self {
+        let mut parts = relative.rsplit(['/', '\\']);
+        let filename = parts.next().unwrap_or_default();
+        let stem = filename.strip_suffix(".py").unwrap_or(filename);
+        if matches!(stem, "test" | "tests" | "conftest")
+            || stem.starts_with("test_")
+            || stem.ends_with("_test")
+            || parts.clone().any(|part| matches!(part, "test" | "tests"))
+        {
+            Self::Test
+        } else if matches!(stem, "example" | "examples")
+            || stem.starts_with("example_")
+            || stem.ends_with("_example")
+            || parts.any(|part| matches!(part, "example" | "examples"))
+        {
+            Self::Example
+        } else {
+            Self::Application
+        }
+    }
+}
 
 /// Propagation output consumed by later reporting phases.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,8 +158,65 @@ fn transmitting_edges(graph: &CallGraph) -> (Vec<Vec<&CallEdge>>, bool) {
     (outgoing, filtered)
 }
 
-pub(crate) fn propagate_for_report(graph: &mut CallGraph) -> PropagationResult {
-    let (outgoing, filtered) = transmitting_edges(graph);
+#[derive(Clone, Copy, Default)]
+struct EntryPolicy {
+    context: SourceContext,
+    public: bool,
+    independent: bool,
+}
+
+pub(crate) fn propagate_for_project(
+    graph: &mut CallGraph,
+    syntax_by_path: &BTreeMap<Utf8PathBuf, FileSyntax>,
+    root: &Utf8Path,
+    public_api: bool,
+) -> PropagationResult {
+    let mut policies = vec![EntryPolicy::default(); graph.nodes().len()];
+    for (path, syntax) in syntax_by_path {
+        if syntax.kind != FileKind::Source {
+            continue;
+        }
+        let context = SourceContext::from_path(&relative_path(path, root));
+        let framework = framework_entries(syntax);
+        let classes: BTreeSet<_> = syntax
+            .classes
+            .iter()
+            .map(|c| c.qualified_name.as_str())
+            .collect();
+        for function in syntax.functions.iter().filter(|f| f.is_async) {
+            let Some(id) = graph.node_id(&definition_key(path, function)) else {
+                continue;
+            };
+            // Every enclosing scope must be a public class. A local coroutine
+            // inside another function cannot be invoked as a module API.
+            let name = function.qualified_name.as_str();
+            let public = name.split('.').all(|part| !part.starts_with('_'))
+                && name
+                    .match_indices('.')
+                    .all(|(end, _)| classes.contains(&name[..end]));
+            policies[id.0] = EntryPolicy {
+                context,
+                public,
+                independent: framework.contains(&function.location.start)
+                    || (public_api && public && context == SourceContext::Application),
+            };
+        }
+    }
+    propagate_with_entries(graph, |edge| {
+        let callee = policies[edge.to.0];
+        callee.independent || (callee.public && policies[edge.from.0].context != callee.context)
+    })
+}
+
+fn propagate_for_report(graph: &mut CallGraph) -> PropagationResult {
+    propagate_with_entries(graph, |_| false)
+}
+
+fn propagate_with_entries(
+    graph: &mut CallGraph,
+    independent: impl Fn(&CallEdge) -> bool,
+) -> PropagationResult {
+    let (mut outgoing, filtered) = transmitting_edges(graph);
     // Tarjan emits sinks first. Only edges that transmit the effect participate
     // in cycles, so each component can be classified once in this order.
     let mut sccs = components(&outgoing);
@@ -135,11 +234,37 @@ pub(crate) fn propagate_for_report(graph: &mut CallGraph) -> PropagationResult {
     sccs.sort_unstable_by_key(|component| component[0]);
     let mut component_of = vec![0; graph.nodes().len()];
     index_components(&mut component_of, &sccs);
-    let entries = entry_groups(graph, &outgoing, &sccs, &component_of, &blocking);
+    // An independent entry still transmits blocking to its callers. Ignore
+    // incoming async calls only for root selection, after propagation. If a
+    // removed edge was recursive, decompose the entry graph again so that one
+    // origin's shorter path cannot hide another's in the same component.
+    let mut split = false;
+    for edges in &mut outgoing {
+        edges.retain(|edge| {
+            if edge.from != edge.to && graph.nodes()[edge.from.0].is_async && independent(edge) {
+                split |= component_of[edge.from.0] == component_of[edge.to.0];
+                return false;
+            }
+            true
+        });
+    }
+    let entry_sccs = split.then(|| components(&outgoing));
+    if let Some(groups) = &entry_sccs {
+        index_components(&mut component_of, groups);
+    }
+    let entries = entry_groups(
+        graph,
+        &outgoing,
+        entry_sccs.as_deref().unwrap_or(&sccs),
+        &component_of,
+        &blocking,
+    );
     // The public graph metadata describes all calls. A protected back-edge
     // may close a structural cycle even though it transmits no effect.
     if filtered {
         sccs = tarjan_scc(graph);
+    }
+    if filtered || split {
         index_components(&mut component_of, &sccs);
     }
     let condensation_edges = condensed_edges(graph, &component_of);
@@ -679,6 +804,50 @@ mod tests {
             },
         );
         results
+    }
+
+    #[test]
+    fn source_context_uses_whole_path_components_and_test_file_conventions() {
+        use super::SourceContext::{self, Application, Example, Test};
+
+        for (path, expected) in [
+            ("contest/examples.py", Example),
+            ("examples/client.py", Example),
+            ("examples/test_client.py", Test),
+            ("src/tests/support.py", Test),
+            ("src\\test\\client.py", Test),
+            ("src/client_test.py", Test),
+            ("src/conftest.py", Test),
+            ("src/latest.py", Application),
+            ("src/examples_client/contest.py", Application),
+        ] {
+            assert_eq!(SourceContext::from_path(path), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn independent_entries_in_a_cycle_preserve_structural_components_and_full_routes() {
+        let mut graph = CallGraph::default();
+        let app = function(&mut graph, "send", true, BlockingStatus::Unknown, 1);
+        let test = function(&mut graph, "test_send", true, BlockingStatus::Unknown, 2);
+        let sink = external(&mut graph, "time.sleep", BlockingStatus::KnownBlocking);
+        call(&mut graph, app, test, false, 3);
+        call(&mut graph, test, app, false, 4);
+        call(&mut graph, app, sink, false, 5);
+        let result =
+            super::propagate_with_entries(&mut graph, |edge| edge.to == test || edge.to == app);
+        assert_eq!(result.sccs, tarjan_scc(&graph));
+        assert_eq!(result.condensation_edges.len(), 1);
+        let index = super::RouteIndex::new(&graph, &result);
+        let mut paths = routes(&index, &[], None, None);
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                (app, vec!["send".to_string()]),
+                (test, vec!["test_send".to_string(), "send".to_string()])
+            ]
+        );
     }
 
     #[test]

@@ -3,4 +3,5 @@
 pub(crate) mod impact;
 pub(crate) mod json;
 pub(crate) mod sarif;
+mod summary;
 pub(crate) mod text;

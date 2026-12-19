@@ -54,6 +54,7 @@ fn cached_file_result_contains_only_syntax_and_decorator_artifacts() {
     let result = CachedFileResult {
         content_hash: "0".repeat(64),
         syntax: FileSyntax {
+            context: Box::default(),
             path: Utf8PathBuf::from("pkg/mod.py"),
             kind: CachedFileKind::Source,
             functions: vec![strato_cache::FunctionSyntax {
@@ -103,6 +104,7 @@ fn serialized_artifacts_do_not_contain_forbidden_boundary_names() {
     let artifact = CacheArtifact::Syntax(CachedFileResult {
         content_hash: "0".repeat(64),
         syntax: FileSyntax {
+            context: Box::default(),
             path: Utf8PathBuf::from("pkg/mod.py"),
             kind: CachedFileKind::Source,
             functions: Vec::new(),

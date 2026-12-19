@@ -25,6 +25,10 @@ The second workload has 200, 400 and 800 handlers calling one helper with as man
 
 Compare `cached` against `unchanged_disabled` for the original, clean tree. Compare `edit` against `edited_disabled` for the changed tree with 499 findings. The script checks the edited diagnostics for equality. The `fresh` run creates an empty cache and populates it. Compare repeated runs on the same hardware. The default CLI leaves caching off.
 
+## Whole-project comparisons
+
+Use the [pinned audit experiment](https://github.com/tasercake/strato/tree/main/experiments/audits) to compare two binaries on 13 Python repositories. It scans applications, libraries, tests and examples without installing dependencies. Check the inventory and unresolved calls alongside changes in sites and paths. Its 25 manually reviewed entry and terminal pairs are regression cases. They cannot predict the false alarm rate on a new project.
+
 ## Reviewed asyncio examples
 
 The runtime probes replace `time.sleep` with a recorder in 21 small Python examples. Two compare a file-backed getter and method with in-memory overrides on the same [instance field](./call-graph-type-resolution.md#instance-fields-and-overrides). Two pass a concrete receiver through async helpers and check that only the subclass satisfying an `isinstance` guard reaches the sleep. The other probes cover guards, generators, context managers, constructors, callbacks and direct and transitive calls. The corpus script checks hand-reviewed sites in seven pinned trees. It rejects changed source hashes, new misses, unexpected paths, findings at negative sites, incomplete source inventories and non-reproducible reports. The HTTPX checks distinguish feasible request construction from two impossible response constructors and a redirect. Tornado covers the thread join, nonblocking wake-up socket and static file generator. The samples do not estimate accuracy on arbitrary projects.

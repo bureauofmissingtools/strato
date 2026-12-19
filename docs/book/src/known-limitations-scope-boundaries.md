@@ -24,7 +24,7 @@ Change only the signature to `async def log_status(obj: RemoteObject):` and run 
 
 ## Investigate a missing finding
 
-Run `strato check . --output json -vv`. Compare `coverage.selected_files` with `analyzed_files`. Look at `failed_files`, `skipped`, `stub_files` and `omitted_local_files` before interpreting counts. Check the target Python version, package roots, Git ignores and installed dependencies. [Selection rules](./appendix-d-configuration-schema.md#source-selection-and-python-version) explain why a helper may be missing.
+Run [`strato doctor .`](./supporting-systems.md#doctor-options) in the same environment and with the same selection as the check. Verify the project root, target Python version, package roots and installed dependencies. Add `--output json` to compare `coverage.selected_files` with `analyzed_files`. Look at `failed_files`, `skipped`, `stub_files` and `omitted_local_files` before interpreting counts. [Selection rules](./appendix-d-configuration-schema.md#source-selection-and-python-version) explain why a helper may be missing.
 
 For otherwise clean inputs under the default policy, these are separate situations.
 
@@ -42,7 +42,8 @@ Use [the fixture index](./appendix-b-acceptance-test-cases.md) to reproduce A31 
 - **Unknown receiver.** Use a truthful type annotation, construct a known implementation or narrow a union with `isinstance`. An abstract file interface may also represent an in-memory stream.
 - **Known target, opaque behavior.** Add a [rule](./appendix-d-configuration-schema.md#blocking-rules) or [annotated stub](./blocking-function-database-annotations.md#stub-file-support-pyi). A decorator can classify a resolved target. Decorating a plugin implementation cannot connect an unknown `registry[key]()` call to it. If every use blocks, annotate a wrapper the caller can actually resolve.
 - **Runtime subtype.** For a verified registry mapping only, consider [property dispatch](./appendix-d-configuration-schema.md#runtime-property-dispatch). Recheck the assumption after upgrades.
-- **Runtime-only behavior.** Profile representative inputs. Imports through hooks, monkey patches, generated classes, opaque decorators, unfamiliar generator consumers and callbacks escaping simple forwarders can hide work.
+- **External callers.** If a public coroutine accepts arguments that local callers never pass, check it as an [independent entry point](./supporting-systems.md#public-api-entry-points).
+- **Runtime-only behavior.** [Record a trusted asyncio workload](./runtime.md) to look for supported calls on the event loop. Imports through hooks, monkey patches, generated classes, opaque decorators, unfamiliar generator consumers and callbacks escaping simple forwarders can hide work.
 
 ## Scope
 

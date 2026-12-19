@@ -22,6 +22,40 @@ strato check . --baseline .strato-baseline.json --fail-on-warning --output json 
 
 Preserve the command's status. A failed policy can still produce a usable report. Handle [missing output](./appendix-c-output-format-specifications.md#when-is-there-a-report) before parsing. To use the same policy in a hook or Action, set `baseline` and `fail_on_warning` under `[tool.strato]`.
 
+## Compare two revisions
+
+Use `strato diff` to fail a pull request when a new async entry reaches a known blocker or a change introduces a new blocking site. A [baseline](./suppressions.md#baseline-format) accepts an intervention by fingerprint. A comparison also tracks **which async entry can reach it**.
+
+Generate a full report at the project root of the base revision. Omit `--selected-only` and `--first-party`. Use a configuration without a baseline. Keep `base.json` as a build artifact.
+
+```bash
+status=0
+strato check . --all-paths --output json > base.json || status=$?
+if [ "$status" -gt 1 ]; then exit "$status"; fi
+```
+
+Repeat on the proposed revision with the same Strato version, Python target, source roots, analysis settings and library overrides. Bring `base.json` into this job before running the comparison.
+
+```bash
+status=0
+strato check . --all-paths --output json > head.json || status=$?
+if [ "$status" -gt 1 ]; then exit "$status"; fi
+strato diff base.json head.json
+```
+
+Both `check` commands can exit 1 and still produce valid reports. The snippets let `diff` decide whether new exposures should fail the job. Enforce any required [coverage checks](#choose-a-policy) separately. A grouped report, partial scan, active baseline or waived finding can hide callers. Strato rejects these inputs and incompatible reports with exit 2.
+
+To reproduce, copy [A12](https://github.com/tasercake/strato/tree/main/tests/fixtures/a12_multiple_callers) into an empty directory. Remove `handler_b` for the base scan and restore it for the second scan. Expect **exit 1**, one unchanged exposure and one new exposure. Both handlers reach the same `time.sleep`. Repeating the comparison with identical reports exits 0.
+
+### Read a comparison
+
+Use `strato diff base.json head.json --output json` for a versioned report. Each exposure combines the entry's file and function name with the [intervention fingerprint](./appendix-c-output-format-specifications.md#fingerprints). Moving a function down a few lines preserves its identity. Renaming it can produce a removal and an addition.
+
+- `new_exposures` lists entries, intervention and terminal locations, fingerprints and targets. `existing_terminal` is true when the base report already contained the blocking site.
+- `unchanged` counts matches. `no_longer_observed` lists paths missing from the second scan. Check why they disappeared before counting them as fixes.
+- `coverage_losses` flags missing sources or stubs, failed files, newly missing imports, omitted local definitions, extra unresolved calls and new warnings. A deliberately deleted file can appear here. Review unexpected changes with [`strato doctor`](./supporting-systems.md#doctor-options).
+- `exit_code` is 1 if there are new exposures and 0 otherwise. Coverage losses alone leave it at 0.
+
 ## GitHub Actions
 
 The [working scan job](https://github.com/tasercake/strato/blob/main/.github/workflows/ci.yml#L12) downloads the tested Linux wheel, installs it, checks a directory and uploads SARIF. It grants `contents: read`, `actions: read` and `security-events: write` on pushes to main.

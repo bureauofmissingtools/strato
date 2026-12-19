@@ -51,6 +51,9 @@ pub struct Coverage {
     /// Installed distributions with version-specific rules in this build.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub library_overrides: BTreeMap<String, crate::overrides::Selection>,
+    /// Resolver paths for doctor. Keep machine-specific paths out of check and impact reports.
+    #[serde(skip)]
+    pub site_packages: Option<Vec<camino::Utf8PathBuf>>,
     /// Number of recoverable warnings.
     pub warning_count: usize,
     /// Number of intervention records removed by inline waivers.
@@ -165,14 +168,14 @@ impl Coverage {
         &mut self,
         config: &StratoConfig,
         report: &Report,
-        writing: bool,
+        gate_findings: bool,
     ) -> i32 {
         self.findings = report
             .diagnostics
             .iter()
             .map(|d| 1 + d.additional_paths.map_or(0, std::num::NonZeroUsize::get))
             .sum();
-        self.evaluate_policy(config, &report.warnings, !writing)
+        self.evaluate_policy(config, &report.warnings, gate_findings)
     }
 
     pub(crate) fn evaluate_policy(

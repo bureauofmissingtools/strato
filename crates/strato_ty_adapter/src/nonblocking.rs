@@ -1,8 +1,11 @@
 //! Facts about literal polling arguments. API-specific policy lives in core.
 
-use ruff_python_ast::{Expr, ExprCall, Number};
+use ruff_db::parsed::parsed_module;
+use ruff_python_ast::{Expr, ExprCall, Number, Operator};
+use ty_python_core::definition::DefinitionKind;
+use ty_python_semantic::SemanticModel;
 
-use crate::targets::CallableParam;
+use crate::{facade::imported_symbol, targets::CallableParam};
 
 fn is_false_or_zero(expr: &Expr) -> bool {
     match expr {
@@ -87,24 +90,67 @@ pub(crate) fn file_alias(
         .map(|receiver| format!("{receiver}.{}", attr.attr))
 }
 
-/// A numeric host flag disables DNS even for invalid IP addresses. A numeric
-/// port also avoids a service-name lookup. Resolve flag imports semantically.
-pub(crate) fn numeric_address(
-    model: &ty_python_semantic::SemanticModel<'_>,
-    call: &ExprCall,
-) -> bool {
-    let Some(Expr::NumberLiteral(port)) = call.arguments.find_argument_value("port", 1) else {
+enum NumericFlag {
+    Host,
+    Service,
+}
+
+fn numeric_flag(model: &SemanticModel<'_>, flag: &Expr) -> Option<NumericFlag> {
+    match imported_symbol(model, flag, false)?.as_str() {
+        "socket.AI_NUMERICHOST" | "_socket.AI_NUMERICHOST" => Some(NumericFlag::Host),
+        "socket.AI_NUMERICSERV" | "_socket.AI_NUMERICSERV" => Some(NumericFlag::Service),
+        _ => None,
+    }
+}
+
+/// A numeric host flag disables DNS. A literal integer port or a numeric
+/// service flag also rules out a service-name lookup.
+pub(crate) fn numeric_address(model: &SemanticModel<'_>, call: &ExprCall) -> bool {
+    let Some(flags) = call.arguments.find_argument_value("flags", 5) else {
         return false;
     };
-    matches!(port.value, Number::Int(_))
-        && call
-            .arguments
-            .find_argument_value("flags", 5)
-            .and_then(|flags| crate::facade::imported_symbol(model, flags, false))
-            .is_some_and(|name| {
-                matches!(
-                    name.as_str(),
-                    "socket.AI_NUMERICHOST" | "_socket.AI_NUMERICHOST"
-                )
-            })
+    if let Some(Expr::NumberLiteral(port)) = call.arguments.find_argument_value("port", 1)
+        && matches!(port.value, Number::Int(_))
+        && matches!(numeric_flag(model, flags), Some(NumericFlag::Host))
+    {
+        return true;
+    }
+
+    // A module constant often holds both flags. Follow one unambiguous
+    // assignment only, resolving its operands where the constant was defined.
+    let module;
+    let flags = if let Expr::Name(name) = flags {
+        let Some(bindings) = model.reaching_definitions(name) else {
+            return false;
+        };
+        let [def] = bindings.definitions() else {
+            return false;
+        };
+        let db = model.db();
+        let DefinitionKind::Assignment(assignment) = def.kind(db) else {
+            return false;
+        };
+        if !bindings.identifies_all_bindings()
+            || def.file(db) != model.file()
+            || assignment.unpack().is_some()
+        {
+            return false;
+        }
+        module = parsed_module(db, def.python_file(db)).load(db);
+        assignment.value(&module)
+    } else {
+        flags
+    };
+    let Expr::BinOp(pair) = flags else {
+        return false;
+    };
+    pair.op == Operator::BitOr
+        && matches!(
+            (
+                numeric_flag(model, &pair.left),
+                numeric_flag(model, &pair.right)
+            ),
+            (Some(NumericFlag::Host), Some(NumericFlag::Service))
+                | (Some(NumericFlag::Service), Some(NumericFlag::Host))
+        )
 }

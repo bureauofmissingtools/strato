@@ -1,6 +1,7 @@
 //! Record proven predicates on call edges. These are per invocation, so two
 //! callers supplying different values never change each other's graph.
 pub(super) mod classes;
+mod properties;
 
 use super::{ParsedModuleRef, SemanticCollector};
 use crate::predicates;
@@ -9,6 +10,7 @@ use ruff_python_ast::{
 };
 use ruff_text_size::Ranged;
 use ty_python_core::definition::{Definition, DefinitionKind};
+use ty_python_core::scope::NodeWithScopeKind;
 use ty_python_semantic::{HasType, SemanticModel, types::Type};
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -18,97 +20,68 @@ pub(super) struct Arguments {
 }
 
 impl SemanticCollector<'_, '_> {
-    /// Follow a copy of an initializer argument through a straight line of
-    /// plain field stores. Stop at control flow, calls and possible mutations.
-    fn field_parameter(&self, attr: &ast::ExprAttribute) -> Option<String> {
-        let db = self.model.db();
-        let owner = attr.value.as_name_expr()?;
-        let reaching = self.model.reaching_definitions(owner)?;
-        let [param] = reaching.definitions() else {
-            return None;
-        };
-        if !param.kind(db).is_parameter_def() || param.file(db) != self.model.file() {
-            return None;
-        }
-        let parsed = self.facade.load_module(self.model.file());
-        let init = param.scope(db).node(db).as_function()?.node(&parsed);
-        let first = init.parameters.iter_non_variadic_params().next()?;
-        if init.name.as_str() != "__init__"
-            || first.name().as_str() != owner.id.as_str()
-            || self.facade.property_accessor(self.model, attr).is_some()
-        {
-            return None;
-        }
-        let test = init.body.iter().position(|stmt| {
-            stmt.as_if_stmt()
-                .is_some_and(|branch| branch.test.range().contains_range(attr.range()))
-        })?;
-        for stmt in init.body[..test].iter().rev() {
-            let (target, value) = match stmt {
-                ast::Stmt::Assign(stmt) if stmt.targets.len() == 1 => {
-                    (&stmt.targets[0], &*stmt.value)
-                }
-                ast::Stmt::AnnAssign(stmt) => (&*stmt.target, stmt.value.as_deref()?),
-                _ => return None,
-            };
-            let target = target.as_attribute_expr()?;
-            if target.value.as_name_expr()?.id != owner.id {
-                return None;
-            }
-            if target.attr.as_str() == attr.attr.as_str() {
-                let name = value.as_name_expr()?;
-                let reaching = self.model.reaching_definitions(name)?;
-                let [source] = reaching.definitions() else {
-                    return None;
-                };
-                return (source.scope(db) == param.scope(db) && source.kind(db).is_parameter_def())
-                    .then(|| name.id.to_string());
-            }
-            if !value.is_literal_expr()
-                && !value.is_name_expr()
-                && !matches!(value, Expr::List(l) if l.elts.is_empty())
-                && !matches!(value, Expr::Dict(d) if d.items.is_empty())
-            {
-                return None;
-            }
-        }
-        None
-    }
-
     fn predicate(&self, expr: &Expr) -> Option<(String, bool)> {
         let (name, suffix, expected) = match expr {
             Expr::Name(_) | Expr::Attribute(_) => (expr, "", true),
-            Expr::UnaryOp(op) if op.op == UnaryOp::Not => {
-                let (key, value) = self.predicate(&op.operand)?;
-                return Some((key, !value));
-            }
             Expr::Call(call) => return Some((classes::predicate(self, call)?, true)),
             Expr::Compare(test) => {
                 let [op @ (CmpOp::Is | CmpOp::IsNot)] = test.ops.as_ref() else {
                     return None;
                 };
-                let [name, Expr::NoneLiteral(_)] = test.operands.as_ref() else {
+                let [name, literal] = test.operands.as_ref() else {
                     return None;
                 };
-                (name, " is None", *op == CmpOp::Is)
+                let suffix = match literal {
+                    Expr::NoneLiteral(_) => " is None",
+                    Expr::BooleanLiteral(b) if b.value => " is True",
+                    Expr::BooleanLiteral(_) => " is False",
+                    _ => return None,
+                };
+                (name, suffix, *op == CmpOp::Is)
             }
             _ => return None,
         };
-        if let Expr::Attribute(field) = name {
-            return Some((
-                format!("{}{suffix}", self.field_parameter(field)?),
-                expected,
-            ));
+        // Parameter paths already track straight-line copies into fields,
+        // including scoped invalidation when the receiver is mutated.
+        Some((format!("{}{suffix}", self.parameter_path(name)?), expected))
+    }
+
+    // A true conjunction or a false disjunction constrains every operand.
+    // Neither the false conjunction nor the true disjunction does.
+    fn branch_facts(
+        &self,
+        test: &Expr,
+        positive: &mut Vec<(String, bool)>,
+        negative: &mut Vec<(String, bool)>,
+    ) {
+        match test {
+            Expr::UnaryOp(op) if op.op == UnaryOp::Not => {
+                self.branch_facts(&op.operand, negative, positive);
+            }
+            Expr::BoolOp(op) => {
+                let pos = positive.len();
+                let neg = negative.len();
+                for operand in &op.values {
+                    self.branch_facts(operand, positive, negative);
+                }
+                if op.op == ast::BoolOp::And {
+                    negative.truncate(neg);
+                } else {
+                    positive.truncate(pos);
+                }
+            }
+            Expr::Attribute(attr) if self.facade.property_accessor(self.model, attr).is_some() => {
+                if let Some(key) = properties::predicate(self, attr) {
+                    positive.push((key, true));
+                }
+            }
+            _ => {
+                if let Some((key, expected)) = self.predicate(test) {
+                    positive.push((key.clone(), expected));
+                    negative.push((key, !expected));
+                }
+            }
         }
-        let name = name.as_name_expr()?;
-        let reaching = self.model.reaching_definitions(name)?;
-        let [def] = reaching.definitions() else {
-            return None;
-        };
-        if !def.kind(self.model.db()).is_parameter_def() {
-            return None;
-        }
-        Some((format!("{}{suffix}", name.id), expected))
     }
 
     /// `TYPE_CHECKING` is false at runtime, while ty computes reachability with it true.
@@ -146,6 +119,8 @@ impl SemanticCollector<'_, '_> {
     pub(super) fn branch(&mut self, branch: &ast::StmtIf) {
         let base = self.conditions.len();
         let old = self.unreachable;
+        let mut terminal_prefix = true;
+        let mut fallthrough = Vec::new();
         for (test, body) in std::iter::once((Some(branch.test.as_ref()), &branch.body)).chain(
             branch
                 .elif_else_clauses
@@ -180,46 +155,37 @@ impl SemanticCollector<'_, '_> {
             }
             self.implicit(test, "__bool__", test.range());
             self.visit_expr(test);
-            if let Expr::BoolOp(op) = test
-                && op.op == ast::BoolOp::And
-            {
-                // Each operand must be true for the body to run. Failure of
-                // the conjunction implies nothing about any one operand.
-                let len = self.conditions.len();
-                for value in &op.values {
-                    if let Some(pred) = self.predicate(value) {
-                        self.conditions.push(pred);
-                    }
-                }
-                self.visit_arm(body);
-                self.conditions.truncate(len);
-            } else if let Some((key, expected)) = self.predicate(test) {
-                self.conditions.push((key.clone(), expected));
-                self.visit_arm(body);
-                self.conditions.pop();
-                self.conditions.push((key, !expected));
-            } else {
-                self.visit_arm(body);
+            let mut positive = Vec::new();
+            let mut negative = Vec::new();
+            self.branch_facts(test, &mut positive, &mut negative);
+            let len = self.conditions.len();
+            self.conditions.extend(positive);
+            self.visit_arm(body);
+            self.conditions.truncate(len);
+
+            // An elif constrains later siblings only if all previous arms
+            // also terminate. Capture its facts before a later arm mutates state.
+            terminal_prefix &= matches!(
+                body.last(),
+                Some(
+                    ast::Stmt::Return(_)
+                        | ast::Stmt::Raise(_)
+                        | ast::Stmt::Continue(_)
+                        | ast::Stmt::Break(_)
+                )
+            );
+            if terminal_prefix {
+                fallthrough.extend(
+                    negative
+                        .iter()
+                        .map(|(key, val)| (predicates::stable_guard(key), *val)),
+                );
             }
+            self.conditions.extend(negative);
         }
         self.conditions.truncate(base);
+        self.conditions.extend(fallthrough);
         self.unreachable = old;
-
-        // Successful completion of the first arm cannot fall through
-        // a terminal statement. Any following sibling requires a false test.
-        if matches!(
-            branch.body.last(),
-            Some(
-                ast::Stmt::Return(_)
-                    | ast::Stmt::Raise(_)
-                    | ast::Stmt::Continue(_)
-                    | ast::Stmt::Break(_)
-            )
-        ) && let Some((key, expected)) = self.predicate(&branch.test)
-            && predicates::stable_guard(&key)
-        {
-            self.conditions.push((key, !expected));
-        }
     }
 
     /// Resolve a chain of direct local copies back to a parameter or value.
@@ -231,7 +197,22 @@ impl SemanticCollector<'_, '_> {
         arg: &'a Expr,
     ) -> Option<&'a Expr> {
         let db = self.model.db();
-        let scope = self.model.scope(arg.into())?;
+        let mut scope = self.model.scope(arg.into())?;
+        // Eager comprehensions execute in this invocation. Only look through
+        // their implicit scopes, never through a delayed generator or closure.
+        // A loop variable's own definition still fails the scope check below.
+        loop {
+            let current = scope.to_scope_id(db, self.model.program_file());
+            if !matches!(
+                current.node(db),
+                NodeWithScopeKind::ListComprehension(_)
+                    | NodeWithScopeKind::SetComprehension(_)
+                    | NodeWithScopeKind::DictComprehension(_)
+            ) {
+                break;
+            }
+            scope = current.scope(db).parent()?;
+        }
         let mut expr = arg;
         for depth in 0..32 {
             let Expr::Name(n) = expr else {
@@ -281,25 +262,17 @@ impl SemanticCollector<'_, '_> {
     }
 
     pub(super) fn value_facts(&self, name: &str, arg: &Expr, out: &mut Arguments) {
-        if let Some(classes) =
-            classes::literal(arg).or_else(|| classes::constructor(self.model, arg))
-        {
-            out.known.push(predicates::concrete(name, &classes));
+        let classes = classes::literal(arg).or_else(|| classes::constructor(self.model, arg));
+        if let Some(classes) = &classes {
+            out.known.push(predicates::concrete(name, classes));
         }
-        let is_none = match arg {
-            Expr::BooleanLiteral(literal) => {
-                out.known.push((name.to_owned(), literal.value));
-                false
-            }
-            Expr::NoneLiteral(_) => {
-                out.known.push((name.to_owned(), false));
-                true
-            }
-            Expr::Call(_) if constructed(self.model, arg) => false,
-            _ if arg.is_literal_expr() => false,
-            _ => return,
-        };
-        out.known.push((format!("{name} is None"), is_none));
+        if let Some(truth) = literal_truth(arg) {
+            out.known.push((format!("{name} truth"), truth));
+        }
+        if arg.is_literal_expr() || classes.is_some() || constructed(self.model, arg) {
+            out.known
+                .push((format!("{name} is None"), arg.is_none_literal_expr()));
+        }
     }
 
     pub(super) fn argument_bindings(
@@ -336,6 +309,10 @@ impl SemanticCollector<'_, '_> {
             else {
                 return out;
             };
+            // A base initializer called via super() can observe an overridden
+            // property. Only direct construction certifies the getter here.
+            let owner = classes::class_key(class.file(db).path(db).as_ref(), c.node(&parsed));
+            out.known.push((predicates::initializer(&owner), true));
             init
         } else {
             return out;
@@ -377,6 +354,23 @@ impl SemanticCollector<'_, '_> {
             }
         }
         out
+    }
+}
+
+// Only immutable literal truth values survive a later use. Container
+// literals establish a type and a non-None value, but their length can change.
+fn literal_truth(arg: &Expr) -> Option<bool> {
+    match arg {
+        Expr::BooleanLiteral(literal) => Some(literal.value),
+        Expr::NoneLiteral(_) => Some(false),
+        Expr::StringLiteral(text) => Some(!text.value.is_empty()),
+        Expr::BytesLiteral(bytes) => Some(!bytes.value.is_empty()),
+        Expr::NumberLiteral(n) => match &n.value {
+            ast::Number::Int(i) => Some(i.as_usize() != Some(0)),
+            ast::Number::Float(v) => Some(*v != 0.0),
+            ast::Number::Complex { .. } => None,
+        },
+        _ => None,
     }
 }
 

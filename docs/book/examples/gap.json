@@ -8,6 +8,20 @@
       "file": "main.py"
     }
   ],
+  "scan": {
+    "strato_version": "0.1.0",
+    "all_paths": false,
+    "full_project": true,
+    "baseline": false,
+    "public_api": false,
+    "config_fingerprint": "46b040456287cb1b72dd96d43c29a466c1f77f41288a3628bcfba25780f6ae0a"
+  },
+  "summary": {
+    "paths": 0,
+    "sites": 0,
+    "origins": {},
+    "candidates": []
+  },
   "coverage": {
     "python_version": "3.9",
     "source_roots": [

@@ -1,0 +1,42 @@
+# https://docs.sqlalchemy.org/en/20/orm/session_api.html
+# https://docs.sqlalchemy.org/en/20/core/connections.html
+module = "sqlalchemy"
+
+[base]
+self_returning_context_managers = ["sqlalchemy.orm.Session", "sqlalchemy.orm.session.Session"]
+
+[base.aliases]
+"sqlalchemy.orm.session.Session" = "sqlalchemy.orm.Session"
+"sqlalchemy.orm.scoping.scoped_session" = "sqlalchemy.orm.scoped_session"
+"sqlalchemy.engine.base.Engine" = "sqlalchemy.engine.Engine"
+"sqlalchemy.engine.base.Connection" = "sqlalchemy.engine.Connection"
+"sqlalchemy.Engine" = "sqlalchemy.engine.Engine"
+"sqlalchemy.Connection" = "sqlalchemy.engine.Connection"
+"sqlalchemy.create_engine" = "sqlalchemy.engine.Engine"
+
+# Constructing sessions, adding objects and building statements are lazy.
+[[base.blocking]]
+owner = "sqlalchemy.orm.Session"
+members = ["commit", "execute", "flush", "get", "refresh", "rollback", "scalar", "scalars"]
+category = "database-io"
+help = "Use SQLAlchemy AsyncSession with an async driver"
+
+[[base.blocking]]
+owner = "sqlalchemy.engine.Engine"
+members = ["connect", "raw_connection"]
+category = "database-io"
+help = "Use SQLAlchemy create_async_engine with an async driver"
+
+[[base.blocking]]
+owner = "sqlalchemy.engine.Connection"
+members = ["commit", "exec_driver_sql", "execute", "rollback", "scalar", "scalars"]
+category = "database-io"
+help = "Use SQLAlchemy AsyncConnection with an async driver"
+
+# https://docs.sqlalchemy.org/en/20/orm/contextual.html#implicit-method-access
+# A registry can be empty. Limit this rule to issuing a statement.
+[[base.blocking]]
+owner = "sqlalchemy.orm.scoped_session"
+members = ["execute", "scalar", "scalars"]
+category = "database-io"
+help = "Use an async SQLAlchemy session with an async driver"

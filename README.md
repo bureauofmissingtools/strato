@@ -40,6 +40,8 @@ See [supported platforms and version pinning](https://strato.penukonda.me/instal
 
 ## Choose what to fix first
 
+The [unstable build](#unstable) groups blocking sites by function and operation type, separates tests and examples, and shows up to three candidates. Run `strato check . --details` for all groups. Use [doctor](https://strato.penukonda.me/supporting-systems.html#doctor-options) to investigate missing coverage, [diff](https://strato.penukonda.me/ci.html#compare-two-revisions) to catch new callers in CI, and [record and report](https://strato.penukonda.me/runtime.html) to measure a trusted asyncio workload.
+
 Run `strato impact .` to rank synchronous helpers by how many async entries would lose their last finding. Use `--fix FILE:LINE` at a helper definition to simulate offloading it. Repeat the flag to check how several fixes work together. The command leaves source unchanged. After making a change, verify it with `strato check .`.
 
 [Try a migration with two routes to the same blocker](https://strato.penukonda.me/impact.html).
