@@ -16,33 +16,25 @@ Strato reports `STRATO002` at line 7 and traces `handler -> helper -> time.sleep
 
 **Early alpha, asyncio first.** A clean run can miss dynamic dispatch, even in strict mode. [See a reproducible miss](https://strato.penukonda.me/known-limitations-scope-boundaries.html) or [report a problem](https://github.com/tasercake/strato/issues/new?template=analysis.yml).
 
-## Try it from a checkout
+## Quickstart with uvx
 
-With rustup installed, run these commands at the repository root. The first build downloads the pinned Rust toolchain and compiles Ruff and ty.
-
-```bash
-git submodule update --init --depth 1 vendor/ruff
-cargo run --locked -p strato_cli -- check tests/fixtures/a02_transitive_blocking
-```
-
-**Expect exit 1** and `main.py:7:5: error STRATO002`. That finding is the point of the example. Now check the offloaded case separately.
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/) and run this from your Python project root. `uvx` picks the prebuilt CLI for your platform from the [latest GitHub release](https://github.com/tasercake/strato/releases/latest). No checkout or Rust toolchain required.
 
 ```bash
-cargo run --locked -p strato_cli -- check tests/fixtures/a04_to_thread_safe
+uvx --isolated --refresh --no-index --find-links https://github.com/tasercake/strato/releases/latest/download/wheels.html --from strato-cli strato check .
 ```
 
-**Expect exit 0** with no findings. Replace the fixture path with your project directory to scan your code.
+To try the example above, save it as `main.py` in an empty directory and run the command there. Expect **exit 1** with `main.py:7:5: error STRATO002`. Change `helper()` inside `handler` to `await asyncio.to_thread(helper)` and add `import asyncio`. Rerun on Python 3.9+ for **exit 0**.
 
-## Install the CLI
+### Unstable
 
-`cargo run` runs a local build. To put `strato` in Cargo's bin directory, run this from the initialized checkout and ensure that directory is on PATH.
+To try the latest commit on `main` while release checks are still running, use the command below. It fetches the source and builds the CLI locally. Install Git, rustup and a native linker first.
 
 ```bash
-cargo install --locked --path crates/strato_cli
-strato --version
+uvx --refresh --from "git+https://github.com/tasercake/strato.git@main#subdirectory=crates/strato_cli" strato check .
 ```
 
-From your Python project root, run `strato check . -v`. For a Python environment, [build local wheels](https://strato.penukonda.me/intro.html#python-installation). The `strato` package alone supplies decorators. The `cli` extra installs the matching native `strato-cli` package.
+See [supported platforms and version pinning](https://strato.penukonda.me/intro.html#quickstart-with-uvx), [source builds](https://strato.penukonda.me/intro.html#build-from-source) and [Python decorators](https://strato.penukonda.me/intro.html#python-installation).
 
 ## Documentation
 
