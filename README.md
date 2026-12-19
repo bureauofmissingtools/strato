@@ -18,11 +18,13 @@ Strato reports `STRATO002` at line 7 and traces `handler -> helper -> time.sleep
 
 ## Quickstart with uvx
 
-[Install uv](https://docs.astral.sh/uv/getting-started/installation/) and run this from your Python project root. `uvx` picks the prebuilt CLI for your platform from the [latest GitHub release](https://github.com/tasercake/strato/releases/latest). No checkout or Rust toolchain required.
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/) and run this from your Python project root.
 
 ```bash
-uvx --isolated --refresh --no-index --find-links https://github.com/tasercake/strato/releases/latest/download/wheels.html --from strato-cli strato check .
+uvx strato check .
 ```
+
+`uvx` gets the prebuilt CLI from PyPI. If the package is unavailable, [use the GitHub release](https://strato.penukonda.me/intro.html#github-release).
 
 To try the example above, save it as `main.py` in an empty directory and run the command there. Expect **exit 1** with `main.py:7:5: error STRATO002`. Change `helper()` inside `handler` to `await asyncio.to_thread(helper)` and add `import asyncio`. Rerun on Python 3.9+ for **exit 0**.
 
@@ -31,7 +33,7 @@ To try the example above, save it as `main.py` in an empty directory and run the
 To try the latest commit on `main` while release checks are still running, use the command below. It fetches the source and builds the CLI locally. Install Git, rustup and a native linker first.
 
 ```bash
-uvx --refresh --from "git+https://github.com/tasercake/strato.git@main#subdirectory=crates/strato_cli" strato check .
+uvx --refresh --from "git+https://github.com/tasercake/strato.git@main" strato check .
 ```
 
 See [supported platforms and version pinning](https://strato.penukonda.me/intro.html#quickstart-with-uvx), [source builds](https://strato.penukonda.me/intro.html#build-from-source) and [Python decorators](https://strato.penukonda.me/intro.html#python-installation).

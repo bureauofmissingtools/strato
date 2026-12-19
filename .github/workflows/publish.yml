@@ -1,0 +1,89 @@
+name: Publish to PyPI
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: read
+
+concurrency: strato-pypi
+
+jobs:
+  candidate:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml'
+    runs-on: ubuntu-24.04
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pypi-wheels
+          merge-multiple: true
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - name: Check whether the version needs publishing
+        id: version
+        shell: python
+        run: |
+          import hashlib
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          wheels = sorted(Path("dist").glob("*.whl"))
+          if not wheels:
+              print("This CI run predates the bundled wheels.")
+              raise SystemExit(0)
+          versions = {p.name.split("-")[1] for p in wheels}
+          if len(wheels) != 3 or len(versions) != 1:
+              raise SystemExit("Expected three matching Strato wheels")
+          version = versions.pop()
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit(f"Unexpected release version {version}")
+          try:
+              with urllib.request.urlopen(f"https://pypi.org/pypi/strato/{version}/json", timeout=30) as response:
+                  published = {u["filename"]: u["digests"]["sha256"] for u in json.load(response)["urls"]}
+          except urllib.error.HTTPError as error:
+              if error.code != 404:
+                  raise
+              published = {}
+          if all(wheel.name in published for wheel in wheels):
+              print(f"strato {version} is already published. Bump the workspace version for a new release.")
+              raise SystemExit(0)
+          # A retry can complete an interrupted upload only with the original wheels.
+          for wheel in wheels:
+              if wheel.name in published and hashlib.sha256(wheel.read_bytes()).hexdigest() != published[wheel.name]:
+                  raise SystemExit("Partial release differs from this build. Retry the original publish run.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("publish=true", file=output)
+
+  publish:
+    needs: candidate
+    if: needs.candidate.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/strato/
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-wheels
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true

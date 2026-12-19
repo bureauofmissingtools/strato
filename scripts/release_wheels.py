@@ -14,17 +14,16 @@ PLATFORMS = {
 
 
 def collect(artifacts: Path, output: Path, url: str) -> None:
-    project = Path(__file__).resolve().parents[1] / "pyproject.toml"
-    version = tomllib.loads(project.read_text(encoding="utf-8"))["project"]["version"]
-    annotations = f"strato-{version}-py3-none-any.whl"
-    # Each job tests its own copy. Publish the Linux job's pure Python wheel once.
-    wheels = [artifacts / "wheels-ubuntu-24.04" / annotations]
+    manifest = Path(__file__).resolve().parents[1] / "Cargo.toml"
+    workspace = tomllib.loads(manifest.read_text(encoding="utf-8"))["workspace"]
+    version = workspace["package"]["version"]
+    wheels = []
     for runner, platform in PLATFORMS.items():
         directory = artifacts / f"wheels-{runner}"
-        cli = directory / f"strato_cli-{version}-py3-none-{platform}.whl"
-        if sorted(directory.glob("*.whl")) != sorted([directory / annotations, cli]):
-            raise ValueError(f"Expected {annotations} and {cli.name} in {directory}")
-        wheels.append(cli)
+        wheel = directory / f"strato-{version}-py3-none-{platform}.whl"
+        if list(directory.glob("*.whl")) != [wheel]:
+            raise ValueError(f"Expected only {wheel.name} in {directory}")
+        wheels.append(wheel)
 
     output.mkdir()
     links = ["<!doctype html>", "<title>Strato wheels</title>"]

@@ -27,21 +27,6 @@ jobs:
           PATH="$PWD:$PATH" ./mdbook build docs/book
           python -m pip install playwright==1.51.0
           python scripts/check_book.py
-  annotations:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-python@v7.1.0
-        with:
-          python-version: '3.14'
-      - run: python -m pip wheel --no-deps . -w dist
-      - run: |
-          python -m pip install dist/*.whl
-          python tests/test_annotations.py
-          for version in 3.7 3.8; do
-            docker run --rm -v "$PWD:/src:ro" -w /src "python:$version-slim" sh -c 'pip install --no-index dist/*.whl && python tests/test_annotations.py'
-          done
-
   wheels:
     strategy:
       fail-fast: false
@@ -57,20 +42,28 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.12'
-      - run: python -m pip wheel --no-deps . -w dist
       - uses: PyO3/maturin-action@v1.51.0
         with:
-          working-directory: crates/strato_cli
-          args: --release --locked --out ../../dist
+          args: --release --locked --out dist
           manylinux: '2_28'
           rust-toolchain: '1.100.1'
           maturin-version: 'v1.16.0'
       - name: Test installed release wheels
         run: |
-          python -m pip install --no-index --find-links dist "strato[cli]"
+          python -m pip install --no-index --find-links dist strato
           strato --version
           python tests/test_annotations.py
           python scripts/wheel_smoke.py
+      - name: Run the quickstart against the local wheel
+        run: |
+          python -m pip install uv==0.14.0
+          python scripts/wheel_smoke.py --uvx
+      - name: Check decorators on the oldest and newest tested Python versions
+        if: runner.os == 'Linux'
+        run: |
+          for version in 3.7 3.8 3.14; do
+            docker run --rm -v "$PWD:/src:ro" -w /src "python:$version-slim" sh -c 'pip install --no-index dist/*.whl && python tests/test_annotations.py'
+          done
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: wheels-${{ matrix.os }}
@@ -114,7 +107,7 @@ jobs:
         with:
           name: wheels-ubuntu-24.04
           path: dist
-      - run: python -m pip install --no-index --find-links dist 'strato[cli]'
+      - run: python -m pip install --no-index --find-links dist strato
       - uses: ./
         id: scan
         with:
@@ -127,7 +120,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [analyzer, annotations, wheels, scan]
+    needs: [analyzer, wheels, scan]
     runs-on: ubuntu-24.04
     concurrency: publish-main-wheels
     permissions:
@@ -146,6 +139,12 @@ jobs:
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
           python3 scripts/release_wheels.py artifacts release \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pypi-wheels
+          path: release/*.whl
+          if-no-files-found: error
+          overwrite: true
       - name: Publish a release for this commit
         env:
           GH_TOKEN: ${{ github.token }}

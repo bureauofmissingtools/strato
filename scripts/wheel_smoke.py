@@ -1,14 +1,17 @@
 """Check the installed binary's exit codes and cross-file paths on each platform."""
 
 import json
+import os
 import subprocess
+import sys
 import tempfile
+from importlib.metadata import version
 from pathlib import Path
 
 
 def check(root, file, code):
     run = subprocess.run(
-        ["strato", "check", file, "--output", "json"],
+        [*command, "check", file, "--output", "json"],
         cwd=root,
         capture_output=True,
         text=True,
@@ -22,7 +25,20 @@ def check(root, file, code):
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    root = Path(tmp)
+    command = ["strato"]
+    if sys.argv[1:] == ["--uvx"]:
+        # Resolve the candidate in isolation, even if a public release exists.
+        os.environ.update(
+            UV_TOOL_DIR=str(Path(tmp) / "tools"),
+            UV_CACHE_DIR=str(Path(tmp) / "cache"),
+            UV_NO_INDEX="1",
+            UV_FIND_LINKS=str(Path("dist").resolve()),
+        )
+        command.insert(0, "uvx")
+    root = Path(tmp) / "project"
+    root.mkdir()
+    actual = subprocess.check_output([*command, "--version"], cwd=root, text=True)
+    assert actual.strip() == f"strato {version('strato')}", actual
     (root / "pyproject.toml").write_text("[tool.strato]\n", encoding="utf-8")
     helper = root / "helper.py"
     helper.write_text("import time\ndef load(): time.sleep(1)\n", encoding="utf-8")

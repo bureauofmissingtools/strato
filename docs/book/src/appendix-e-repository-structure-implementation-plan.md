@@ -19,7 +19,15 @@ python tests/test_annotations.py
 python scripts/pipeline_probes.py target/debug/strato
 ```
 
-For packaging changes, [build and install both wheels](./intro.md#python-installation) in a clean environment and run `python scripts/wheel_smoke.py`. Bump both package versions and the `cli` extra together. For performance work, [measure the release binary](./validation.md).
+For performance work, [measure the release binary](./validation.md).
+
+## Publishing wheels
+
+[Build and install the wheel](./intro.md#python-installation) in a clean environment. Run `python scripts/wheel_smoke.py` and, with uv installed, `python scripts/wheel_smoke.py --uvx`. The second command resolves the wheel from `dist` with public indexes disabled.
+
+A successful push to `main` publishes a GitHub release containing the tested Linux, macOS and Windows wheels and a hash-checked index. [Publish to PyPI](https://github.com/tasercake/strato/actions/workflows/publish.yml) uses those same wheels and the `pypi` environment. PyPI receives each package version once. To ship a new version, bump `workspace.package.version` in `Cargo.toml` and refresh `Cargo.lock` and `uv.lock`. Use a three-part version such as `0.1.1`.
+
+If an upload is interrupted, retry the original publishing run to keep the artifacts identical. If a released build is broken, pin a known working version, yank the affected release on PyPI and publish a new patch version.
 
 ## Build and test the manual
 

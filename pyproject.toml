@@ -1,27 +1,25 @@
 [build-system]
-requires = ["setuptools>=84.2.1"]
-build-backend = "setuptools.build_meta"
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
 
 [project]
 name = "strato"
-version = "0.1.0"
-description = "Python annotations for Strato blocking-call analysis."
+dynamic = ["version"]
+description = "Find blocking calls in async Python, including calls hidden behind synchronous helpers."
 readme = "README.md"
 requires-python = ">=3.7"
 license = "MIT"
+license-files = ["LICENSE", "vendor/ruff/LICENSE"]
 authors = [{ name = "Krishna Penukonda", email = "krishna@penukonda.me" }]
 
-[tool.setuptools]
-package-dir = { "" = "python" }
+[project.urls]
+Documentation = "https://strato.penukonda.me"
+Repository = "https://github.com/tasercake/strato"
+Issues = "https://github.com/tasercake/strato/issues"
 
-[tool.setuptools.packages.find]
-where = ["python"]
-
-[tool.setuptools.package-data]
-strato = ["py.typed"]
-
-[project.optional-dependencies]
-cli = ["strato-cli==0.1.0"]
-
-[tool.uv.sources]
-strato-cli = { path = "crates/strato_cli" }
+[tool.maturin]
+manifest-path = "crates/strato_cli/Cargo.toml"
+bindings = "bin"
+python-source = "python"
+python-packages = ["strato"]
+locked = true

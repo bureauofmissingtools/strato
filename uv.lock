@@ -4,18 +4,4 @@ requires-python = ">=3.7"
 
 [[package]]
 name = "strato"
-version = "0.1.0"
 source = { editable = "." }
-
-[package.optional-dependencies]
-cli = [
-    { name = "strato-cli" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "strato-cli", marker = "extra == 'cli'", directory = "crates/strato_cli" }]
-provides-extras = ["cli"]
-
-[[package]]
-name = "strato-cli"
-source = { directory = "crates/strato_cli" }

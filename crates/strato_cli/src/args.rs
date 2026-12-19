@@ -6,7 +6,11 @@ use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 
 /// Parsed command-line arguments.
 #[derive(Debug, Parser)]
-#[command(version, about = "Detect blocking calls in Python async contexts")]
+#[command(
+    name = "strato",
+    version,
+    about = "Detect blocking calls in Python async contexts"
+)]
 pub(crate) struct Cli {
     /// Command to execute.
     #[command(subcommand)]
