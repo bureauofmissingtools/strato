@@ -1,0 +1,218 @@
+{
+  "jupyter_server": {
+    "source_files": 88,
+    "source_lines": 20119,
+    "unresolved_calls": 1229,
+    "import_warnings": 194,
+    "warnings": 194,
+    "summary": {
+      "findings": 237,
+      "entries": 35,
+      "terminal_sites": 62,
+      "helpers": 35,
+      "findings_without_helper": 31,
+      "module_findings_in_input": 18
+    },
+    "reviewed_and_top_helpers": [
+      {
+        "name": "jupyter_server.services.contents.fileio.FileManagerMixin._get_os_path",
+        "location": "jupyter_server/services/contents/fileio.py:276",
+        "affected": 16,
+        "cleared": 1,
+        "findings": 39,
+        "via_module": 0
+      },
+      {
+        "name": "jupyter_server.services.contents.filecheckpoints.FileCheckpoints.checkpoint_path",
+        "location": "jupyter_server/services/contents/filecheckpoints.py:106",
+        "affected": 9,
+        "cleared": 0,
+        "findings": 20,
+        "via_module": 0
+      },
+      {
+        "name": "jupyter_server.services.sessions.sessionmanager.SessionManager.cursor",
+        "location": "jupyter_server/services/sessions/sessionmanager.py:214",
+        "affected": 6,
+        "cleared": 6,
+        "findings": 22,
+        "via_module": 0
+      },
+      {
+        "name": "jupyter_server.services.sessions.sessionmanager.SessionManager.connection",
+        "location": "jupyter_server/services/sessions/sessionmanager.py:225",
+        "affected": 6,
+        "cleared": 6,
+        "findings": 22,
+        "via_module": 0
+      },
+      {
+        "name": "jupyter_server.services.kernelspecs.handlers.kernelspec_model",
+        "location": "jupyter_server/services/kernelspecs/handlers.py:28",
+        "affected": 2,
+        "cleared": 2,
+        "findings": 4,
+        "via_module": 0
+      }
+    ],
+    "plan": [
+      {
+        "name": "jupyter_server.services.sessions.sessionmanager.SessionManager.connection",
+        "newly_cleared": 6,
+        "cumulative": {
+          "affected": 6,
+          "cleared": 6,
+          "findings": 22,
+          "via_module": 0
+        }
+      },
+      {
+        "name": "jupyter_server.services.sessions.sessionmanager.SessionManager.cursor",
+        "newly_cleared": 0,
+        "cumulative": {
+          "affected": 6,
+          "cleared": 6,
+          "findings": 22,
+          "via_module": 0
+        }
+      },
+      {
+        "name": "jupyter_server.services.kernelspecs.handlers.kernelspec_model",
+        "newly_cleared": 2,
+        "cumulative": {
+          "affected": 8,
+          "cleared": 8,
+          "findings": 26,
+          "via_module": 0
+        }
+      }
+    ],
+    "without_module_explanations": {
+      "summary": {
+        "findings": 219,
+        "entries": 31,
+        "terminal_sites": 61,
+        "helpers": 28,
+        "findings_without_helper": 29,
+        "module_findings_in_input": 18
+      },
+      "top_helper": {
+        "name": "jupyter_server.services.contents.fileio.FileManagerMixin._get_os_path",
+        "location": "jupyter_server/services/contents/fileio.py:276",
+        "affected": 16,
+        "cleared": 1,
+        "findings": 39,
+        "via_module": 0
+      }
+    },
+    "kernel_trial": {
+      "projected_removals": {
+        "affected": 2,
+        "cleared": 2,
+        "findings": 4,
+        "via_module": 0
+      },
+      "after": {
+        "findings": 233,
+        "entries": 33,
+        "terminal_sites": 60,
+        "helpers": 34,
+        "findings_without_helper": 31,
+        "module_findings_in_input": 18
+      },
+      "unresolved_calls_after": 1229,
+      "other_diagnostics_and_warnings_unchanged": true,
+      "matching_resource_combinations": 16,
+      "filesystem_calls_offloaded": 48
+    }
+  },
+  "prefect": {
+    "source_files": 723,
+    "source_lines": 162062,
+    "unresolved_calls": 4185,
+    "import_warnings": 1265,
+    "warnings": 1265,
+    "summary": {
+      "findings": 9315,
+      "entries": 381,
+      "terminal_sites": 177,
+      "helpers": 220,
+      "findings_without_helper": 76,
+      "module_findings_in_input": 7214
+    },
+    "reviewed_and_top_helpers": [
+      {
+        "name": "prefect.context.root_settings_context",
+        "location": "prefect/context.py:905",
+        "affected": 362,
+        "cleared": 146,
+        "findings": 7214,
+        "via_module": 7214
+      },
+      {
+        "name": "prefect.settings.profiles.load_profiles",
+        "location": "prefect/settings/profiles.py:302",
+        "affected": 362,
+        "cleared": 0,
+        "findings": 3633,
+        "via_module": 3606
+      },
+      {
+        "name": "prefect.settings.profiles._read_profiles_from",
+        "location": "prefect/settings/profiles.py:267",
+        "affected": 362,
+        "cleared": 0,
+        "findings": 1810,
+        "via_module": 1797
+      },
+      {
+        "name": "prefect.server.api.server.SubprocessASGIServer.start",
+        "location": "prefect/server/api/server.py:864",
+        "affected": 194,
+        "cleared": 0,
+        "findings": 1412,
+        "via_module": 0
+      }
+    ],
+    "plan": [
+      {
+        "name": "prefect.context.root_settings_context",
+        "newly_cleared": 146,
+        "cumulative": {
+          "affected": 362,
+          "cleared": 146,
+          "findings": 7214,
+          "via_module": 7214
+        }
+      },
+      {
+        "name": "prefect.server.api.server.SubprocessASGIServer.start",
+        "newly_cleared": 142,
+        "cumulative": {
+          "affected": 362,
+          "cleared": 288,
+          "findings": 8626,
+          "via_module": 7214
+        }
+      }
+    ],
+    "without_module_explanations": {
+      "summary": {
+        "findings": 2101,
+        "entries": 235,
+        "terminal_sites": 175,
+        "helpers": 135,
+        "findings_without_helper": 76,
+        "module_findings_in_input": 7214
+      },
+      "top_helper": {
+        "name": "prefect.server.api.server.SubprocessASGIServer.start",
+        "location": "prefect/server/api/server.py:864",
+        "affected": 194,
+        "cleared": 142,
+        "findings": 1412,
+        "via_module": 0
+      }
+    }
+  }
+}
