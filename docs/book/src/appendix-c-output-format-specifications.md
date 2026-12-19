@@ -22,14 +22,17 @@ The CLI emits one object with `version` (currently the string `"1.1"`), `diagnos
 
 ### Scan and summary
 
-On the [unstable build](./installation.md#unstable), `scan` records the Strato version, full-project selection, path expansion, baseline and public API settings and a configuration fingerprint. [Diff](./ci.md#compare-two-revisions) checks compatibility before comparing callers.
+Since version 0.2.0, `scan` records the Strato version, full-project selection, path expansion, baseline and public API settings and a configuration fingerprint. [Diff](./ci.md#compare-two-revisions) checks compatibility before comparing callers.
 
-`summary.paths` equals `coverage.findings`. `summary.sites` counts distinct terminal positions. `origins` gives both counts for each source category present. A shared site can appear in multiple categories. `candidates` contains the full [ranked list](./error-reporting-diagnostics.md#choose-what-to-review), including tests and examples. Each candidate supplies an example terminal location and context, the enclosing function, category, operations, counts of paths, application paths and sites, and review guidance.
+`summary.paths` equals `coverage.findings`. `summary.sites` counts distinct terminal positions. `origins` gives both counts for each source category present. A shared site can appear in multiple categories. `candidates` contains the full [ranked list](./error-reporting-diagnostics.md#choose-what-to-review), including tests and examples. Each candidate supplies an example terminal location and context, the function to review, category, operations, counts of paths, application paths and sites, and review guidance.
+
+The [development build](./installation.md#unstable) adds `entry` (the example's first chain frame), `confidence` and a priority `rationale`. When the function is a shared helper, `categories` lists all operation families and `category` describes the chosen example. Confidence applies to that example. Check each diagnostic before generalizing to the whole group.
 
 ### Diagnostic fields
 
 - `code` is STRATO001 through STRATO004. `severity` is `error` or `warning`. `message` and `help` are strings. `intervention_strategy` records the selected strategy.
 - `category` describes the operation. `context` includes the entry file's `source` (`application`, `test` or `example`), an `entry` role or `unknown`, an optional `framework` and a `repeated` flag for a loop or comprehension.
+- On the development build, `confidence.level` is `high` or `conditional`. Read `confidence.reason` for the static evidence. SARIF includes the same object in `result.properties.confidence`. An optional `context.cached` marks potential cache misses or first imports.
 - `primary_location` is displayed. `intervention_location` and `terminal_location` determine [waivers](./suppressions.md#choose-the-line). Each has project-relative `file`, one-based `line` and Unicode code point `column`. Optional `end_line` and `end_column` describe an exclusive end.
 - `related_locations` adds messages to source positions. `chain` lists functions in call order, with `is_async` and `is_first_party` flags. Unknown external files and lines are null. `additional_paths` is a positive integer only when more paths share the group.
 - `fingerprint` and `terminal_fingerprint` identify the intervention pair and blocking site respectively.

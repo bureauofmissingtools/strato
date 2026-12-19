@@ -7,7 +7,7 @@ use std::{
 
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
-use strato_ty_adapter::predicates::{contradicts, forward};
+use strato_ty_adapter::predicates::{contradicts, entails, forward};
 
 use crate::{
     context::framework_entries,
@@ -101,6 +101,8 @@ pub struct ChainLink {
     pub callee_name: String,
     /// Semantic edge kind.
     pub edge_kind: EdgeKind,
+    /// A modeled condition on this call was not established by incoming argument facts.
+    pub conditional: bool,
     /// Whether the caller is async.
     pub is_async: bool,
     /// Whether the caller is first-party.
@@ -572,6 +574,7 @@ fn explain<'g>(
                 call_site_location: Some(site),
                 callee_name: destination.identity.clone(),
                 edge_kind: EdgeKind::DirectCall,
+                conditional: false,
                 is_async: forwarder.is_async,
                 is_first_party: forwarder.location.is_some(),
             });
@@ -585,6 +588,7 @@ fn explain<'g>(
             call_site_location: Some(edge.location),
             callee_name: callee.identity.clone(),
             edge_kind: edge.kind,
+            conditional: !entails(&queue[cursor].facts, &edge.conditions),
             is_async: source.is_async,
             is_first_party: source.location.is_some(),
         });

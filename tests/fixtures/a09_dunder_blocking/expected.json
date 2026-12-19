@@ -30,6 +30,10 @@
           "entry": "unknown",
           "repeated": false
         },
+        "confidence": {
+          "level": "high",
+          "reason": "The call chain resolves and all modeled guards pass."
+        },
         "category": "network-io",
         "code": "STRATO004",
         "severity": "error",
@@ -110,6 +114,21 @@
         {
           "function": "RemoteObject.__str__",
           "category": "network-io",
+          "categories": [
+            "network-io"
+          ],
+          "entry": {
+            "function": "handler",
+            "file": "main.py",
+            "line": 7,
+            "is_async": true,
+            "is_first_party": true
+          },
+          "confidence": {
+            "level": "high",
+            "reason": "The call chain resolves and all modeled guards pass."
+          },
+          "rationale": "Verify how often this entry runs under load.",
           "example": {
             "file": "main.py",
             "line": 5,

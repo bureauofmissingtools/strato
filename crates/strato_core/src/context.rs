@@ -48,6 +48,9 @@ pub struct ExecutionContext {
     /// Framework identified by its imports and registration syntax.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub framework: Option<&'static str>,
+    /// A downstream cache or module import may avoid this work on subsequent calls.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cached: bool,
     /// A call on this path occurs in a loop or comprehension.
     pub repeated: bool,
 }
@@ -315,7 +318,7 @@ fn handler(base: &str, method: &str) -> Option<Role> {
 // these as evidence of framework registration or a new async root.
 fn lifecycle(method: &str) -> Option<EntryKind> {
     match method.strip_prefix('_').unwrap_or(method) {
-        "startup" | "on_startup" => Some(EntryKind::Startup),
+        "startup" | "on_startup" | "start_unsafe" | "initialize" => Some(EntryKind::Startup),
         "shutdown" | "on_shutdown" => Some(EntryKind::Shutdown),
         "connect" | "open_connection" | "create_connection" => Some(EntryKind::Connection),
         "lazy_init" | "lazy_initialize" | "initialize_if_needed" => Some(EntryKind::LazyInit),
@@ -358,6 +361,7 @@ impl ContextIndex {
                     source,
                     entry,
                     framework,
+                    cached: entry == EntryKind::LazyInit,
                     repeated: false,
                 };
                 let loops = syntax
@@ -392,12 +396,14 @@ impl ContextIndex {
                     context.entry = entry.entry;
                     context.framework = entry.framework;
                 }
+                context.cached |= entry.cached;
                 if let Some(site) = link.call_site_location {
                     context.repeated |= ranges
                         .iter()
                         .any(|r| r.start <= site.start && site.end <= r.end);
                 }
             }
+            context.cached |= link.edge_kind == EdgeKind::ModuleImport;
             // Preserve an explicit role over path-level evidence.
             if context.entry == EntryKind::Unknown {
                 if link.edge_kind == EdgeKind::ModuleImport {

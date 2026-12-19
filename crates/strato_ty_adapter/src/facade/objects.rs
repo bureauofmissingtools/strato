@@ -5,7 +5,7 @@ mod dispatch;
 
 use super::{
     SemanticCollector,
-    branches::{Arguments, classes},
+    branches::{Arguments, classes, literal_truth},
 };
 use crate::predicates::{self, MAX_FIELDS};
 pub(crate) use dispatch::Dispatch;
@@ -25,6 +25,7 @@ enum Source {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Object {
     source: Source,
+    literal_truth: Option<bool>,
     // A parameter can inherit unmodified fields from the caller. Once it
     // escapes, forward only its own type and later definite writes.
     inherit: bool,
@@ -35,9 +36,27 @@ impl Object {
     fn new(source: Source) -> Self {
         Self {
             source,
+            literal_truth: None,
             inherit: true,
             fields: BTreeMap::new(),
         }
+    }
+
+    // Preserve the exact None/type/truth facts of immutable field values.
+    // Container length and custom truth methods are not stable evidence.
+    fn literal(expr: &Expr) -> Option<Self> {
+        let truth = literal_truth(expr)?;
+        let mut value = Self::new(Source::Exact(classes::literal(expr)?));
+        value.literal_truth = Some(truth);
+        Some(value)
+    }
+
+    // A nested object can be modified through an alias of the field itself.
+    // Preserve object dispatch, but do not retain its scalar snapshot after
+    // it leaves the allocation tracked by this scope.
+    fn captured(mut self) -> Self {
+        self.fields.retain(|_, field| field.literal_truth.is_none());
+        self
     }
 
     fn field(&self, name: &str) -> Option<Self> {
@@ -77,7 +96,11 @@ impl Object {
         match &self.source {
             Source::Exact(types) => {
                 out.known.push(predicates::concrete(name, types));
-                out.known.push((format!("{name} is None"), false));
+                out.known
+                    .push((format!("{name} is None"), types[0] == "NoneType"));
+                if let Some(truth) = self.literal_truth {
+                    out.known.push((format!("{name} truth"), truth));
+                }
             }
             Source::Parameter(path) => {
                 let source = if self.inherit {
@@ -171,6 +194,21 @@ impl<'db> SemanticCollector<'_, 'db> {
         }
     }
 
+    fn field_value(&self, expr: &Expr, depth: usize) -> Option<Object> {
+        if depth > MAX_FIELDS {
+            return None;
+        }
+        if expr.is_name_expr() {
+            let module = self.facade.load_module(self.model.file());
+            if let Some(origin) = self.origin(&module, expr)
+                && let Some(literal) = Object::literal(origin)
+            {
+                return Some(literal);
+            }
+        }
+        Object::literal(expr).or_else(|| self.object_at(expr, depth))
+    }
+
     fn initial_argument(
         &self,
         model: &SemanticModel<'_>,
@@ -186,20 +224,22 @@ impl<'db> SemanticCollector<'_, 'db> {
             .skip(1)
             .find(|(_, p)| p.name().as_str() == name)?;
         if let Some(kw) = call.arguments.find_keyword(name) {
-            return self.object_at(&kw.value, depth + 1);
+            return self.field_value(&kw.value, depth + 1);
         }
         let positional = init.parameters.posonlyargs.len() + init.parameters.args.len();
         if i < positional
             && let Some(arg) = call.arguments.find_positional(i - 1)
         {
-            return self.object_at(arg, depth + 1);
+            return self.field_value(arg, depth + 1);
         }
         if call.arguments.args.iter().any(Expr::is_starred_expr)
             || call.arguments.keywords.iter().any(|kw| kw.arg.is_none())
         {
             return None;
         }
-        classes::constructor(model, param.default()?).map(|v| Object::new(Source::Exact(v)))
+        let default = param.default()?;
+        Object::literal(default)
+            .or_else(|| classes::constructor(model, default).map(|v| Object::new(Source::Exact(v))))
     }
 
     // Inspect only plain instance stores in a statically selected __init__.
@@ -281,11 +321,11 @@ impl<'db> SemanticCollector<'_, 'db> {
                     Expr::Call(c) if c.arguments.is_empty() => {
                         classes::constructor(&model, value).map(|v| Object::new(Source::Exact(v)))
                     }
-                    _ if value.is_literal_expr() => None,
+                    _ if value.is_literal_expr() => Object::literal(value),
                     _ => return,
                 };
                 if let Some(object) = object {
-                    fields.insert(field, object);
+                    fields.insert(field, object.captured());
                 }
             }
             result.fields = fields;
@@ -318,9 +358,11 @@ impl<'db> SemanticCollector<'_, 'db> {
         } else {
             owner.inherit = false;
             owner.fields.remove(attr.attr.as_str());
-            if let Some(mut value) = rhs.and_then(|rhs| self.object(rhs)) {
+            if let Some(mut value) = rhs.and_then(|rhs| self.field_value(rhs, 0))
+                && (value.literal_truth.is_none() || matches!(owner.source, Source::Exact(_)))
+            {
                 value.limit(MAX_FIELDS - 1);
-                owner.fields.insert(attr.attr.to_string(), value);
+                owner.fields.insert(attr.attr.to_string(), value.captured());
             }
         }
         self.objects.values.insert(root, owner);

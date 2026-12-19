@@ -23,6 +23,10 @@
         "entry": "unknown",
         "repeated": false
       },
+      "confidence": {
+        "level": "high",
+        "reason": "The call chain resolves and all modeled guards pass."
+      },
       "category": "sleep",
       "additional_paths": 1,
       "code": "STRATO002",
@@ -110,6 +114,21 @@
       {
         "function": "helper",
         "category": "sleep",
+        "categories": [
+          "sleep"
+        ],
+        "entry": {
+          "function": "handler_a",
+          "file": "main.py",
+          "line": 6,
+          "is_async": true,
+          "is_first_party": true
+        },
+        "confidence": {
+          "level": "high",
+          "reason": "The call chain resolves and all modeled guards pass."
+        },
+        "rationale": "Verify how often this entry runs under load.",
         "example": {
           "file": "main.py",
           "line": 4,

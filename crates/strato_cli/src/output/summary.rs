@@ -7,7 +7,7 @@ use std::{
 use strato_core::{
     context::{EntryKind, ExecutionContext},
     propagator::SourceContext,
-    reporter::{Diagnostic, ReportLocation},
+    reporter::{Confidence, ConfidenceLevel, Diagnostic, ReportChainLink, ReportLocation},
     types::BlockingCategory,
 };
 
@@ -25,12 +25,16 @@ pub(super) struct Counts {
     pub sites: usize,
 }
 
-/// A candidate groups related operations in one definition. It is not a
+/// A candidate groups operations behind a common synchronous boundary. It is not a
 /// promise that changing one line would remove every reported path.
 #[derive(Serialize)]
 pub(super) struct Candidate<'a> {
     pub function: &'a str,
     pub category: BlockingCategory,
+    pub categories: BTreeSet<BlockingCategory>,
+    pub entry: &'a ReportChainLink,
+    pub confidence: Confidence,
+    pub rationale: &'static str,
     pub example: &'a ReportLocation,
     pub context: ExecutionContext,
     pub paths: usize,
@@ -42,24 +46,98 @@ pub(super) struct Candidate<'a> {
     pub diagnostic: &'a Diagnostic,
 }
 
-fn priority(context: ExecutionContext) -> u8 {
-    match (context.source, context.entry) {
+// Ordering represents inspection priority, never an estimate of elapsed time.
+// A large number of paths in tests must not raise an application candidate.
+fn priority(d: &Diagnostic) -> (u8, ConfidenceLevel, u8, bool, Reverse<usize>) {
+    let ctx = d.context;
+    let exposure = match (ctx.source, ctx.entry) {
         (SourceContext::Test, _) => 0,
         (SourceContext::Example, _) => 1,
         (_, EntryKind::Startup | EntryKind::Shutdown | EntryKind::LazyInit) => 2,
+        _ if ctx.cached => 2,
         (_, EntryKind::Route | EntryKind::Message | EntryKind::Worker | EntryKind::Background) => 5,
-        (_, EntryKind::Connection) => 4,
-        _ if context.repeated => 4,
-        _ => 3,
+        (_, EntryKind::Connection) => 3,
+        _ => 4,
+    };
+    let operation = d.chain.last().map_or("", |c| c.function.as_str());
+    let cost = match d.category {
+        BlockingCategory::Sleep
+        | BlockingCategory::NetworkIo
+        | BlockingCategory::DatabaseIo
+        | BlockingCategory::Subprocess
+        | BlockingCategory::UserInput => 3,
+        BlockingCategory::FileIo
+            if matches!(
+                operation.rsplit('.').next(),
+                Some(
+                    "stat"
+                        | "fstat"
+                        | "lstat"
+                        | "exists"
+                        | "isdir"
+                        | "isfile"
+                        | "is_dir"
+                        | "is_file"
+                )
+            ) =>
+        {
+            0
+        }
+        BlockingCategory::FileIo => 2,
+        BlockingCategory::Other => 1,
+    };
+
+    (
+        exposure,
+        d.confidence.level,
+        cost,
+        ctx.repeated && !ctx.cached,
+        Reverse(d.chain.len()),
+    )
+}
+
+fn rationale(d: &Diagnostic) -> &'static str {
+    match (d.context.source, d.context.entry) {
+        (SourceContext::Test | SourceContext::Example, _) => {
+            "Check whether application code also uses this path."
+        }
+        _ if d.context.cached => "Measure cold calls separately from cache hits.",
+        (_, EntryKind::Startup | EntryKind::Shutdown | EntryKind::LazyInit) => {
+            "Initialization or teardown may run infrequently."
+        }
+        (_, EntryKind::Route | EntryKind::Message) => {
+            "Other requests or messages can wait behind this handler."
+        }
+        (_, EntryKind::Worker | EntryKind::Background) => {
+            "An inline wait can delay other work on this loop."
+        }
+        (_, EntryKind::Connection) => "Check how often connections are established or retried.",
+        _ if d.context.repeated => "The loop can multiply the cost of an individual call.",
+        _ => "Verify how often this entry runs under load.",
     }
 }
 
 fn guidance(d: &Diagnostic) -> &str {
-    if matches!(
-        d.context.entry,
-        EntryKind::Startup | EntryKind::Shutdown | EntryKind::LazyInit
-    ) {
-        return "Verify when initialization or teardown runs and whether it overlaps active requests.";
+    let operation = d.chain.last().map_or("", |c| c.function.as_str());
+    if operation.starts_with("sqlalchemy.") || operation.starts_with("sqlmodel.") {
+        return "Use an async session and driver, or create, use and close the synchronous session in one worker. Return plain data.";
+    }
+    if operation.starts_with("django.db.") {
+        return "Use the async queryset API where available. Keep transactions together in a thread-sensitive sync_to_async helper.";
+    }
+    if d.category == BlockingCategory::FileIo {
+        match d.context.framework {
+            Some("fastapi" | "starlette") if d.context.entry == EntryKind::Route => {
+                return "For a wholly synchronous endpoint use def. Otherwise await run_in_threadpool with the synchronous helper and its arguments.";
+            }
+            Some("django") => {
+                return "Wrap the complete file operation with sync_to_async. Preserve thread affinity for request-bound resources.";
+            }
+            Some("aiohttp" | "discord.py") => {
+                return "Offload file work as one unit with asyncio.to_thread. Keep response handling and client calls on the event loop.";
+            }
+            _ => {}
+        }
     }
     match d.category {
         BlockingCategory::DatabaseIo => {
@@ -100,8 +178,31 @@ fn site(d: &Diagnostic) -> Site<'_> {
     (&location.file, location.line, location.column)
 }
 
+// Select an outer helper only if all callers of a leaf pass through
+// that helper. Otherwise fixing the leaf itself covers more callers.
+// The reporter records disagreement hidden by a collapsed group.
+fn common_helpers(
+    diagnostics: &[Diagnostic],
+) -> BTreeMap<&ReportChainLink, Option<&ReportChainLink>> {
+    let mut result = BTreeMap::new();
+    for d in diagnostics {
+        let [frames @ .., leaf, _] = d.chain.as_slice() else {
+            continue;
+        };
+        let owner = d
+            .shared_boundary
+            .then(|| frames.iter().find(|link| !link.is_async).unwrap_or(leaf));
+        let current = result.entry(leaf).or_insert(owner);
+        if *current != owner {
+            *current = None;
+        }
+    }
+    result
+}
+
 impl<'a> Summary<'a> {
     pub fn new(diagnostics: &'a [Diagnostic]) -> Self {
+        let owners = common_helpers(diagnostics);
         let mut sites = BTreeSet::new();
         let mut origins = BTreeMap::<_, Counts>::new();
         let mut origin_sites = BTreeSet::new();
@@ -116,20 +217,28 @@ impl<'a> Summary<'a> {
             counts.paths += n;
             counts.sites += usize::from(origin_sites.insert((origin, site(d))));
             let mut frames = d.chain.iter().rev();
-            let (Some(operation), Some(owner)) = (frames.next(), frames.next()) else {
+            let (Some(operation), Some(terminal_owner)) = (frames.next(), frames.next()) else {
                 continue;
             };
+            // A synchronous helper can own a single offload even when it
+            // delegates to several leaf functions. Direct async calls of
+            // different kinds still require separate migrations.
+            let owner = owners[terminal_owner].unwrap_or(terminal_owner);
             let key = (
-                &d.terminal_location.file,
+                owner.file.as_deref(),
                 owner.line,
                 &owner.function,
-                d.category,
+                owner.is_async.then_some(d.category),
             );
             let (candidate, locations) = groups.entry(key).or_insert_with(|| {
                 (
                     Candidate {
                         function: &owner.function,
                         category: d.category,
+                        categories: BTreeSet::new(),
+                        entry: &d.chain[0],
+                        confidence: d.confidence,
+                        rationale: rationale(d),
                         example: &d.terminal_location,
                         paths: 0,
                         sites: 0,
@@ -142,14 +251,18 @@ impl<'a> Summary<'a> {
                     BTreeSet::new(),
                 )
             });
+            candidate.categories.insert(d.category);
             candidate.operations.insert(&operation.function);
             candidate.sites += usize::from(locations.insert(site(d)));
             candidate.paths += n;
             if origin == SourceContext::Application {
                 candidate.application_paths += n;
             }
-            let rank = |ctx: ExecutionContext| (priority(ctx), ctx.repeated);
-            if rank(d.context) > rank(candidate.context) {
+            if priority(d) > priority(candidate.diagnostic) {
+                candidate.confidence = d.confidence;
+                candidate.entry = &d.chain[0];
+                candidate.category = d.category;
+                candidate.rationale = rationale(d);
                 candidate.example = &d.terminal_location;
                 candidate.context = d.context;
                 candidate.guidance = guidance(d);
@@ -159,22 +272,12 @@ impl<'a> Summary<'a> {
         let mut candidates: Vec<_> = groups.into_values().map(|(c, _)| c).collect();
         // Stable sort preserves file/definition order for ties. Test volume
         // never inflates the rank of an application caller.
-        candidates.sort_by_key(|c| {
-            Reverse((
-                priority(c.context),
-                c.context.repeated,
-                matches!(
-                    c.category,
-                    BlockingCategory::DatabaseIo
-                        | BlockingCategory::NetworkIo
-                        | BlockingCategory::Subprocess
-                        | BlockingCategory::Sleep
-                        | BlockingCategory::UserInput
-                ),
-                c.application_paths,
-                c.sites,
-            ))
-        });
+        for candidate in &mut candidates {
+            if candidate.categories.len() > 1 {
+                candidate.guidance = "Review the whole synchronous helper as one unit. Preserve session and stream ownership and keep event-loop objects on the loop.";
+            }
+        }
+        candidates.sort_by_key(|c| Reverse((priority(c.diagnostic), c.application_paths, c.sites)));
         Self {
             paths,
             sites: sites.len(),

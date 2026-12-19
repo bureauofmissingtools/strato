@@ -932,6 +932,8 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
             return;
         }
         match expr {
+            Expr::If(branch) => return self.conditional(branch, Use::Value),
+            Expr::BoolOp(op) => return self.short_circuit(op),
             Expr::Lambda(lambda) => {
                 if let Some(params) = &lambda.parameters {
                     self.visit_parameters(params);

@@ -41,6 +41,44 @@ impl Report {
     }
 }
 
+/// Static evidence on the representative chain, separate from severity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Confidence {
+    /// Whether a modeled condition still needs runtime confirmation.
+    pub level: ConfidenceLevel,
+    /// Human explanation of the evidence.
+    pub reason: &'static str,
+}
+
+/// Strength of the available static evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfidenceLevel {
+    /// A guard, cache or iteration can prevent the call.
+    Conditional,
+    /// Resolved path with no outstanding modeled branch condition.
+    High,
+}
+
+fn confidence(chain: &[ChainLink], context: ExecutionContext) -> Confidence {
+    let reason = if context.cached {
+        "This path may only run on a cache miss or first import."
+    } else if chain.iter().any(|link| link.conditional) {
+        "A branch depends on a value the analyzer could not establish."
+    } else if context.repeated {
+        "Execution depends on entering a loop or consuming a comprehension."
+    } else {
+        return Confidence {
+            level: ConfidenceLevel::High,
+            reason: "The call chain resolves and all modeled guards pass.",
+        };
+    };
+    Confidence {
+        level: ConfidenceLevel::Conditional,
+        reason,
+    }
+}
+
 /// A single blocking diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Diagnostic {
@@ -54,8 +92,13 @@ pub struct Diagnostic {
     pub terminal_location: ReportLocation,
     /// Execution context of the reported async path.
     pub context: ExecutionContext,
+    /// Evidence supporting this static path. No runtime observation is implied.
+    pub confidence: Confidence,
     /// Operation family of the terminal blocking call.
     pub category: crate::types::BlockingCategory,
+    /// Whether the represented paths cross the same synchronous function.
+    #[serde(skip)]
+    pub shared_boundary: bool,
     /// Extra entry paths to this same primary and terminal site.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub additional_paths: Option<std::num::NonZeroUsize>,
@@ -239,6 +282,13 @@ pub fn build_report(input: ReportInput<'_>) -> Report {
     build_report_with_options(input, false, None, None)
 }
 
+fn first_sync(chain: &[ChainLink]) -> Option<&str> {
+    chain
+        .iter()
+        .find(|link| !link.is_async)
+        .map(|l| l.function_name.as_str())
+}
+
 /// Apply policy to individual interventions before grouping. Without a policy,
 /// allocate full diagnostics only for the representatives of each group.
 pub(crate) fn build_report_with_options(
@@ -281,20 +331,31 @@ pub(crate) fn build_report_with_options(
                     link.call_site_location,
                 )
             };
+            let execution = context.execution.classify(chain);
             let key = (
                 code,
                 site(primary),
                 chain.last().map(site),
                 reason.root_cause,
-                context.execution.classify(chain),
+                execution,
+                confidence(chain, execution),
             );
-            let (best, sample, count) = groups
+            let (best, sample, count, shared) = groups
                 .entry(key)
-                .or_insert_with(|| (entry, reason.clone(), 0));
+                .or_insert_with(|| (entry, reason.clone(), 0, true));
             *count += 1;
-            // The traversal streams interventions independently in source
-            // order. Break ties by callable name, as in the graph's node order.
-            let node = |link: &ChainLink| input.graph.node_id(&link.function_name);
+            *shared &= first_sync(chain) == first_sync(&sample.chain_links);
+            // Tie-break in the same display order as expanded diagnostics.
+            let node = |link: &ChainLink| {
+                context.definitions.get(&link.function_name).map(|def| {
+                    (
+                        &def.display_name,
+                        &def.location.file,
+                        def.location.line,
+                        def.is_async,
+                    )
+                })
+            };
             if chain.len() < sample.chain_links.len()
                 || (chain.len() == sample.chain_links.len()
                     && chain
@@ -307,8 +368,9 @@ pub(crate) fn build_report_with_options(
                 sample.clone_from(reason);
             }
         });
-    for (entry, reason, count) in groups.into_values() {
+    for (entry, reason, count, shared) in groups.into_values() {
         if let Some(mut diagnostic) = diagnostic_for_reason(entry, &reason, &input, &context) {
+            diagnostic.shared_boundary = shared;
             diagnostic.additional_paths = std::num::NonZeroUsize::new(count - 1);
             diagnostics.push(diagnostic);
         }
@@ -575,12 +637,14 @@ pub(crate) fn diagnostic_for_reason(
     let fingerprint = site_fingerprint(intervention, &terminal_fingerprint, input, context)?;
     let location =
         |link| location_for_link(link, input.project_root, input.source_text_by_path, context);
+    let execution = context.execution.classify(chain);
     Some(Diagnostic {
         fingerprint,
         terminal_fingerprint,
         intervention_location: location(intervention)?,
         terminal_location: location(terminal)?,
-        context: context.execution.classify(chain),
+        context: execution,
+        confidence: confidence(chain, execution),
         category: input
             .blocking_database
             .entries
@@ -588,6 +652,7 @@ pub(crate) fn diagnostic_for_reason(
             .map_or(crate::types::BlockingCategory::Other, |entry| {
                 entry.category
             }),
+        shared_boundary: true,
         additional_paths: None,
         code,
         severity: input.severity.into(),
@@ -1282,6 +1347,7 @@ mod tests {
             json!({
                 "version": "1.1",
                 "diagnostics": [{
+                    "confidence": {"level":"high","reason":"The call chain resolves and all modeled guards pass."},
                     "category": "sleep",
                     "context": {"source": "application", "entry": "unknown", "repeated": false},
                     "fingerprint": first["diagnostics"][0]["fingerprint"],

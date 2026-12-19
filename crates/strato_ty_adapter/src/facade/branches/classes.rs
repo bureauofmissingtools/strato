@@ -157,6 +157,33 @@ pub(super) fn predicate(collector: &SemanticCollector<'_, '_>, call: &ExprCall) 
     (!ids.is_empty()).then(|| predicates::type_test(&name, &ids))
 }
 
+// Exact type identity differs from isinstance for subclasses. Check the
+// builtin's semantic identity, and never substitute a parameter annotation.
+pub(super) fn exact_test(
+    collector: &SemanticCollector<'_, '_>,
+    call: &ExprCall,
+    expected: &Expr,
+) -> Option<String> {
+    let [receiver] = call.arguments.args.as_ref() else {
+        return None;
+    };
+    let model = collector.model;
+    let db = model.db();
+    let builtin = definition(model, &call.func)?;
+    if !call.arguments.keywords.is_empty()
+        || !builtin.file(db).path(db).is_vendored_path()
+        || builtin.name(db)? != "type"
+        || module_name(db, builtin.program_file(db))? != "builtins"
+    {
+        return None;
+    }
+    let param = collector.parameter_path(receiver)?;
+    let class = ancestry(model, definition(model, expected)?)?
+        .into_iter()
+        .next()?;
+    Some(predicates::exact_test(&param, &class))
+}
+
 pub(in crate::facade) fn constructor(
     model: &SemanticModel<'_>,
     expr: &Expr,
@@ -179,7 +206,7 @@ pub(in crate::facade) fn constructor(
     ancestry(model, class)
 }
 
-pub(super) fn literal(expr: &Expr) -> Option<Vec<String>> {
+pub(in crate::facade) fn literal(expr: &Expr) -> Option<Vec<String>> {
     let mut classes = match expr {
         Expr::StringLiteral(_) => vec!["builtins.str".into()],
         Expr::BytesLiteral(_) => vec!["builtins.bytes".into()],

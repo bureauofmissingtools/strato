@@ -6,6 +6,19 @@
 
 const TYPES: &str = " types ";
 const TEST: &str = " isinstance ";
+const EXACT: &str = " type is ";
+const OPAQUE: &str = " opaque";
+
+// A guard can be feasible without being proven. This marker has no parameter
+// prefix, cannot be forwarded and affects confidence only. It is a semantic
+// edge condition, never part of a cached syntax artifact.
+pub(crate) fn opaque() -> (String, bool) {
+    (OPAQUE.into(), true)
+}
+
+pub(crate) fn exact_test(parameter: &str, class: &str) -> String {
+    format!("{parameter}{EXACT}{class}")
+}
 
 pub(crate) fn type_test(parameter: &str, classes: &[String]) -> String {
     format!("{parameter}{TEST}{}", classes.join("|"))
@@ -54,6 +67,9 @@ pub(crate) fn dispatch(receiver: &str, class: &str) -> String {
 /// Rename a predicate when an argument passes unchanged across a call.
 #[must_use]
 pub fn forward(key: &str, source: &str, target: &str) -> Option<String> {
+    if key == OPAQUE {
+        return None;
+    }
     let suffix = key.strip_prefix(source.trim_end_matches('!'))?;
     let field = suffix.starts_with('.') && !source.ends_with('!');
     if !(field || suffix.is_empty() || suffix.starts_with(' ')) {
@@ -65,6 +81,10 @@ pub fn forward(key: &str, source: &str, target: &str) -> Option<String> {
 }
 
 fn proves_type(key: &str, fact: &str) -> Option<bool> {
+    if let Some((param, class)) = key.split_once(EXACT) {
+        let (path, ty) = exact(fact)?;
+        return (path == param).then_some(class == ty);
+    }
     let (param, classes) = key.split_once(TEST)?;
     let types = fact.strip_prefix(param)?.strip_prefix(TYPES)?;
     if classes.split('|').any(|class| {
@@ -86,40 +106,96 @@ fn proves_type(key: &str, fact: &str) -> Option<bool> {
 /// either way, both branches remain possible.
 #[must_use]
 pub fn contradicts(facts: &[(String, bool)], conditions: &[(String, bool)]) -> bool {
-    conditions.iter().any(|(key, expected)| {
-        if let Some(pair) = key.strip_prefix(DISPATCH).and_then(|s| s.split_once(' ')) {
-            return *expected != facts.iter().any(|(k, _)| exact(k) == Some(pair));
+    conditions
+        .iter()
+        .any(|(key, expected)| contradicts_one(facts, key, *expected))
+}
+
+/// All tracked predicates are supported by positive evidence. An unresolved
+/// receiver leaves the fallback dispatch feasible, but does not prove it.
+#[must_use]
+pub fn entails(facts: &[(String, bool)], conditions: &[(String, bool)]) -> bool {
+    conditions.iter().all(|(key, expected)| {
+        if let Some((path, class)) = key.strip_prefix(DISPATCH).and_then(|s| s.split_once(' ')) {
+            return facts
+                .iter()
+                .filter_map(|(k, _)| exact(k))
+                .any(|(p, ty)| p == path && (ty == class) == *expected);
         }
-        if key.starts_with(" init ") {
-            return key.rsplit_once(' ').is_some_and(|(init, param)| {
-                facts.iter().any(|(name, _)| name == init)
-                    && facts.iter().any(|(name, value)| {
-                        name.strip_suffix(" truth") == Some(param) && value != expected
-                    })
+        contradicts_one(facts, key, !*expected)
+    })
+}
+
+fn contradicts_one(facts: &[(String, bool)], key: &str, expected: bool) -> bool {
+    if key == OPAQUE {
+        return false;
+    }
+    if let Some(pair) = key.strip_prefix(DISPATCH).and_then(|s| s.split_once(' ')) {
+        return expected != facts.iter().any(|(k, _)| exact(k) == Some(pair));
+    }
+    if key.starts_with(" init ") {
+        return key.rsplit_once(' ').is_some_and(|(init, param)| {
+            facts.iter().any(|(name, _)| name == init)
+                && facts.iter().any(|(name, value)| {
+                    name.strip_suffix(" truth") == Some(param) && *value != expected
+                })
+        });
+    }
+    let literal = key.strip_prefix(" literal ");
+    let key = literal.unwrap_or(key);
+    for (suffix, identity) in [(" is True", true), (" is False", false)] {
+        if let Some(param) = key.strip_suffix(suffix)
+            && let Some((_, class)) = facts
+                .iter()
+                .find_map(|(k, _)| exact(k).filter(|(p, _)| *p == param))
+        {
+            if class != "builtins.bool" {
+                return expected;
+            }
+            return facts.iter().any(|(k, v)| {
+                k.strip_suffix(" truth") == Some(param) && (*v == identity) != expected
             });
         }
-        let literal = key.strip_prefix(" literal ");
-        let key = literal.unwrap_or(key);
-        for (suffix, identity) in [(" is True", true), (" is False", false)] {
-            if let Some(param) = key.strip_suffix(suffix)
-                && let Some((_, class)) = facts
-                    .iter()
-                    .find_map(|(k, _)| exact(k).filter(|(p, _)| *p == param))
-            {
-                if class != "builtins.bool" {
-                    return *expected;
-                }
-                return facts.iter().any(|(k, v)| {
-                    k.strip_suffix(" truth") == Some(param) && (*v == identity) != *expected
-                });
-            }
+    }
+    facts.iter().any(|(name, value)| {
+        if (name == key && literal.is_none()) || name.strip_suffix(" truth") == Some(key) {
+            *value != expected
+        } else {
+            proves_type(key, name).is_some_and(|v| v != expected)
         }
-        facts.iter().any(|(name, value)| {
-            if (name == key && literal.is_none()) || name.strip_suffix(" truth") == Some(key) {
-                value != expected
-            } else {
-                proves_type(key, name).is_some_and(|v| v != *expected)
-            }
-        })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{concrete, contradicts, dispatch, entails, exact_test, forward, opaque, type_test};
+
+    #[test]
+    fn a_feasible_partial_condition_is_not_proven() {
+        let facts = [("opt truth".to_owned(), true)];
+        let mut conditions = vec![("opt".to_owned(), true)];
+        assert!(entails(&facts, &conditions));
+        assert!(!entails(&[], &conditions));
+        conditions.push(opaque());
+        assert!(!entails(&facts, &conditions));
+        assert!(!contradicts(&facts, &conditions));
+        assert!(contradicts(&[("opt truth".to_owned(), false)], &conditions));
+        assert_eq!(forward(&opaque().0, "opt", "flag"), None);
+    }
+
+    #[test]
+    fn exact_type_evidence_distinguishes_the_declared_base_and_actual_dispatch() {
+        let facts = [concrete("item", &["Child".into(), "Base".into()])];
+        let conditions = [
+            (type_test("item", &["Base".into()]), true),
+            (exact_test("item", "Base"), false),
+            (dispatch("item", "Child"), true),
+        ];
+        assert!(entails(&facts, &conditions));
+        assert!(!contradicts(&facts, &conditions));
+        let fallback = [(dispatch("item", "Other"), false)];
+        assert!(!contradicts(&[], &fallback));
+        assert!(!entails(&[], &fallback));
+        assert!(entails(&facts, &fallback));
+    }
 }

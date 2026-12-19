@@ -294,6 +294,7 @@ impl<'db> SemanticCollector<'_, 'db> {
 
     pub(super) fn consume(&mut self, expr: &Expr, usage: Use) {
         match expr {
+            Expr::If(branch) => self.conditional(branch, usage),
             Expr::Call(call) => self.call(call, usage),
             Expr::Generator(generator) => {
                 self.create_generator(generator);

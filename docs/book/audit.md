@@ -18,7 +18,7 @@ Read the JSON even on exit 1. It can indicate findings or a coverage policy fail
 
 ## Check the evidence
 
-If the report includes `summary`, use its origin counts and ranked candidates as a starting point. Verify them against the individual paths. Treat framework, lifecycle and loop labels as hints. Keep the audit static even if runtime recording is available.
+If the report includes `summary`, use its origin counts and ranked candidates as a starting point. Verify them against the individual paths. Treat framework, lifecycle and loop labels as hints. If confidence is present, check its reason. Even a high-confidence path can be unreachable with the actual arguments. Keep the audit static even if runtime recording is available.
 
 Group paths that share a fix. Trace representative chains from the async entry point to the blocking operation. Check whether the actual arguments, branch conditions, and execution context allow the call to run on the event loop. A test can reach a library function without showing that it runs on a production request. Distinguish repeated work from startup, tests, and examples. Path counts cannot establish frequency or latency.
 

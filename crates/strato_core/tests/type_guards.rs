@@ -439,3 +439,136 @@ async def dynamic(hook): with_hook(hook, fd=7)
         &["changed", "dynamic", "unix_socket"],
     );
 }
+
+#[test]
+fn constructor_fields_keep_immutable_default_and_supplied_values_until_escape() {
+    assert_handlers(
+        r"
+import time
+class Config:
+    def __init__(self, filename=None, *, enabled=True):
+        self.filename = filename
+        self.enabled = enabled
+        self.cache = False
+    def check(self):
+        if self.filename is None or not self.enabled or self.cache:
+            return
+        time.sleep(1)
+async def default(): Config().check()
+async def explicit(): Config('out', enabled=False).check()
+async def enabled(): Config(filename='out').check()
+async def spread(**kwargs): Config(**kwargs).check()
+async def unknown(path): Config(path).check()
+async def escaped(hook):
+    item = Config()
+    hook(item)
+    item.check()
+async def local():
+    path = None
+    Config(path).check()
+async def mutated():
+    item = Config()
+    item.filename = 'out'
+    item.check()
+async def disabled():
+    item = Config('out')
+    item.enabled = False
+    item.check()
+",
+        &["enabled", "escaped", "mutated", "spread", "unknown"],
+    );
+}
+
+#[test]
+fn exact_type_tests_preserve_subclass_and_unknown_paths() {
+    assert_handlers(
+        r"
+import time
+class Base: pass
+class Child(Base): pass
+def check(x):
+    if type(x) is Base: return
+    time.sleep(1)
+def number(x):
+    if type(x) is not int: time.sleep(1)
+def custom(x):
+    def type(value): return Base
+    if type(x) is Base: time.sleep(1)
+async def base(): check(Base())
+async def subclass(): check(Child())
+async def unknown(value: Base): check(value)
+async def integer(): number(0)
+async def boolean(): number(False)
+async def shadowed(): custom(Child())
+",
+        &["boolean", "shadowed", "subclass", "unknown"],
+    );
+}
+
+#[test]
+fn conditional_expressions_keep_guard_and_coroutine_consumption_local() {
+    assert_handlers(
+        r"
+import time
+def read(documents=None):
+    return documents if documents is not None else time.sleep(1)
+def optionally(flag=True):
+    return flag and time.sleep(2)
+def unless(text):
+    return text or time.sleep(3)
+def nested(item):
+    return isinstance(item, str) and (item or time.sleep(4))
+def after(flag):
+    flag and time.sleep(5)
+    time.sleep(6)
+async def worker(): time.sleep(7)
+async def done(): pass
+async def run(flag): await (worker() if flag else done())
+async def supplied(): read({})
+async def fallback(): read()
+async def possible(data): read(data)
+async def enabled(): optionally()
+async def disabled(): optionally(False)
+async def text(): unless('ok')
+async def empty(): unless('')
+async def binary(): nested(b'')
+async def blank(): nested('')
+async def later(): after(False)
+async def skip(): await run(False)
+async def wait(): await run(True)
+",
+        &[
+            "blank", "empty", "enabled", "fallback", "later", "possible", "wait",
+        ],
+    );
+}
+
+#[test]
+fn nested_field_aliases_can_mutate_an_initially_disabled_receiver() {
+    assert_handlers(
+        r"
+import time
+class Config:
+    def __init__(self):
+        self.enabled = False
+    def save(self):
+        if self.enabled: time.sleep(1)
+class Wrapper:
+    def __init__(self, value):
+        self.value = value
+def activate(config): config.enabled = True
+async def direct():
+    Config().save()
+async def alias():
+    wrapper = Wrapper(Config())
+    value = wrapper.value
+    value.enabled = True
+    wrapper.value.save()
+async def escape():
+    wrapper = Wrapper(Config())
+    activate(wrapper.value)
+    wrapper.value.save()
+",
+        &["alias", "escape"],
+    );
+}

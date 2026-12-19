@@ -3,6 +3,7 @@ Application/library         1        1
 Total                       1        1
 
 1. load_profile · file-io · application/library · 1 path, 1 site
+  priority: Verify how often this entry runs under load.
 main.py:8:12: error STRATO002: Transitive blocking call reachable from async context
   8 |     return load_profile()
     |            ^
@@ -10,5 +11,6 @@ main.py:8:12: error STRATO002: Transitive blocking call reachable from async con
   main.py:7:11: async function handler defined here
   main.py:4:1: load_profile defined here
   main.py:5:12: blocking call: pathlib.Path.read_text
+  confidence: high · The call chain resolves and all modeled guards pass.
   help: Offload the synchronous call at the async boundary or convert the chain to async. Use aiofiles
 1 finding, 0 warnings across 1 source file

@@ -224,3 +224,120 @@ fn equal_context_prefers_external_waits_to_frequent_metadata_checks() {
     assert_eq!(candidates[0]["category"], "sleep");
     assert_eq!(candidates[1]["paths"], 2);
 }
+
+#[test]
+fn a_guard_can_be_proven_unresolved_or_impossible_without_changing_severity() {
+    let source = r"import time
+def pause(flag):
+    if flag:
+        time.sleep(1)
+async def run(option):
+    pause(True)
+    pause(False)
+    pause(option)
+    if external():
+        time.sleep(2)
+";
+    let json: Value = serde_json::from_str(&run(source, "", "json", 1)).unwrap();
+    assert_eq!(json["summary"]["paths"], 3);
+    let rows = json["diagnostics"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        let line = row["intervention_location"]["line"].as_u64().unwrap();
+        let expected = match line {
+            6 => "high",
+            8 | 10 => "conditional",
+            _ => panic!("Unexpected path at {line}"),
+        };
+        assert_eq!(row["confidence"]["level"], expected);
+        assert_eq!(row["severity"], "error");
+    }
+    let sarif: Value = serde_json::from_str(&run(source, "", "sarif", 1)).unwrap();
+    assert!(
+        sarif["runs"][0]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["properties"]["confidence"]["level"] == "conditional")
+    );
+}
+
+#[test]
+fn group_synchronous_descendants_into_one_review_and_demote_cached_work() {
+    let source = r"
+import functools
+import time
+def read():
+    return open('x')
+def bundle():
+    read()
+    time.sleep(1)
+@functools.lru_cache()
+def cached():
+    time.sleep(2)
+async def run():
+    cached()
+    bundle()
+";
+    let json: Value = serde_json::from_str(&run(source, "", "json", 1)).unwrap();
+    let candidates = json["summary"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0]["function"], "bundle");
+    assert_eq!(candidates[0]["entry"]["function"], "run");
+    assert_eq!(
+        candidates[0]["categories"],
+        serde_json::json!(["sleep", "file-io"])
+    );
+    assert_eq!(candidates[0]["sites"], 2);
+    assert_eq!(candidates[1]["context"]["cached"], true);
+    assert_eq!(candidates[1]["confidence"]["level"], "conditional");
+    assert_eq!(json["coverage"]["findings"], 3);
+}
+
+#[test]
+fn framework_suggestions_apply_to_the_representative_operation() {
+    let source = r#"
+from fastapi import FastAPI
+from sqlalchemy.orm import Session
+app = FastAPI()
+@app.get("/preview")
+async def preview():
+    return open('preview')
+@app.get("/count")
+async def count(session: Session):
+    return session.execute("SELECT 1")
+"#;
+    let text = run(source, "", "text", 1);
+    assert!(text.contains("run_in_threadpool"), "{text}");
+    assert!(text.contains("synchronous session in one worker"), "{text}");
+    assert!(text.contains("confidence: high"), "{text}");
+}
+
+#[test]
+fn a_shared_leaf_has_the_same_fix_in_grouped_and_expanded_reports() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("main.py"),
+        include_str!("../../../tests/fixtures/a55_shortest_path_tiebreak/main.py"),
+    )
+    .unwrap();
+    let check = |flags: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_strato"))
+            .current_dir(root.path())
+            .args(["check", "--output", "json"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let grouped = check(&[]);
+    assert_eq!(grouped["summary"], check(&["--all-paths"])["summary"]);
+    let shared = grouped["summary"]["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["function"] == "helper")
+        .unwrap();
+    assert_eq!(shared["paths"], 3);
+}

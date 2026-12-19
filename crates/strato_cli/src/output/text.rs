@@ -128,10 +128,22 @@ fn render_priorities(out: &mut impl Write, analysis: &AnalysisOutput) -> io::Res
             out,
             "\n{shown}. {} · {} · {framework}{}{repeated} · {paths}, {}",
             c.function,
-            c.category.as_str(),
+            c.categories
+                .iter()
+                .map(|x| x.as_str())
+                .collect::<Vec<_>>()
+                .join(" + "),
             role(ctx),
             count(c.sites, "site")
         )?;
+        writeln!(out, "  priority: {}", c.rationale)?;
+        if c.operations.len() > 1 {
+            writeln!(
+                out,
+                "  operations: {}",
+                c.operations.iter().copied().collect::<Vec<_>>().join(", ")
+            )?;
+        }
         render_diagnostic(out, analysis, c.diagnostic)?;
         if c.guidance != c.diagnostic.help {
             writeln!(out, "  review: {}", c.guidance)?;
@@ -216,6 +228,15 @@ fn render_diagnostic(
             boundary.file, boundary.line, boundary.column
         )?;
     }
+    let level = match diagnostic.confidence.level {
+        strato_core::reporter::ConfidenceLevel::High => "high",
+        strato_core::reporter::ConfidenceLevel::Conditional => "conditional",
+    };
+    writeln!(
+        out,
+        "  confidence: {level} · {}",
+        diagnostic.confidence.reason
+    )?;
     writeln!(out, "  help: {}", diagnostic.help)?;
     Ok(())
 }

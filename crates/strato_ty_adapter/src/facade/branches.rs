@@ -4,7 +4,7 @@ pub(super) mod classes;
 mod properties;
 
 use super::{ParsedModuleRef, SemanticCollector};
-use crate::predicates;
+use crate::{callbacks::Use, predicates};
 use ruff_python_ast::{
     self as ast, CmpOp, Expr, UnaryOp, visitor::source_order::SourceOrderVisitor,
 };
@@ -47,6 +47,10 @@ impl SemanticCollector<'_, '_> {
                 let [name, literal] = test.operands.as_ref() else {
                     return None;
                 };
+                if let Expr::Call(call) = name {
+                    let key = classes::exact_test(self, call, literal)?;
+                    return Some((key, *op == CmpOp::Is));
+                }
                 let suffix = match literal {
                     Expr::NoneLiteral(_) => " is None",
                     Expr::BooleanLiteral(b) if b.value => " is True",
@@ -70,13 +74,13 @@ impl SemanticCollector<'_, '_> {
         positive: &mut Vec<(String, bool)>,
         negative: &mut Vec<(String, bool)>,
     ) {
+        let pos = positive.len();
+        let neg = negative.len();
         match test {
             Expr::UnaryOp(op) if op.op == UnaryOp::Not => {
                 self.branch_facts(&op.operand, negative, positive);
             }
             Expr::BoolOp(op) => {
-                let pos = positive.len();
-                let neg = negative.len();
                 for operand in &op.values {
                     self.branch_facts(operand, positive, negative);
                 }
@@ -89,6 +93,9 @@ impl SemanticCollector<'_, '_> {
             Expr::Attribute(attr) if self.facade.property_accessor(self.model, attr).is_some() => {
                 if let Some(key) = properties::predicate(self, attr) {
                     positive.push((key, true));
+                    // The backing field is necessary for this getter, but it
+                    // may additionally check other values before returning.
+                    positive.push(predicates::opaque());
                 }
             }
             _ => {
@@ -98,6 +105,57 @@ impl SemanticCollector<'_, '_> {
                 }
             }
         }
+        // Missing facts include the disjunctive side of a compound condition.
+        // Keep these branches reachable without silently certifying them.
+        if positive.len() == pos && literal_truth(test) != Some(true) {
+            positive.push(predicates::opaque());
+        }
+        if negative.len() == neg && literal_truth(test) != Some(false) {
+            negative.push(predicates::opaque());
+        }
+    }
+
+    // Preserve how each arm's value is consumed. In particular, awaiting
+    // a conditional does not await both possible coroutines on every path.
+    pub(super) fn conditional(&mut self, branch: &ast::ExprIf, usage: Use) {
+        self.implicit(&branch.test, "__bool__", branch.test.range());
+        self.visit_expr(&branch.test);
+        let mut positive = Vec::new();
+        let mut negative = Vec::new();
+        self.branch_facts(&branch.test, &mut positive, &mut negative);
+        let base = self.conditions.len();
+        for (facts, arm) in [(positive, &branch.body), (negative, &branch.orelse)] {
+            self.conditions.extend(facts);
+            if usage == Use::Value {
+                self.visit_expr(arm);
+            } else {
+                self.consume(arm, usage);
+            }
+            self.conditions.truncate(base);
+        }
+    }
+
+    // Every prior operand must be truthy for AND, or falsy for OR, before
+    // Python evaluates the next one. Discard the constraints after the value.
+    pub(super) fn short_circuit(&mut self, op: &ast::ExprBoolOp) {
+        let Some((last, prefix)) = op.values.split_last() else {
+            return;
+        };
+        let base = self.conditions.len();
+        for operand in prefix {
+            self.implicit(operand, "__bool__", operand.range());
+            self.visit_expr(operand);
+            let mut positive = Vec::new();
+            let mut negative = Vec::new();
+            self.branch_facts(operand, &mut positive, &mut negative);
+            self.conditions.extend(if op.op == ast::BoolOp::And {
+                positive
+            } else {
+                negative
+            });
+        }
+        self.visit_expr(last);
+        self.conditions.truncate(base);
     }
 
     fn visit_arm(&mut self, body: &[ast::Stmt]) {
@@ -357,7 +415,7 @@ impl SemanticCollector<'_, '_> {
 
 // Only immutable literal truth values survive a later use. Container
 // literals establish a type and a non-None value, but their length can change.
-fn literal_truth(arg: &Expr) -> Option<bool> {
+pub(super) fn literal_truth(arg: &Expr) -> Option<bool> {
     match arg {
         Expr::BooleanLiteral(literal) => Some(literal.value),
         Expr::NoneLiteral(_) => Some(false),
