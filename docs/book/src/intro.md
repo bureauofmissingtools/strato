@@ -12,9 +12,7 @@ Strato is a static analyzer that finds blocking calls in async Python. It traces
 
 **Ask your coding agent**
 
-```text
-Run `uvx strato check .` and report each finding’s location, call chain, and fix.
-```
+<pre><code class="language-text nohighlight">Run a read-only audit of blocking calls in this repo. Report the most actionable performance fixes first. Follow <a href="https://strato.penukonda.me/audit.md">https://strato.penukonda.me/<wbr>audit.md</a></code></pre>
 
 **Or run it yourself.** [Install uv](https://docs.astral.sh/uv/getting-started/installation/) and run this from your Python project root.
 

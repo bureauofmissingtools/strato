@@ -65,6 +65,10 @@ def check_navigation(page, origin, width):
     example = BOOK.parents[1] / "tests/fixtures/a02_transitive_blocking/main.py"
     assert page.locator("main code.language-python").text_content() == example.read_text()
     prompt = page.locator("main pre:has(code.language-text)")
+    audit = "https://strato.penukonda.me/audit.md"
+    assert prompt.locator("a").get_attribute("href") == audit
+    line = prompt.locator("code").inner_text().strip()
+    assert len(line.splitlines()) == 1 and audit in line and "read-only" in line
     assert prompt.locator(".clip-button").is_visible()
     assert prompt.locator("code").evaluate("e => e.scrollWidth <= e.clientWidth"), width
     page.keyboard.press("Control+k")

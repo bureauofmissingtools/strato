@@ -2,6 +2,15 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "sh scripts/install-vercel-docs.sh",
-  "buildCommand": "PATH=\"$PWD:$PATH\" ./mdbook build docs/book",
+  "buildCommand": "PATH=\"$PWD:$PATH\" ./mdbook build docs/book && cp docs/book/audit.md docs/book/book/audit.md",
+  "headers": [
+    {
+      "source": "/audit.md",
+      "headers": [
+        { "key": "Content-Type", "value": "text/markdown; charset=utf-8" },
+        { "key": "X-Robots-Tag", "value": "noindex" }
+      ]
+    }
+  ],
   "outputDirectory": "docs/book/book"
 }

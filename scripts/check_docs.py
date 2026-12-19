@@ -44,7 +44,11 @@ def run(binary, project, status, *args, path=".", command="check"):
 
 def check_impact(binary, root):
     project = shutil.copytree(ROOT / "examples" / "impact", root / "impact")
-    hits = json.loads(run(binary, project, 1, "--all-paths", "--output", "json"))
+    (audit,) = blocks(BOOK / "audit.md", "bash")
+    launcher, tool, command, path, *flags = audit.split()
+    assert (launcher, tool, command, path) == ("uvx", "strato", "check", ".")
+    assert "--no-cache" in flags and "--all-paths" in flags
+    hits = json.loads(run(binary, project, 1, *flags))
     chains = [[link["function"] for link in d["chain"]] for d in hits["diagnostics"]]
     assert len(chains) == 3 and sum("article" in chain for chain in chains) == 2
     assert all("sidebar" not in chain for chain in chains)
@@ -114,8 +118,6 @@ def check(binary, root):
     assert blocks(ROOT / "README.md", "bash") == [quickstart, unstable], (
         "Keep the release and unstable commands in sync with the manual"
     )
-    (prompt,) = blocks("intro.md", "text")
-    assert len(prompt.splitlines()) == 1 and quickstart.strip() in prompt
     (readme,) = blocks(ROOT / "README.md")
     a2 = fixture(2)
     assert readme == (a2 / "main.py").read_text()
