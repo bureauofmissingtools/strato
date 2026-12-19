@@ -269,3 +269,32 @@ fn selected_implicit_and_callback_forwarders_participate_in_the_path() {
         assert_ne!(hits[0].fingerprint, hits[1].fingerprint);
     }
 }
+
+#[test]
+fn repeated_async_forwarder_calls_share_the_inline_intervention() {
+    let source = r"import time
+class Service:
+    def __init__(self):
+        time.sleep(1)
+async def start(cls):
+    return cls()
+async def wait(fn):
+    fn(1)
+async def handler():
+    await start(Service)
+    await start(Service)
+    await wait(time.sleep)
+    await wait(time.sleep)
+";
+    let strategy = InterventionStrategy::AsyncBoundary;
+    let expanded = diagnostics(source, false, strategy);
+    let grouped = diagnostics(source, true, strategy);
+    assert_eq!(expanded.len(), 2);
+    assert_eq!(expanded[0].intervention_location.line, 6);
+    assert_eq!(expanded[1].intervention_location.line, 8);
+    assert_eq!(grouped, expanded);
+    let sync = source
+        .replace("async def start", "def start")
+        .replace("await start", "start");
+    assert_eq!(diagnostics(&sync, true, strategy).len(), 3);
+}

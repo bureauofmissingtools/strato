@@ -447,6 +447,19 @@ fn explanations(
     trace_routes(graph, &outgoing, entries, &BTreeSet::new(), selected, visit);
 }
 
+// A synthetic callback edge bypasses the forwarder. Use the same first
+// async-to-sync transition as the expanded diagnostic chain. Multiple awaits
+// of an async forwarder can reach a single invocation inside its body.
+fn callback_boundary(graph: &CallGraph, edge: &CallEdge) -> Option<Site> {
+    let site = (edge.from, edge.location);
+    let invocation = match edge.via.zip(edge.via_location) {
+        Some((via, location)) if graph.nodes()[via.0].is_async => (via, location),
+        Some(_) => return Some(site),
+        None => site,
+    };
+    (!graph.nodes()[edge.to.0].is_async).then_some(invocation)
+}
+
 fn trace_routes<'a>(
     graph: &CallGraph,
     outgoing: &[Vec<&CallEdge>],
@@ -505,21 +518,22 @@ fn trace_routes<'a>(
                     {
                         continue;
                     }
-                    let site = (node, edge.location);
+                    let boundary = boundary.or_else(|| callback_boundary(graph, edge));
                     let in_selection = queue[cursor].in_selection
                         || matches(edge.to)
                         || edge.via.is_some_and(matches);
                     if callee.blocking_status == BlockingStatus::KnownBlocking {
-                        let terminal = edge.via.zip(edge.via_location).unwrap_or(site);
+                        let terminal = edge
+                            .via
+                            .zip(edge.via_location)
+                            .unwrap_or((node, edge.location));
                         if in_selection
-                            && reported.insert((boundary.unwrap_or(site), terminal, edge.to))
+                            && reported.insert((boundary.unwrap_or(terminal), terminal, edge.to))
                         {
                             let (entry, reason) = explain(graph, edge, &queue, cursor);
                             visit(entry, reason);
                         }
                     } else {
-                        let boundary = boundary
-                            .or_else(|| (!callee.is_async || edge.via.is_some()).then_some(site));
                         pending
                             .entry((boundary, depth + 1))
                             .or_default()
