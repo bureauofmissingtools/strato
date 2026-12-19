@@ -43,6 +43,155 @@ class RuntimeTest(unittest.TestCase):
             textwrap.dedent(code).lstrip(), encoding="utf-8"
         )
 
+    def test_filesystem_observes_outer_operation_and_errors(self):
+        self.script("""
+            import asyncio, io, os
+            from pathlib import Path
+            p = Path("private-file")
+            async def run():
+                p.write_text("private text")
+                assert p.read_bytes() == b"private text"
+                assert p.exists() and os.path.isfile(p)
+                assert os.stat(p).st_size
+                try:
+                    os.stat("missing")
+                except OSError:
+                    pass
+                with open(p, "rb") as f:
+                    f.read()
+                io.BytesIO(b"buffer").read()
+                await asyncio.get_running_loop().run_in_executor(None, p.read_bytes)
+            asyncio.run(run())
+        """)
+        self.cli("record", "--", sys.executable, "app.py")
+        raw = (self.root / "strato-runtime.json").read_text()
+        self.assertNotIn("private", raw)
+        observed = json.loads(raw)["observations"]
+        self.assertEqual(
+            [(r["line"], r["operation"], r["calls"]) for r in observed if r["file"]],
+            [
+                (5, "pathlib.Path.write_text", 1),
+                (6, "pathlib.Path.read_bytes", 1),
+                (7, "os.path.isfile", 1),
+                (7, "pathlib.Path.exists", 1),
+                (8, "os.stat", 1),
+                (10, "os.stat", 1),
+                (13, "builtins.open", 1),
+                (14, "_io.BufferedReader.read", 1),
+            ],
+        )
+        # The low-level open and stream operations within pathlib stay nested.
+        self.assertFalse(
+            any(
+                not row["file"] and row["operation"] == "builtins.open"
+                for row in observed
+            )
+        )
+
+    def test_sqlite_lazy_import_exceptions_and_static_join(self):
+        self.script("""
+            import asyncio
+            async def main():
+                import sqlite3
+                db = sqlite3.connect(":memory:")
+                try:
+                    db.execute("invalid private-sql")
+                except sqlite3.Error:
+                    pass
+                c = db.cursor()
+                assert c.execute("select ?", ("private-value",)).fetchone()
+                db.commit()
+                db.close()
+            asyncio.run(main())
+        """)
+        self.cli("record", "--", sys.executable, "app.py")
+        data = (self.root / "strato-runtime.json").read_text()
+        self.assertNotIn("private", data)
+        operations = {
+            (4, "sqlite3.connect"),
+            (6, "sqlite3.Connection.execute"),
+            (10, "sqlite3.Cursor.execute"),
+            (10, "sqlite3.Cursor.fetchone"),
+            (11, "sqlite3.Connection.commit"),
+        }
+        (self.root / "check.json").write_text(
+            json.dumps(
+                {
+                    "version": "1.1",
+                    "diagnostics": [
+                        {
+                            "terminal_location": {
+                                "file": "app.py",
+                                "line": line,
+                                "column": 5,
+                            },
+                            "chain": [{"function": "main"}, {"function": op}],
+                        }
+                        for line, op in operations
+                    ],
+                }
+            )
+        )
+        sites = json.loads(
+            self.cli("report", "--check", "check.json", "--output", "json").stdout
+        )["sites"]
+        self.assertEqual(
+            {(r["line"], r["operation"]) for r in sites if r["file"]}, operations
+        )
+        for row in sites:
+            if row["file"]:
+                self.assertEqual(row["match"], "site")
+                self.assertEqual(row["static_callers"], ["main"])
+                self.assertEqual(row["calls"], 1)
+
+    def test_http_loopback_and_nested_requests(self):
+        self.script("""
+            import asyncio, http.client, http.server, threading, urllib.request
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"response")
+                def log_message(self, *args):
+                    pass
+            class Client:
+                def request(self):
+                    pass
+            async def run(port):
+                Client().request()
+                client = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                client.request("GET", "/private")
+                response = client.getresponse()
+                assert response.read() == b"response"
+                client.close()
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/private", timeout=3) as r:
+                    assert r.status == 200
+            urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))
+            with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                try:
+                    asyncio.run(run(server.server_port))
+                finally:
+                    server.shutdown()
+        """)
+        self.cli("record", "--", sys.executable, "app.py")
+        raw = (self.root / "strato-runtime.json").read_text()
+        self.assertNotIn("private", raw)
+        self.assertNotIn("127.0.0.1", raw)
+        self.assertEqual(
+            [
+                (r["line"], r["operation"])
+                for r in json.loads(raw)["observations"]
+                if r["operation"].startswith(("http.", "urllib."))
+            ],
+            [
+                (15, "http.client.HTTPConnection.request"),
+                (16, "http.client.HTTPConnection.getresponse"),
+                (17, "http.client.HTTPResponse.read"),
+                (19, "urllib.request.urlopen"),
+            ],
+        )
+
     def test_loop_timing_excludes_offloaded_and_sync_calls(self):
         self.script("""
             import asyncio, time
@@ -259,6 +408,22 @@ class RuntimeTest(unittest.TestCase):
         text = self.cli("report", "strato-stress.json").stdout
         self.assertIn("Timings include injected delays", text)
         self.assertIn("1 ms interval", text)
+
+    def test_record_only_operations_never_receive_stress_delays(self):
+        self.script("""
+            import asyncio, sqlite3
+            async def run(db, stream):
+                db.execute("select 1").fetchone()
+                stream.read()
+            db = sqlite3.connect(":memory:")
+            with open(__file__) as stream:
+                asyncio.run(run(db, stream))
+            db.close()
+        """)
+        self.cli("stress", "--filesystem-delay", "5", "--", sys.executable, "app.py")
+        data = json.loads((self.root / "strato-stress.json").read_text())
+        self.assertEqual(data["stress"]["injections"], 0)
+        self.assertEqual(data["observations"], [])
 
     def test_stress_no_injections_is_explicit(self):
         (self.root / "project").mkdir()

@@ -25,6 +25,210 @@ def _restore_startup():
         sys.modules.setdefault("sitecustomize", bootstrap)
 
 
+def _operation_selector(operations, stress):
+    """Select operations without importing a workload's optional dependencies."""
+    import io
+    from inspect import CO_ASYNC_GENERATOR, CO_COROUTINE, CO_GENERATOR
+    from pathlib import Path
+    from types import FunctionType, ModuleType
+
+    helpers = {}
+    files = [
+        (
+            os,
+            "os",
+            "open stat fstat lstat listdir scandir mkdir makedirs remove unlink rename replace rmdir readlink",
+        ),
+        (os.path, "os.path", "isfile isdir exists getsize realpath"),
+        (
+            Path,
+            "pathlib.Path",
+            "open stat exists is_file is_dir resolve read_text read_bytes write_text write_bytes mkdir unlink rename replace",
+        ),
+    ]
+    if stress:
+        import glob
+        import time
+
+        del operations[time.sleep]
+        # Keep stress injection confined to its documented filesystem subset.
+        files = [
+            (os, "os", "open stat listdir scandir"),
+            (os.path, "os.path", "exists isfile isdir"),
+            (glob, "glob", "glob"),
+            (
+                Path,
+                "pathlib.Path",
+                "open stat exists is_file is_dir read_text read_bytes write_text write_bytes",
+            ),
+        ]
+    for owner, label, methods in files:
+        for method in methods.split():
+            function = getattr(owner, method)
+            operation = f"{label}.{method}"
+            if hasattr(function, "__code__"):
+                helpers[id(function.__code__)] = (function.__code__, operation)
+            else:
+                operations[function] = operation
+    # Hold original callables so their IDs cannot be reused during a workload.
+    native = {id(function): (function, name) for function, name in operations.items()}
+    streams = (
+        io.FileIO,
+        io.BufferedReader,
+        io.BufferedWriter,
+        io.BufferedRandom,
+        io.TextIOWrapper,
+    )
+    stream_methods = {
+        "read",
+        "readinto",
+        "readline",
+        "readlines",
+        "write",
+        "writelines",
+        "flush",
+    }
+    statements = {"execute", "executemany", "executescript"}
+    sql = {
+        "Connection": statements | {"commit", "rollback"},
+        "Cursor": statements | {"fetchone", "fetchall", "fetchmany"},
+    }
+
+    db_methods = sql["Connection"] | sql["Cursor"] | {"connect"}
+
+    def c_operation(function):
+        if id(function) in native:
+            return native[id(function)][1]
+        if stress:
+            return None
+        name = function.__name__
+        if name not in stream_methods and name not in db_methods:
+            return None
+        owner = type(function.__self__)
+        if name in stream_methods and any(owner is cls for cls in streams):
+            return f"_io.{owner.__name__}.{name}"
+        sqlite = sys.modules.get("_sqlite3")
+        if type(sqlite) is ModuleType:
+            if name == "connect" and function is vars(sqlite).get("connect"):
+                return "sqlite3.connect"
+            for cls, methods in sql.items():
+                if name in methods and owner is vars(sqlite).get(cls):
+                    return f"sqlite3.{cls}.{name}"
+        return None
+
+    verbs = "get post put head patch options delete request"
+    queries = "execute scalar scalars commit rollback"
+    # Only accept the actual synchronous implementation. An async client or
+    # unrelated method with the same name must never collect a timing.
+    targets = {}
+    for module, cls, operation, names in [
+        ("urllib.request", None, "urllib.request", "urlopen urlretrieve"),
+        (
+            "http.client",
+            "HTTPConnection",
+            "http.client.HTTPConnection",
+            "connect request getresponse",
+        ),
+        ("http.client", "HTTPSConnection", "http.client.HTTPSConnection", "connect"),
+        (
+            "http.client",
+            "HTTPResponse",
+            "http.client.HTTPResponse",
+            "read readinto readline readlines",
+        ),
+        ("requests.api", None, "requests", verbs),
+        ("requests.sessions", "Session", "requests.Session", verbs + " send"),
+        ("httpx._api", None, "httpx", verbs),
+        ("httpx._client", "Client", "httpx.Client", verbs + " send"),
+        (
+            "sqlalchemy.orm.session",
+            "Session",
+            "sqlalchemy.orm.Session",
+            queries + " flush get refresh",
+        ),
+        (
+            "sqlalchemy.orm.scoping",
+            "scoped_session",
+            "sqlalchemy.orm.scoped_session",
+            "execute scalar scalars",
+        ),
+        (
+            "sqlalchemy.engine.base",
+            "Connection",
+            "sqlalchemy.engine.Connection",
+            queries + " exec_driver_sql",
+        ),
+    ]:
+        for name in names.split():
+            targets.setdefault(name, {}).setdefault(module, []).append(
+                (cls, f"{operation}.{name}")
+            )
+
+    def select(frame, function):
+        if function is not None:
+            return c_operation(function)
+        code = frame.f_code
+        if id(code) in helpers:
+            return helpers[id(code)][1]
+        if stress:
+            return None
+        modules = targets.get(code.co_name)
+        if modules and not code.co_flags & (
+            CO_ASYNC_GENERATOR | CO_COROUTINE | CO_GENERATOR
+        ):
+            namespace = frame.f_globals
+            module = namespace.get("__name__")
+            if type(module) is not str:
+                return None
+            source = sys.modules.get(module)
+            if type(source) is not ModuleType or vars(source) is not namespace:
+                return None
+            for cls, label in modules.get(module, ()):
+                owner = namespace.get(cls) if cls else None
+                if cls and not isinstance(owner, type):
+                    continue
+                methods = type.__getattribute__(owner, "__dict__") if cls else namespace
+                method = methods.get(code.co_name)
+                if type(method) is FunctionType and method.__code__ is code:
+                    return label
+        return None
+
+    return select
+
+
+def _monitor(selector, observe, delay):
+    # Record one outermost operation, including nested work. A Path.read_text()
+    # may call Path.open(), builtins.open() and TextIOWrapper.read().
+    import time
+
+    active = None
+
+    def profile(frame, event, function):
+        nonlocal active
+        if active is not None:
+            if frame is active[0] and event in active[1]:
+                _, _, key, started = active
+                active = None
+                observe(key, (time.perf_counter_ns() - started) / 1e6)
+            return
+        if event not in ("call", "c_call"):
+            return
+        c_call = event == "c_call"
+        operation = selector(frame, function if c_call else None)
+        if operation is None:
+            return
+        caller = frame if c_call else frame.f_back
+        if caller is None or caller.f_code.co_filename.startswith("<frozen importlib."):
+            return
+        key = (caller.f_code.co_filename, caller.f_lineno, operation)
+        ends = ("c_return", "c_exception") if c_call else ("return",)
+        started = time.perf_counter_ns()
+        if delay is None or delay(key[0]):
+            active = (frame, ends, key, started)
+
+    return profile
+
+
 def _install(root, destination, threshold_ms, stress=None):
     import asyncio
     import atexit
@@ -45,33 +249,8 @@ def _install(root, destination, threshold_ms, stress=None):
         os.write: "os.write",
         os.fsync: "os.fsync",
     }
-    helpers = {}
-    interval = 0.010
-    if stress:
-        import glob
-
-        interval = 0.001
-        sleep = time.sleep
-        seconds = stress["filesystem_delay_ms"] / 1000
-        del operations[time.sleep]
-        for module, prefix, names in [
-            (os, "os", "open stat listdir scandir"),
-            (os.path, "os.path", "exists isfile isdir"),
-            (glob, "glob", "glob"),
-            (
-                Path,
-                "pathlib.Path",
-                "open stat exists is_file is_dir read_text read_bytes write_text write_bytes",
-            ),
-        ]:
-            for name in names.split():
-                function = getattr(module, name)
-                operation = f"{prefix}.{name}"
-                # Some os.path helpers have native implementations on Windows.
-                if hasattr(function, "__code__"):
-                    helpers[function.__code__] = operation
-                else:
-                    operations[function] = operation
+    select = _operation_selector(operations, stress)
+    interval = 0.001 if stress else 0.010
 
     @functools.lru_cache(maxsize=4096)
     def project_file(filename):
@@ -82,8 +261,6 @@ def _install(root, destination, threshold_ms, stress=None):
         except (ValueError, OSError, RuntimeError):
             return None
 
-    # Keep references alive, even if a workload later replaces a module attribute.
-    by_id = {id(function): (function, name) for function, name in operations.items()}
     lock = threading.Lock()
     sites = {}
     lag = {"ticks": 0, "over_threshold": 0, "max_ms": 0.0}
@@ -98,60 +275,43 @@ def _install(root, destination, threshold_ms, stress=None):
     if stress:
         data["stress"] = stress
 
+    def observe(key, elapsed):
+        with lock:
+            if len(sites) >= 4096 and key not in sites:
+                data["dropped_calls"] += 1
+                return
+            stats = sites.setdefault(
+                key,
+                {
+                    "calls": 0,
+                    "total_ms": 0.0,
+                    "max_ms": 0.0,
+                    "over_threshold": 0,
+                },
+            )
+            stats["calls"] += 1
+            stats["total_ms"] += elapsed
+            stats["max_ms"] = max(stats["max_ms"], elapsed)
+            stats["over_threshold"] += elapsed >= threshold_ms
+
+    delay = None
+    if stress:
+        sleep = time.sleep
+        seconds = stress["filesystem_delay_ms"] / 1000
+
+        def delay(filename):
+            # Only delay direct project calls on the recorded loop thread.
+            if os.getpid() != pid or project_file(filename) is None:
+                return False
+            with lock:
+                stress["injections"] += 1
+            sleep(seconds)
+            return True
+
     def record(loop):
         # A loop can run on any thread. Do not profile executor workers or
         # replace an application's own profiler. A loop may be restarted.
-        pending = []
-
-        def profile(frame, event, function):
-            if function is not None and event[0] == "c":
-                selected = by_id.get(id(function))
-                if selected is None:
-                    return
-                operation = selected[1]
-            elif stress and event in ("call", "return"):
-                operation = helpers.get(frame.f_code)
-                if operation is None:
-                    return
-                frame = frame.f_back
-            else:
-                return
-            # Only delay direct project calls. This also avoids a second delay
-            # for the stdlib operations inside pathlib, glob and os.path.
-            if stress and (
-                frame is None
-                or os.getpid() != pid
-                or project_file(frame.f_code.co_filename) is None
-            ):
-                return
-            if event in ("call", "c_call"):
-                pending.append(time.perf_counter_ns())
-                if stress:
-                    # Profile callbacks are thread-local and are not themselves
-                    # profiled. Workers retain the original filesystem behavior.
-                    with lock:
-                        stress["injections"] += 1
-                    sleep(seconds)
-            elif pending and event in ("return", "c_return", "c_exception"):
-                elapsed = (time.perf_counter_ns() - pending.pop()) / 1e6
-                key = (frame.f_code.co_filename, frame.f_lineno, operation)
-                with lock:
-                    if len(sites) >= 4096 and key not in sites:
-                        data["dropped_calls"] += 1
-                        return
-                    stats = sites.setdefault(
-                        key,
-                        {
-                            "calls": 0,
-                            "total_ms": 0.0,
-                            "max_ms": 0.0,
-                            "over_threshold": 0,
-                        },
-                    )
-                    stats["calls"] += 1
-                    stats["total_ms"] += elapsed
-                    stats["max_ms"] = max(stats["max_ms"], elapsed)
-                    stats["over_threshold"] += elapsed >= threshold_ms
+        profile = _monitor(select, observe, delay)
 
         def sample(deadline):
             delay = max(0, loop.time() - deadline) * 1000

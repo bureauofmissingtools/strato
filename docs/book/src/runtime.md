@@ -47,11 +47,26 @@ For machine-readable results, use `strato report --check check.json --output jso
 
 Use the same source revision and project root for both commands. Keep `--all-paths` on the static check to preserve all reported callers. A match identifies a source location. It cannot tell you which caller actually ran.
 
+## Operations and attribution
+
+The [development build](./installation.md#unstable) extends recording beyond the five operations supported in 0.2.0 (`time.sleep`, `builtins.open`, `os.read`, `os.write` and `os.fsync`). The probe uses the implementation it sees at runtime. It does not import optional client libraries into the workload.
+
+| Work | Examples recorded |
+|---|---|
+| Filesystem | `os.stat`, `os.listdir`, `os.path.isfile`, `Path.resolve`, `Path.read_bytes`, `Path.write_text` and reads, writes and flushes on standard file streams |
+| SQLite | `sqlite3.connect`, statement execution on connections and cursors, cursor fetches, commits and rollbacks |
+| SQLAlchemy | Synchronous `Session.execute`, `scoped_session.execute`, `Connection.execute` and selected scalar and transaction methods |
+| HTTP | `urllib.request.urlopen`, `http.client` requests and response reads, Requests and synchronous HTTPX client calls |
+
+Strato times the **outermost supported operation** at the line that called it. For example, `Path.read_bytes()` includes opening and reading the file. Its inner operations get no separate timing. Calling `open()` and then `stream.read()` yourself records each operation separately. Operations that raise exceptions also count.
+
+A duration includes processing inside the client, callbacks and profiler overhead. It cannot isolate time spent by the database or remote server. A stream can refer to a console or pipe, and buffering or caching can make an observed operation cheap. Compare repeated runs with representative inputs.
+
 ## Check probe coverage
 
 - **Startup.** Strato uses a temporary `sitecustomize` on `PYTHONPATH`. Run the Python interpreter directly without `-I`, `-E` or `-S`. The target environment does not need Strato installed. Let the program exit normally so it can save the recording.
 - **Loops.** The probe watches the thread running the standard `asyncio.BaseEventLoop.run_forever` method. It skips call profiling if another profiler is already active. Check the profiled run count before interpreting an empty report. Worker threads, child processes and alternative loop implementations can escape observation.
-- **Operations.** The probe times `time.sleep`, `builtins.open`, `os.read`, `os.write` and `os.fsync`. Opening a file and reading it are separate operations. The probe does not time every Python file method, network call or CPU-bound task.
-- **Data.** The recording contains project-relative locations, operation names and aggregate measurements. It omits arguments, locals and source text. External or unknown paths have no file or line. After 4,096 distinct sites the probe counts calls at additional sites in `dropped_calls`.
+- **Operations.** The probe covers selected implementations. Different drivers, patched methods, async clients, import machinery and native calls without profiler events can escape detection. An inherited method may use its defining class name, leaving the static site unmatched. [Stress testing](./stress.md#what-receives-a-delay) has a separate, narrower set of operations.
+- **Data.** The recording contains project-relative locations, operation names and aggregate measurements. It omits arguments such as query text, URLs and file paths passed to operations, along with locals and source text. External or unknown paths have no file or line. After 4,096 distinct sites the probe counts calls at additional sites in `dropped_calls`.
 
 Repeat the measurement with representative inputs. A quiet run covers only the operations and paths exercised under those conditions.
