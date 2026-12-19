@@ -1,5 +1,10 @@
 # Strato Agent Notes
 
+## Linear roadmap
+- Automatically keep the [Strato initiative](https://linear.app/penukonda/initiative/strato-49c612127b53) in the Penukonda Linear workspace (team `PEN`) current as work is planned, started, or completed.
+- Search for matching projects and issues first. Update existing records or create missing ones under the initiative. Track explorations separately from delivery commitments.
+- Keep issue and project statuses, blockers, and milestones aligned with progress. When work is complete, record the outcome, completion date, and relevant commit, PR, or experiment links. If Linear is unavailable, report what remains to sync.
+
 ## Acceptance Fixtures
 - Production-style fixture cases live in `tests/fixtures/a01_*` through `a55_*` (A27 and A28 are covered by A38 and A39). Fixtures can include multiple modules, stubs, configuration and `expected.json`.
 - Some fixtures include local `pyproject.toml` with `[tool.strato.executor-wrappers]`; keep fixture config paths relative to the fixture root.
