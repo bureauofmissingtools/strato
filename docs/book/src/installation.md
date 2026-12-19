@@ -14,7 +14,7 @@ uvx --refresh --from "git+https://github.com/tasercake/strato.git@main" strato c
 
 ## GitHub release
 
-Every successful push to `main` produces [tested wheels on GitHub](https://github.com/tasercake/strato/releases/latest). This can be newer than the latest PyPI version. To run that build without compiling locally, use the release index.
+The [latest stable GitHub release](https://github.com/tasercake/strato/releases/latest) gets the same tested wheels as PyPI. To install directly from GitHub without compiling locally, use the release index. If the release is new, wait for `wheels.html` to appear under **Assets**.
 
 ```bash
 uvx --isolated --refresh --no-index --find-links https://github.com/tasercake/strato/releases/latest/download/wheels.html strato check .

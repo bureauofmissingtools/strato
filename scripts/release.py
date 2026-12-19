@@ -1,0 +1,247 @@
+"""Plan one published GitHub release, then stamp its isolated build checkouts."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tomllib
+from pathlib import Path
+from urllib.parse import quote
+from urllib.request import urlopen
+
+VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+TAG = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def github(path, *args):
+    return json.loads(
+        command("gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}", *args)
+    )
+
+
+def numbers(version):
+    if not re.fullmatch(VERSION, version):
+        raise ValueError(f"Expected X.Y.Z, got {version!r}")
+    return tuple(map(int, version.split(".")))
+
+
+def explicit_version(tag):
+    if not re.fullmatch(TAG, tag):
+        raise ValueError("Use a simple release tag such as v0.2.0 or release-2027-01")
+    if re.fullmatch(f"v?{VERSION}", tag):
+        return tag.removeprefix("v")
+    if re.match(r"v?\d", tag):
+        raise ValueError(
+            f"Malformed version tag {tag!r}. Use vX.Y.Z or a descriptive tag."
+        )
+
+
+def choose_version(tag, base, bump):
+    major, minor, patch = numbers(base)
+    explicit = explicit_version(tag)
+    if explicit:
+        if numbers(explicit) <= numbers(base):
+            raise ValueError(f"{tag} must be newer than {base}")
+        return explicit
+    if bump == "minor":
+        return f"{major}.{minor + 1}.0"
+    return f"{major}.{minor}.{patch + 1}"
+
+
+def stamp(version, root=Path(".")):
+    """Change only workspace versions, keeping all dependency pins intact."""
+    numbers(version)
+    manifest = root / "Cargo.toml"
+    lock = root / "Cargo.lock"
+    text = manifest.read_text(encoding="utf-8")
+    workspace = tomllib.loads(text)["workspace"]
+    old = workspace["package"]["version"]
+    members = {
+        tomllib.loads((root / member / "Cargo.toml").read_text())["package"]["name"]
+        for member in workspace["members"]
+    }
+    text, count = re.subn(
+        rf'(?m)(^\[workspace\.package\]\nversion = "){re.escape(old)}"',
+        rf'\g<1>{version}"',
+        text,
+    )
+    if count != 1:
+        raise ValueError("Cannot locate the Cargo workspace version")
+    locked = lock.read_text(encoding="utf-8")
+    for name in sorted(members):
+        locked, count = re.subn(
+            rf'(?m)(^name = "{re.escape(name)}"\nversion = "){re.escape(old)}"',
+            rf'\g<1>{version}"',
+            locked,
+        )
+        if count != 1:
+            raise ValueError(f"Cannot locate {name} {old} in Cargo.lock")
+    manifest.write_text(text, encoding="utf-8")
+    lock.write_text(locked, encoding="utf-8")
+
+
+def previous_release(releases, current):
+    earlier = [
+        r
+        for r in releases
+        if not r["draft"]
+        and not r["prerelease"]
+        and (r["published_at"], r["id"]) < (current["published_at"], current["id"])
+    ]
+    return max(earlier, key=lambda r: (r["published_at"], r["id"]), default=None)
+
+
+def changes_since(previous, sha):
+    start = f"refs/tags/{previous}..{sha}" if previous else sha
+    # Bound API calls, model time and the GitHub release body for large ranges.
+    history = command(
+        "git", "log", "--no-merges", "-201", "--format=%H %s", start, "--"
+    )
+    changes = {}
+    for index, line in enumerate(history.splitlines()):
+        commit, _, subject = line.partition(" ")
+        ref = f"commit/{commit}"
+        try:
+            pulls = github(f"commits/{commit}/pulls") if index < 80 else []
+            merged = next(
+                (p for p in pulls if p["merged_at"] and p["base"]["ref"] == "main"),
+                None,
+            )
+            if merged:
+                ref = f"pull/{merged['number']}"
+                subject = merged["title"]
+        except subprocess.CalledProcessError:
+            pass  # The local commit subject still gives a useful changelog.
+        changes[ref] = " ".join(subject.split())[:180] or "Update"
+    return list(changes.items())
+
+
+def plain(text):
+    # Keep untrusted commit titles and model output out of Markdown links and mentions.
+    text = re.sub(r"https?://\S+|www\.\S+", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"[@#<>\[\]*`~\\]", "", text)
+    return " ".join(text.split())[:200]
+
+
+def notes(changes, previous, sha, suggestions):
+    url = os.environ["GITHUB_SERVER_URL"] + "/" + os.environ["GITHUB_REPOSITORY"]
+    lines = ["## What's changed", ""]
+    for i, (ref, subject) in enumerate(changes[:200]):
+        label = "#" + ref[5:] if ref.startswith("pull/") else ref[7:14]
+        summary = plain(suggestions.get(i, "")) or plain(subject) or "Update"
+        lines.append(f"- {summary} ([{label}]({url}/{ref}))")
+    if not changes:
+        lines.append("No new commits since the previous release.")
+    if len(changes) > 200:
+        lines.append("\nShowing the most recent 200 changes.")
+    if previous:
+        previous = quote(previous, safe="")
+        lines.extend(["", f"[Full comparison]({url}/compare/{previous}...{sha})"])
+    return "\n".join(lines)
+
+
+def validate(release, latest, sha):
+    tag = release["tag_name"]
+    explicit_version(tag)
+    if latest["tag_name"] != tag or latest["draft"] or latest["prerelease"]:
+        raise ValueError("Release changed during the build")
+    if command("git", "rev-parse", f"refs/tags/{tag}^{{commit}}") != sha:
+        raise ValueError("The release tag has moved")
+    if any(asset["name"] == "wheels.html" for asset in latest["assets"]):
+        raise ValueError(
+            "Release already assembled. Retry the original PyPI workflow if needed."
+        )
+
+
+def plan(release, sha):
+    from release_notes import summarize
+
+    latest = github(f"releases/{release['id']}")
+    validate(release, latest, sha)
+    release = latest
+    tag = release["tag_name"]
+    explicit = explicit_version(tag)
+    subprocess.run(
+        ["git", "merge-base", "--is-ancestor", sha, "origin/main"], check=True
+    )
+    releases = github("releases?per_page=100", "--paginate", "--slurp")
+    releases = [r for page in releases for r in page]
+    previous = previous_release(releases, release)
+    prior_tag = previous["tag_name"] if previous else None
+    with urlopen("https://pypi.org/pypi/strato/json", timeout=30) as response:
+        base = json.load(response)["info"]["version"]
+    # The last GitHub release may still be waiting for PyPI.
+    for asset in previous["assets"] if previous else []:
+        if match := re.fullmatch(rf"strato-({VERSION})-.*\.whl", asset["name"]):
+            base = max(base, match[1], key=numbers)
+    body = ""
+    bump = "patch"
+    blank = not (release["body"] or "").strip()
+    if blank or not explicit:
+        changes = changes_since(prior_tag, sha)
+        bump, summaries = summarize([subject for _, subject in changes])
+        if blank:
+            body = notes(changes, prior_tag, sha, summaries)
+    version = choose_version(tag, base, bump)
+    Path("notes.md").write_text(body, encoding="utf-8")
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        print(f"version={version}", file=out)
+    print(f"Release {tag} builds strato {version} (previous version {base})")
+
+
+def finish(release, sha, version):
+    """Re-read the release so edits made during the build always win."""
+    numbers(version)
+    path = f"releases/{release['id']}"
+    latest = github(path)
+    tag = release["tag_name"]
+    validate(release, latest, sha)
+    # Upload the index last. Its presence marks a completed release on reruns.
+    existing = {asset["name"]: asset.get("digest") for asset in latest["assets"]}
+    pending = []
+    for file in sorted(Path("release").iterdir()):
+        if file.name in existing:
+            with file.open("rb") as stream:
+                if (
+                    existing[file.name]
+                    != "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+                ):
+                    raise ValueError(f"Refusing to overwrite {file.name}")
+        elif file.name != "wheels.html":
+            pending.append(str(file))
+    fields = []
+    if not (latest["body"] or "").strip():
+        body = Path("notes.md").read_text(encoding="utf-8")
+        if body:
+            fields.extend(["-f", f"body={body}"])
+    if not (latest["name"] or "").strip():
+        fields.extend(["-f", f"name=Strato v{version}"])
+    if fields:
+        github(path, "--method", "PATCH", *fields)
+    if pending:
+        subprocess.run(["gh", "release", "upload", tag, *pending], check=True)
+    subprocess.run(["gh", "release", "upload", tag, "release/wheels.html"], check=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=["plan", "stamp", "finish"])
+    args = parser.parse_args()
+    if args.operation == "stamp":
+        stamp(os.environ["RELEASE_VERSION"])
+    else:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        if args.operation == "plan":
+            plan(event["release"], os.environ["GITHUB_SHA"])
+        else:
+            finish(
+                event["release"],
+                os.environ["GITHUB_SHA"],
+                os.environ["RELEASE_VERSION"],
+            )

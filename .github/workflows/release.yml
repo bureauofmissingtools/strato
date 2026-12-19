@@ -1,0 +1,75 @@
+name: Release
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+concurrency: strato-release
+
+jobs:
+  plan:
+    if: github.event.release.prerelease == false && github.event.release.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Choose a version and prepare missing release notes
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py plan
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-notes
+          path: notes.md
+          if-no-files-found: error
+          overwrite: true
+
+  checks:
+    needs: plan
+    uses: ./.github/workflows/checks.yml
+    with:
+      release_version: ${{ needs.plan.outputs.version }}
+
+  assets:
+    needs: [plan, checks]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: wheels-*
+          path: artifacts
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-notes
+      - name: Verify catalogs and index the tested wheels
+        run: |
+          python3 scripts/release.py stamp
+          python3 scripts/release_wheels.py artifacts release \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pypi-wheels
+          path: release/*.whl
+          if-no-files-found: error
+          overwrite: true
+      - name: Attach assets and fill in any missing title and notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py finish

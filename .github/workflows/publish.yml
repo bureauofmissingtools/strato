@@ -1,12 +1,12 @@
 name: Publish to PyPI
 on:
   workflow_run:
-    workflows: [CI]
-    branches: [main]
+    workflows: [Release]
     types: [completed]
 
 permissions:
   actions: read
+  contents: read
 
 concurrency: strato-pypi
 
@@ -14,13 +14,20 @@ jobs:
   candidate:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.event == 'release' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.path == '.github/workflows/ci.yml'
+      github.event.workflow_run.path == '.github/workflows/release.yml'
     runs-on: ubuntu-24.04
     outputs:
       publish: ${{ steps.version.outputs.publish }}
     steps:
+      - name: Require a commit from main before accepting artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$RELEASE_SHA...main" --jq '.merge_base_commit.sha')
+          test "$base" = "$RELEASE_SHA"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pypi-wheels
@@ -42,8 +49,10 @@ jobs:
 
           wheels = sorted(Path("dist").glob("*.whl"))
           if not wheels:
-              print("This CI run predates the bundled wheels.")
+              print("No stable release wheels to publish.")
               raise SystemExit(0)
+          if any(not p.name.startswith("strato-") for p in wheels) or set(Path("dist").iterdir()) != set(wheels):
+              raise SystemExit("Unexpected files in the release artifact")
           versions = {p.name.split("-")[1] for p in wheels}
           if len(wheels) != 3 or len(versions) != 1:
               raise SystemExit("Expected three matching Strato wheels")
@@ -58,7 +67,7 @@ jobs:
                   raise
               published = {}
           if all(wheel.name in published for wheel in wheels):
-              print(f"strato {version} is already published. Bump the workspace version for a new release.")
+              print(f"strato {version} is already published.")
               raise SystemExit(0)
           # A retry can complete an interrupted upload only with the original wheels.
           for wheel in wheels:
