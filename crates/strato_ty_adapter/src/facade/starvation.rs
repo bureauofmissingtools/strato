@@ -24,6 +24,8 @@ pub type Checkpoint = Option<SourceLocation>;
 pub struct Body {
     /// May be used as an immediate-await target if every checkpoint is discharged.
     pub plain_coroutine: bool,
+    /// Definition only passes, raises or contains a stub expression.
+    pub placeholder: bool,
     /// Potential suspension points, excluding nested function and class bodies.
     pub checkpoints: Vec<Checkpoint>,
     /// Repeated regions worth checking, excluding known short loops.
@@ -51,6 +53,12 @@ pub struct Loop {
     pub checkpoints: Range<usize>,
     /// Repetition evidence.
     pub bound: Bound,
+    /// Nested nontrivial iterations, including eager comprehensions.
+    pub nested_scans: usize,
+    /// Resolved list append or extend sites in this region.
+    pub list_writes: usize,
+    /// An outer exception handler could terminate this loop.
+    pub handled: bool,
 }
 
 impl StratoTyFacade {
@@ -65,7 +73,7 @@ impl StratoTyFacade {
                 dead: unreachable_ranges(model.db(), model.program_file()),
                 functions: &mut functions,
                 body: Body::default(),
-                exits: 0,
+                scope: Scope::default(),
             }
             .visit_body(parsed.suite());
             functions
@@ -79,7 +87,14 @@ struct Collector<'a, 'db> {
     dead: &'db [UnreachableRange],
     functions: &'a mut BTreeMap<u32, Body>,
     body: Body,
+    scope: Scope,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Scope {
     exits: usize,
+    scans: usize,
+    handled: bool,
 }
 
 impl Collector<'_, '_> {
@@ -143,11 +158,27 @@ impl Collector<'_, '_> {
         }
     }
 
+    // Count direct statements only. An append on each side of an if/else
+    // performs just one write per iteration.
+    fn writes_list(&self, stmt: &Stmt) -> bool {
+        let Stmt::Expr(e) = stmt else { return false };
+        let Expr::Call(c) = &*e.value else {
+            return false;
+        };
+        !callbacks::unreachable(self.dead, stmt.range())
+            && c.func
+                .as_attribute_expr()
+                .is_some_and(|a| matches!(a.attr.as_str(), "append" | "extend"))
+            && matches!(self.facade.reference(self.model, &c.func),
+                ResolvedTarget::ExternalQualifiedNames(names)
+                    if names.contains("builtins.list.append") || names.contains("builtins.list.extend"))
+    }
+
     fn repeated(&mut self, start: u32, body: &[Stmt], from: usize, bound: Option<Bound>) {
-        let exits = self.exits;
+        let before = self.scope;
         self.visit_body(body);
         if let (Some(bound), Some(first), Some(last)) = (bound, body.first(), body.last())
-            && exits == self.exits
+            && before.exits == self.scope.exits
             && !callbacks::unreachable(self.dead, first.range())
         {
             self.body.loops.push(Loop {
@@ -155,6 +186,9 @@ impl Collector<'_, '_> {
                 body: first.start().into()..last.end().into(),
                 checkpoints: from..self.body.checkpoints.len(),
                 bound,
+                nested_scans: self.scope.scans - before.scans,
+                list_writes: body.iter().filter(|stmt| self.writes_list(stmt)).count(),
+                handled: before.handled,
             });
         }
     }
@@ -193,14 +227,32 @@ impl<'a> SourceOrderVisitor<'a> for Collector<'_, '_> {
                     return;
                 }
                 let outer = std::mem::take(&mut self.body);
-                let exits = self.exits;
+                let scope = std::mem::take(&mut self.scope);
                 self.body.plain_coroutine = f.is_async && f.decorator_list.is_empty();
+                self.body.placeholder = f.body.iter().all(|stmt| match stmt {
+                    Stmt::Pass(_) | Stmt::Raise(_) => true,
+                    Stmt::Expr(e) => {
+                        e.value.is_string_literal_expr() || e.value.is_ellipsis_literal_expr()
+                    }
+                    _ => false,
+                });
                 self.visit_body(&f.body);
                 self.functions.insert(
                     f.name.start().into(),
                     std::mem::replace(&mut self.body, outer),
                 );
-                self.exits = exits;
+                self.scope = scope;
+                return;
+            }
+            Stmt::Try(t) if !t.handlers.is_empty() => {
+                let old = std::mem::replace(&mut self.scope.handled, true);
+                self.visit_body(&t.body);
+                self.scope.handled = old;
+                for handler in &t.handlers {
+                    self.visit_except_handler(handler);
+                }
+                self.visit_body(&t.orelse);
+                self.visit_body(&t.finalbody);
                 return;
             }
             Stmt::If(branch)
@@ -228,7 +280,9 @@ impl<'a> SourceOrderVisitor<'a> for Collector<'_, '_> {
                     self.body.checkpoints.push(None);
                     self.visit_body(&f.body);
                 } else {
-                    self.repeated(f.start().into(), &f.body, from, self.bound(&f.iter));
+                    let bound = self.bound(&f.iter);
+                    self.scope.scans += usize::from(bound.is_some());
+                    self.repeated(f.start().into(), &f.body, from, bound);
                 }
                 self.visit_body(&f.orelse);
                 return;
@@ -246,7 +300,7 @@ impl<'a> SourceOrderVisitor<'a> for Collector<'_, '_> {
                 return;
             }
             Stmt::With(w) if w.is_async => self.body.checkpoints.push(None),
-            Stmt::Return(_) | Stmt::Break(_) | Stmt::Raise(_) => self.exits += 1,
+            Stmt::Return(_) | Stmt::Break(_) | Stmt::Raise(_) => self.scope.exits += 1,
             _ => {}
         }
         walk_stmt(self, stmt);
@@ -283,6 +337,8 @@ impl<'a> SourceOrderVisitor<'a> for Collector<'_, '_> {
     fn visit_comprehension(&mut self, comprehension: &'a Comprehension) {
         if comprehension.is_async {
             self.body.checkpoints.push(None);
+        } else if self.bound(&comprehension.iter).is_some() {
+            self.scope.scans += 1;
         }
         walk_comprehension(self, comprehension);
     }

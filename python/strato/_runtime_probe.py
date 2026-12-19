@@ -303,9 +303,12 @@ def _install(root, destination, threshold_ms, stress=None):
             # Only delay direct project calls on the recorded loop thread.
             if os.getpid() != pid or project_file(filename) is None:
                 return False
-            with lock:
-                stress["injections"] += 1
-            sleep(seconds)
+            # Paired controls observe the same sites without sleeping. Even a
+            # zero-second sleep can yield to another thread and affect timing.
+            if seconds:
+                with lock:
+                    stress["injections"] += 1
+                sleep(seconds)
             return True
 
     def record(loop):

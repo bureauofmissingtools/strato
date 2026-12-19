@@ -47,6 +47,22 @@ For machine-readable results, use `strato report --check check.json --output jso
 
 Use the same source revision and project root for both commands. Keep `--all-paths` on the static check to preserve all reported callers. A match identifies a source location. It cannot tell you which caller actually ran.
 
+## Find operations the static report missed
+
+With `--check`, the [development build](./installation.md#unstable) shows unmatched operations in analyzed files before the full list of sites. Review high-cost calls first. For example, if a file reader opens a cached file three times and the static scan reports no terminal there, expect one gap with three calls. Check the relative path and line against the original source, then trace the caller into the reader. A different root, changed source, suppressed finding or different runtime method name can also explain a gap.
+
+In JSON, `reconciliation.gaps` lists those observations in descending order of total duration. Each includes the location, operation, timings, call count and a `reason`.
+
+| Reason | Evidence to review |
+|---|---|
+| `unresolved_line` | The scan could not resolve a call on this line. Check `unresolved_columns` and receiver types. |
+| `different_operation` | The scan reported other operations on this line. Compare `static_operations` with the runtime implementation. |
+| `no_terminal` | No blocking terminal or unresolved call was reported on this line. Check how the workload reached it. |
+
+Same-line evidence cannot establish which column ran. The `reconciliation` counts separate matched and ambiguous observations, unobserved static sites, external or unknown locations, and files outside the scan. Several static columns can remain unobserved for one ambiguous observation. Only operations in analyzed files contribute to `unmatched_sites` and `unmatched_calls`. Check `limitations` for incomplete comparisons.
+
+Run `strato report --check check.json --fail-on-unmatched` on the original sleep example above. Expect **exit 0** for its matching call. The option returns **1** if the recording contains a gap in an analyzed file, regardless of duration. It returns **2** for invalid inputs or a limited comparison. Use a full project scan with `--all-paths`, no baseline, waivers or failed files, and a recording with every loop run profiled and no dropped calls. Without this option, gaps remain advisory. A clean comparison says nothing about paths the workload did not exercise.
+
 ## Operations and attribution
 
 The [development build](./installation.md#unstable) extends recording beyond the five operations supported in 0.2.0 (`time.sleep`, `builtins.open`, `os.read`, `os.write` and `os.fsync`). The probe uses the implementation it sees at runtime. It does not import optional client libraries into the workload.

@@ -8,8 +8,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
+
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOK = ROOT / "docs/book"
@@ -108,7 +109,9 @@ def check_diff(binary, project):
     (new,) = diff["new_exposures"]
     assert new["entry"]["function"] == "handler_b" and new["existing_terminal"]
     assert new["change"] == "new_intervention"
-    assert [link["function"] for link in new["chain"]][-1] == "time.sleep"
+    assert new["chain"][-1]["function"] == "time.sleep"
+    assert len(diff["groups"]) == diff["gated_exposures"] == 1
+    run(binary, project, 1, *args, "--only-new", path="base.json", command="diff")
     assert diff["unchanged"] == 1 and not diff["no_longer_observed"]
     run(binary, project, 0, "head.json", path="head.json", command="diff")
     if sys.platform.startswith("linux"):
@@ -127,10 +130,11 @@ def check_comparison_action(binary, project, base, head):
         STRICT="false",
     )
 
-    def compare(expected, fail="false"):
+    def compare(expected, fail="false", only_new="false"):
         result = subprocess.run(
             ["bash", ROOT / "scripts/compare-projects.sh"],
-            env=dict(env, FAIL_ON_COVERAGE_LOSS=fail),
+            check=False,
+            env=dict(env, FAIL_ON_COVERAGE_LOSS=fail, ONLY_NEW=only_new),
             capture_output=True,
             text=True,
         )
@@ -138,6 +142,8 @@ def check_comparison_action(binary, project, base, head):
         return result.stdout
 
     assert "handler_b" in compare(1)
+    assert "handler_b" in compare(1, only_new="true")
+    compare(2, only_new="invalid")
     source = project / "main.py"
     source.write_text(base + "\ndef call(f): f()\n", encoding="utf-8")
     assert "unresolved_calls" in compare(0)
@@ -162,11 +168,15 @@ def check_responsiveness(binary, root):
         100_000,
     )
 
+    assert loop["priority"] == "high"
+    run(binary, starvation, 1, "--high-only", command="starvation")
+
     # Only launch the trusted bundled example. Check the budget and the saved report.
     project = root / "stress"
     args = ["--filesystem-delay", "20ms", "--max-lag-ms", "5"]
     result = subprocess.run(
         [binary, "stress", *args, "--", sys.executable, "main.py"],
+        check=False,
         cwd=project,
         capture_output=True,
         text=True,
@@ -187,6 +197,48 @@ def check_responsiveness(binary, root):
     assert data["stress"]["injections"] == 1 and data["timer_lag"]["max_ms"] > 5
     (site,) = data["sites"]
     assert (site["file"], site["operation"]) == ("main.py", "builtins.open")
+
+    # The control must stay within budget for a new crossing.
+    assert (
+        "--paired --filesystem-delay 100ms --max-lag-ms 60"
+        in blocks("stress.md", "bash")[1]
+    )
+    result = subprocess.run(
+        [
+            binary,
+            "stress",
+            "--paired",
+            "--filesystem-delay",
+            "100ms",
+            "--max-lag-ms",
+            "60",
+            "--",
+            sys.executable,
+            "main.py",
+        ],
+        check=False,
+        cwd=project,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode in (0, 1), result
+    report = run(
+        binary,
+        project,
+        0,
+        "--output",
+        "json",
+        path="strato-stress.json",
+        command="report",
+    )
+    paired = json.loads(report)["paired"]
+    assert paired["matched"] and paired["control_calls"] == 1
+    assert paired["injected_max_ms"] > 60
+    if paired["control_max_ms"] <= 60:
+        assert paired["outcome"] == "injected_over_budget" and result.returncode == 1
+    else:
+        assert paired["outcome"] == "control_over_budget" and result.returncode == 0
 
 
 def check_runtime(binary, root):
@@ -210,7 +262,12 @@ def check_runtime(binary, root):
         args = [binary, "report", "--check", "check.json"]
         subprocess.run(args, cwd=project, check=True, capture_output=True)
         output = subprocess.check_output([*args, "--output", "json"], cwd=project)
-        return [row for row in json.loads(output)["sites"] if row["file"] == "main.py"]
+        data = json.loads(output)
+        assert data["reconciliation"]["unmatched_sites"] == 0
+        subprocess.run(
+            [*args, "--fail-on-unmatched"], cwd=project, check=True, capture_output=True
+        )
+        return [row for row in data["sites"] if row["file"] == "main.py"]
 
     (site,) = measure(1)
     assert (site["operation"], site["line"], site["match"]) == ("time.sleep", 6, "site")

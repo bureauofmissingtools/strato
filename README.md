@@ -48,9 +48,10 @@ Run `strato impact .` to rank synchronous helpers by how many async entries woul
 
 ## Test responsiveness on the unstable build
 
-- **Review a PR.** [Compare two expanded reports](https://strato.penukonda.me/ci.html#compare-two-revisions) with `strato diff base.json head.json --fail-on-coverage-loss`. See which new caller reaches a blocker, even if the operation itself is old.
-- **Simulate slow I/O.** Run `strato stress --filesystem-delay 5ms -- python -m pytest` only on a trusted test workload. Inspect the [injected delays and timer lag](https://strato.penukonda.me/stress.html) with `strato report strato-stress.json`.
-- **Find long loops.** Run the experimental [starvation analysis](https://strato.penukonda.me/starvation.html) with `strato starvation .` to review repeated work that may prevent other tasks from running.
+- **Review a PR.** [Compare expanded reports](https://strato.penukonda.me/ci.html#compare-two-revisions) with `strato diff base.json head.json`. Inspect groups of callers and add `--only-new` to keep likely refactors and resolution changes advisory.
+- **Find long loops.** Use `strato starvation . --high-only` to start with the [highest-priority loops](https://strato.penukonda.me/starvation.html). Omit the flag to review all candidates and ranking evidence.
+- **Test slow I/O.** For a trusted workload that's safe to run **three times**, use `strato stress --paired --filesystem-delay 5ms -- python -m pytest`. Compare the [control and injected timer lag](https://strato.penukonda.me/stress.html#compare-against-a-control).
+- **Find gaps.** Run `strato report strato-stress.json --check check.json` to [review observed operations missing from the scan](https://strato.penukonda.me/runtime.html#find-operations-the-static-report-missed). Generate `check.json` with `strato check . --all-paths --output json > check.json` from the same project and revision.
 
 ## Documentation
 

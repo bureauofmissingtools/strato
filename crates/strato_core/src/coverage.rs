@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    reporter::{Report, relative_path},
+    reporter::{Report, ReportInput, relative_path},
     types::{
         AnalysisWarning, DiagnosticSeverity, FileKind, FileManifest, SemanticFacts, StratoConfig,
     },
@@ -16,6 +16,20 @@ pub struct Position {
     pub line: usize,
     /// Source column.
     pub column: usize,
+}
+
+/// Source-independent comparison hints emitted only on expanded check reports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CallOrigin {
+    /// One-based Unicode start of a call.
+    #[serde(flatten)]
+    pub position: Position,
+    /// A unique dotted callee within a single async definition, hashed with its owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub callee: Option<String>,
+    /// Hash of an observed blocking call expression, independent of helper ownership.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
 }
 
 /// Run-local coverage counters and inventory. Paths are project relative.
@@ -41,6 +55,9 @@ pub struct Coverage {
     pub unresolved_calls: usize,
     /// Positions of calls that could not be resolved.
     pub unresolved_sites: BTreeMap<String, Vec<Position>>,
+    /// Attribution hints for unresolved async calls and blocking expressions.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub call_origins: BTreeMap<String, Vec<CallOrigin>>,
     /// Missing imports, including imports partially modeled by the built-in database.
     pub unresolved_imports: BTreeMap<String, BTreeSet<String>>,
     /// Local sources outside selection grouped by referring file.
@@ -162,6 +179,94 @@ impl Coverage {
             }
         }
         output
+    }
+
+    /// Attach just enough lexical evidence to compare independent check artifacts.
+    /// Skip ambiguous callee names, including repeated calls in the same scope.
+    pub(crate) fn add_call_origins(&mut self, report: &Report, input: &ReportInput<'_>) {
+        let mut terminals = BTreeMap::<_, BTreeSet<_>>::new();
+        for d in &report.diagnostics {
+            let loc = &d.terminal_location;
+            terminals
+                .entry(&loc.file)
+                .or_default()
+                .insert((loc.line, loc.column));
+        }
+        for (path, syntax) in input.syntax_by_path {
+            let file = relative_path(path, input.project_root);
+            let observed = terminals.get(&file);
+            let unresolved = self.unresolved_sites.get(&file);
+            if observed.is_none() && unresolved.is_none() {
+                continue;
+            }
+            let Some(source) = input.source_text_by_path.get(path) else {
+                continue;
+            };
+            let starts = std::iter::once(0)
+                .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+                .collect::<Vec<_>>();
+            let asynchronous: BTreeSet<_> = syntax
+                .functions
+                .iter()
+                .filter(|f| f.is_async)
+                .map(|f| f.qualified_name.as_str())
+                .collect();
+            let calls = syntax
+                .call_sites
+                .iter()
+                .map(|c| {
+                    let owner = c.enclosing_qualified_name.as_deref()?;
+                    let (callee, _) = c.expression.split_once('(')?;
+                    let callee = callee.trim();
+                    (asynchronous.contains(owner)
+                        && callee.split('.').all(|part| {
+                            !part.is_empty()
+                                && part.chars().all(|ch| ch.is_alphanumeric() || ch == '_')
+                        }))
+                    .then_some((owner, callee))
+                })
+                .collect::<Vec<_>>();
+            let mut counts = BTreeMap::new();
+            for key in calls.iter().flatten() {
+                *counts.entry(*key).or_insert(0) += 1;
+            }
+            let mut origins = BTreeMap::new();
+            for (c, key) in syntax.call_sites.iter().zip(calls) {
+                let offset = c.location.start as usize;
+                let line = starts.partition_point(|&i| i <= offset);
+                let column = source[starts[line - 1]..offset].chars().count() + 1;
+                let pos = (line, column);
+                let terminal = observed.is_some_and(|sites| sites.contains(&pos));
+                let unknown = unresolved.is_some_and(|sites| {
+                    sites
+                        .binary_search_by_key(&pos, |p| (p.line, p.column))
+                        .is_ok()
+                });
+                if !terminal && !unknown {
+                    continue;
+                }
+                let callee = key.filter(|k| counts[k] == 1).map(|(owner, name)| {
+                    strato_cache::sha256_hex(format!("{owner}\0{name}").as_bytes())
+                });
+                if terminal || callee.is_some() {
+                    let value = CallOrigin {
+                        position: Position { line, column },
+                        callee,
+                        expression: terminal
+                            .then(|| strato_cache::sha256_hex(c.expression.as_bytes())),
+                    };
+                    // Chained calls can share a start. Do not guess which one matched.
+                    origins
+                        .entry(pos)
+                        .and_modify(|v| *v = None)
+                        .or_insert(Some(value));
+                }
+            }
+            let origins = origins.into_values().flatten().collect::<Vec<_>>();
+            if !origins.is_empty() {
+                self.call_origins.insert(file, origins);
+            }
+        }
     }
 
     pub(crate) fn evaluate(

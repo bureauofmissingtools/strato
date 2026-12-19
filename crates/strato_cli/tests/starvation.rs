@@ -255,3 +255,141 @@ async def refresh(items):
     assert!(text.contains("Repeated call to process"));
     assert!(text.contains("iteration count unknown"));
 }
+
+#[test]
+fn ranking_prioritizes_nested_scans_and_transitive_filesystem_calls() {
+    let dir = project(
+        r"
+import os
+def work(x): return x + 1
+def load(x): return inspect_file(x)
+def inspect_file(x): return os.stat(x)
+async def process(items, others):
+    for item in items: work(item)
+    for item in items:
+        matches = [work(other) for other in others if item == other]
+    for item in items:
+        load(item)
+",
+    );
+    let report = scan(&dir, &[], 1);
+    let all = report["diagnostics"].as_array().unwrap();
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0]["line"], 8);
+    assert_eq!(all[0]["priority"], "high");
+    assert_eq!(all[1]["file_operations"], json!(["os.stat"]));
+    assert_eq!(all[2]["priority"], "medium");
+    let high = scan(&dir, &["--high-only"], 1);
+    assert_eq!(high["filtered"], 1);
+    assert_eq!(high["coverage"]["findings"], 2);
+    assert_eq!(high["diagnostics"], json!(&all[..2]));
+    assert_eq!(high, scan(&dir, &["--cache", "--high-only"], 1));
+}
+
+#[test]
+fn ranking_preserves_overridable_and_exception_driven_candidates() {
+    let dir = project(
+        r"
+class Provider:
+    async def close(self): raise NotImplementedError
+    async def fetch(self): return 42
+async def run(items: list[Provider], source):
+    for item in items: await item.close()
+    for item in items: await item.fetch()
+    try:
+        while True: source.read()
+    except EOFError:
+        pass
+async def setup():
+    for i in range(50_000): pass
+",
+    );
+    fs::write(
+        dir.path().join("_trio.py"),
+        "async def run():\n    while True: pass\n",
+    )
+    .unwrap();
+    let r = scan(&dir, &[], 1);
+    let all = r["diagnostics"].as_array().unwrap();
+    assert_eq!(all.len(), 5);
+    assert!(all.iter().all(|d| d["priority"] == "low"));
+    let text = run(&dir, &["starvation"], 1);
+    for reason in ["only raises", "overridden", "exception", "setup", "backend"] {
+        assert!(text.contains(reason), "{text}");
+    }
+    let high = scan(&dir, &["--high-only"], 0);
+    assert_eq!(high["filtered"], 5);
+    assert_eq!(high["coverage"]["findings"], 0);
+    assert_eq!(high["diagnostics"], json!([]));
+    let strict = scan(&dir, &["--high-only", "--strict"], 1);
+    assert_eq!(
+        strict["coverage"]["policy_failures"],
+        json!(["unresolved_calls"])
+    );
+}
+
+#[test]
+fn ranking_keeps_independent_work_even_with_a_virtual_await() {
+    let dir = project(
+        r"
+class Section:
+    async def render(self): return b'data'
+async def render(sections: list[Section]):
+    result: list[bytes] = []
+    for section in sections:
+        result.append(b'header')
+        result.append(await section.render())
+    return b''.join(result)
+",
+    );
+    let r = scan(&dir, &["--high-only"], 1);
+    let finding = &r["diagnostics"][0];
+    assert_eq!(finding["priority"], "high");
+    assert_eq!(finding["immediate_awaits"], json!(["Section.render"]));
+    assert!(finding["evidence"].to_string().contains("list writes"));
+}
+
+#[test]
+fn unproven_branch_does_not_erase_a_resolved_call() {
+    let dir = project(
+        r"
+import os
+def inspect_file(item): return os.stat(item)
+def collect(items, seen):
+    for item in items:
+        if item not in seen:
+            inspect_file(item)
+async def handle(items, seen):
+    if len(items) > 1:
+        collect(items, seen)
+",
+    );
+    let report = scan(&dir, &["--high-only"], 1);
+    let finding = &report["diagnostics"][0];
+    assert_eq!(finding["file_operations"], json!(["os.stat"]));
+    assert!(finding["evidence"].to_string().contains("branch"));
+    assert_eq!(finding["chain"][0]["function"], "handle");
+}
+
+#[test]
+fn conditional_or_deferred_work_does_not_raise_priority() {
+    let dir = project(
+        r"
+def convert(x): return str(x)
+async def render(items, others):
+    result: list[str] = []
+    for item in items:
+        if item is None:
+            result.append('missing')
+        else:
+            result.append(convert(item))
+        def deferred():
+            for other in others: convert(other)
+        stream = (convert(other) for other in others)
+    return result
+",
+    );
+    let report = scan(&dir, &[], 1);
+    assert_eq!(report["coverage"]["findings"], 1);
+    assert_eq!(report["diagnostics"][0]["priority"], "medium");
+}

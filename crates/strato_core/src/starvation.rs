@@ -11,11 +11,11 @@ use crate::{
     AnalysisError, AnalysisOptions, ProjectGraph,
     coverage::Coverage,
     discovery::DiscoverError,
-    graph::{EdgeKind, NodeId},
+    graph::{BlockingStatus, EdgeKind, NodeId},
     parser::{convert_location, utf8_path},
     prepare_project,
     reporter::{ReportWarning, relative_path, sorted_warnings},
-    types::{AnalysisWarning, SourceLocation, definition_key},
+    types::{AnalysisWarning, BlockingCategory, SourceLocation, definition_key},
 };
 
 /// The starvation command's independent JSON format.
@@ -25,12 +25,26 @@ pub struct Report {
     pub version: &'static str,
     /// Potential stalls, one representative route per loop.
     pub diagnostics: Vec<Finding>,
+    /// Lower-priority loops omitted by the high-only filter.
+    pub filtered: usize,
     /// Gaps in analysis.
     pub warnings: Vec<ReportWarning>,
     /// Source inventory and policy results.
     pub coverage: Coverage,
     /// Exit status after applying project policy.
     pub exit_code: i32,
+}
+
+/// Review priority, independent of configured diagnostic severity.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    /// A strong repeated-work signal warrants measurement first.
+    High,
+    /// Inspect the expected input size and frequency.
+    Medium,
+    /// Lower-confidence or atypical execution context.
+    Low,
 }
 
 /// Evidence for a potentially long uninterrupted run.
@@ -46,6 +60,12 @@ pub struct Finding {
     pub column: usize,
     /// Why the loop warrants review.
     pub kind: &'static str,
+    /// Review order based on the work and its context.
+    pub priority: Priority,
+    /// Reasons for this priority.
+    pub evidence: Vec<&'static str>,
+    /// One example filesystem operation per repeated call that can reach one.
+    pub file_operations: BTreeSet<String>,
     /// Size of a literal range, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub iterations: Option<u64>,
@@ -74,6 +94,15 @@ pub fn analyze(
     paths: &[impl AsRef<Path>],
     options: &AnalysisOptions,
 ) -> Result<Report, AnalysisError> {
+    analyze_filtered(paths, options, false)
+}
+
+/// Optionally restrict findings to high priority before evaluating project policy.
+pub fn analyze_filtered(
+    paths: &[impl AsRef<Path>],
+    options: &AnalysisOptions,
+    high_only: bool,
+) -> Result<Report, AnalysisError> {
     if options.baseline.is_some() || options.write_baseline.is_some() {
         return Err(DiscoverError::Config {
             message: "Blocking baselines do not apply to starvation findings".into(),
@@ -98,7 +127,13 @@ pub fn analyze(
     })?;
     let functions = functions(&project, summaries);
     let mut diagnostics = findings(&functions);
-    diagnostics.sort_by(|a, b| (&a.file, a.line, a.column).cmp(&(&b.file, b.line, b.column)));
+    let total = diagnostics.len();
+    if high_only {
+        diagnostics.retain(|d| d.priority == Priority::High);
+    }
+    diagnostics.sort_by(|a, b| {
+        (a.priority, &a.file, a.line, a.column).cmp(&(b.priority, &b.file, b.line, b.column))
+    });
     let config = &project.manifest.config;
     let warnings = sorted_warnings(&project.warnings, &config.root);
     let mut coverage = project.coverage;
@@ -106,6 +141,7 @@ pub fn analyze(
     let exit_code = coverage.evaluate_policy(config, &warnings, true);
     Ok(Report {
         version: "1.0",
+        filtered: total - diagnostics.len(),
         diagnostics,
         warnings,
         coverage,
@@ -117,9 +153,12 @@ struct Function {
     definition: Definition,
     selected: bool,
     is_async: bool,
+    is_method: bool,
     body: Body,
     positions: BTreeMap<u32, (usize, usize)>,
     calls: BTreeMap<SourceLocation, Option<NodeId>>,
+    file_calls: BTreeMap<SourceLocation, String>,
+    guarded: BTreeSet<SourceLocation>,
 }
 
 type Functions = BTreeMap<NodeId, Function>;
@@ -151,6 +190,11 @@ fn functions(
                 file.source[starts[line - 1]..offset].chars().count() + 1,
             )
         };
+        let classes: BTreeSet<_> = syntax
+            .classes
+            .iter()
+            .map(|c| c.qualified_name.as_str())
+            .collect();
         for decl in &syntax.functions {
             let Some(body) = bodies.remove(&decl.location.start) else {
                 continue;
@@ -176,7 +220,13 @@ fn functions(
                     body,
                     selected: project.manifest.selected_paths.contains(path),
                     is_async: decl.is_async,
+                    is_method: decl
+                        .qualified_name
+                        .rsplit_once('.')
+                        .is_some_and(|(owner, _)| classes.contains(owner)),
                     calls: BTreeMap::new(),
+                    file_calls: BTreeMap::new(),
+                    guarded: BTreeSet::new(),
                 },
             );
         }
@@ -194,9 +244,13 @@ fn functions(
             // Conditional dispatch cannot prove the absence of a checkpoint.
             // Leave a site unknown if any alternative needs argument facts,
             // has an opaque body, or resolves to a different implementation.
-            let target =
-                (edge.conditions.is_empty() && result.contains_key(&edge.to)).then_some(edge.to);
+            let target = (strato_ty_adapter::predicates::only_opaque(&edge.conditions)
+                && result.contains_key(&edge.to))
+            .then_some(edge.to);
             if let Some(caller) = result.get_mut(&edge.from) {
+                if !edge.conditions.is_empty() && target.is_some() {
+                    caller.guarded.insert(edge.location);
+                }
                 caller
                     .calls
                     .entry(edge.location)
@@ -209,7 +263,60 @@ fn functions(
             }
         }
     }
+    mark_file_calls(project, &mut result);
     result
+}
+
+// Propagate a single representative filesystem operation over resolved inline
+// calls, ignoring executor and ambiguous routes. Tarjan visits sinks first.
+fn mark_file_calls(project: &ProjectGraph, functions: &mut Functions) {
+    let graph = &project.graph;
+    let db = &project.manifest.blocking_database;
+    let mut outgoing = vec![vec![]; graph.nodes().len()];
+    let mut file: Vec<_> = graph
+        .nodes()
+        .iter()
+        .map(|node| {
+            if node.blocking_status != BlockingStatus::KnownBlocking {
+                return None;
+            }
+            let name = db.canonical_name(graph.database_name(node.id))?;
+            (db.entries[name].category == BlockingCategory::FileIo).then_some(name)
+        })
+        .collect();
+    for edge in graph.edges() {
+        if edge.protected
+            || edge.in_executor
+            || edge.via.is_some()
+            || !strato_ty_adapter::predicates::only_opaque(&edge.conditions)
+            || graph.nodes()[edge.from.0].blocking_status == BlockingStatus::KnownNonBlocking
+        {
+            continue;
+        }
+        let Some(caller) = functions.get(&edge.from) else {
+            continue;
+        };
+        if file[edge.to.0].is_some() || caller.calls.get(&edge.location) == Some(&Some(edge.to)) {
+            outgoing[edge.from.0].push(edge);
+        }
+    }
+    for component in crate::propagator::components(&outgoing) {
+        let example = component
+            .iter()
+            .find_map(|id| file[id.0].or_else(|| outgoing[id.0].iter().find_map(|e| file[e.to.0])));
+        if let Some(name) = example {
+            for id in component {
+                file[id.0] = Some(name);
+            }
+        }
+    }
+    for (id, func) in functions {
+        for edge in &outgoing[id.0] {
+            if let Some(name) = file[edge.to.0] {
+                func.file_calls.insert(edge.location, name.to_owned());
+            }
+        }
+    }
 }
 
 impl Function {
@@ -226,7 +333,14 @@ impl Function {
 // Discharge a plain coroutine only after all its awaited calls have been
 // discharged. A cycle, unknown target or implicit suspension keeps at least
 // one pending dependency. Each dependency is examined at most once.
-fn immediate(functions: &Functions) -> BTreeSet<NodeId> {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Dispatch {
+    Direct,
+    Method,
+    Placeholder,
+}
+
+fn immediate(functions: &Functions) -> BTreeMap<NodeId, Dispatch> {
     let mut pending = BTreeMap::new();
     let mut waiting = BTreeMap::<_, Vec<_>>::new();
     let mut ready = Vec::new();
@@ -236,17 +350,26 @@ fn immediate(functions: &Functions) -> BTreeSet<NodeId> {
             if count == 0 {
                 ready.push(id);
             }
-            pending.insert(id, count);
+            let dispatch = if f.body.placeholder {
+                Dispatch::Placeholder
+            } else if f.is_method {
+                Dispatch::Method
+            } else {
+                Dispatch::Direct
+            };
+            pending.insert(id, (count, dispatch));
             for target in f.checkpoints().flatten() {
                 waiting.entry(target).or_default().push(id);
             }
         }
     }
-    let mut done = BTreeSet::new();
+    let mut done = BTreeMap::new();
     while let Some(id) = ready.pop() {
-        done.insert(id);
+        let dispatch = pending[&id].1;
+        done.insert(id, dispatch);
         for caller in waiting.remove(&id).unwrap_or_default() {
-            let count = pending.get_mut(&caller).expect("indexed caller");
+            let (count, risk) = pending.get_mut(&caller).expect("indexed caller");
+            *risk = (*risk).max(dispatch);
             *count -= 1;
             if *count == 0 {
                 ready.push(caller);
@@ -272,10 +395,11 @@ fn findings(functions: &Functions) -> Vec<Finding> {
     let mut results = Vec::new();
     while let Some(state @ (id, selected)) = queue.pop_front() {
         let f = &functions[&id];
-        for &target in f.calls.values().flatten() {
+        for (site, target) in &f.calls {
+            let Some(target) = *target else { continue };
             let next = (target, selected || functions[&target].selected);
             if let std::collections::btree_map::Entry::Vacant(slot) = parents.entry(next) {
-                slot.insert(Some(state));
+                slot.insert(Some((state, f.guarded.contains(site))));
                 queue.push_back(next);
             }
         }
@@ -284,7 +408,7 @@ fn findings(functions: &Functions) -> Vec<Finding> {
         }
         let checkpoints = f.checkpoints().collect::<Vec<_>>();
         for region in &f.body.loops {
-            let Some(mut finding) = candidate(
+            let Some((mut finding, dispatch)) = candidate(
                 functions,
                 f,
                 region,
@@ -293,12 +417,27 @@ fn findings(functions: &Functions) -> Vec<Finding> {
             ) else {
                 continue;
             };
+            let at = |start| SourceLocation { start, end: start };
+            let mut guarded = f
+                .guarded
+                .range(at(region.body.start)..at(region.body.end))
+                .next()
+                .is_some();
             let mut step = Some(state);
             while let Some(key) = step {
                 finding.chain.push(functions[&key.0].definition.clone());
-                step = parents[&key];
+                step = parents[&key].map(|(parent, conditional)| {
+                    guarded |= conditional;
+                    parent
+                });
             }
             finding.chain.reverse();
+            finding.rank(region, dispatch);
+            if guarded {
+                finding
+                    .evidence
+                    .push("A branch controls whether a call on this route runs.");
+            }
             results.push(finding);
         }
     }
@@ -310,11 +449,13 @@ fn candidate(
     f: &Function,
     region: &Loop,
     checkpoints: &[Option<NodeId>],
-    immediate: &BTreeSet<NodeId>,
-) -> Option<Finding> {
+    immediate: &BTreeMap<NodeId, Dispatch>,
+) -> Option<(Finding, Dispatch)> {
     let mut immediate_awaits = BTreeSet::new();
+    let mut dispatch = Dispatch::Direct;
     for &target in checkpoints {
-        let target = target.filter(|t| immediate.contains(t))?;
+        let target = target?;
+        dispatch = dispatch.max(*immediate.get(&target)?);
         immediate_awaits.insert(functions[&target].definition.function.clone());
     }
     let at = |start| SourceLocation { start, end: start };
@@ -339,15 +480,93 @@ fn candidate(
         }
     };
     let (line, column) = f.positions[&region.start];
-    Some(Finding {
-        code: "STARVATION001",
-        file: f.definition.file.clone(),
-        line,
-        column,
-        kind,
-        iterations,
-        chain: Vec::new(),
-        immediate_awaits,
-        repeated_calls,
-    })
+    Some((
+        Finding {
+            code: "STARVATION001",
+            file: f.definition.file.clone(),
+            line,
+            column,
+            kind,
+            priority: Priority::Medium,
+            evidence: Vec::new(),
+            file_operations: f
+                .file_calls
+                .range(at(region.body.start)..at(region.body.end))
+                .map(|(_, name)| name.clone())
+                .collect(),
+            iterations,
+            chain: Vec::new(),
+            immediate_awaits,
+            repeated_calls,
+        },
+        dispatch,
+    ))
+}
+
+impl Finding {
+    fn rank(&mut self, region: &Loop, dispatch: Dispatch) {
+        let reasons = &mut self.evidence;
+        if matches!(region.bound, Bound::Busy) && region.handled {
+            reasons.push("An enclosing handler can end the loop on an exception.");
+        }
+        if self.chain.iter().any(|d| {
+            d.file
+                .split(['/', '\\'])
+                .any(|part| matches!(part.trim_start_matches('_'), "trio" | "trio.py"))
+        }) {
+            reasons.push("The path suggests a different async backend.");
+        }
+        if self.chain.iter().any(|d| {
+            d.function.split('.').any(|part| {
+                matches!(
+                    part.trim_matches('_'),
+                    "init"
+                        | "setup"
+                        | "startup"
+                        | "shutdown"
+                        | "configure"
+                        | "teardown"
+                        | "close"
+                        | "aclose"
+                )
+            })
+        }) {
+            reasons.push("The route suggests setup or teardown work.");
+        }
+        if dispatch == Dispatch::Placeholder {
+            reasons
+                .push("An awaited definition is empty or only raises. Check the implementation.");
+        }
+        let lower = !reasons.is_empty();
+        if dispatch == Dispatch::Method {
+            reasons.push("A method in the await chain may be overridden and suspend.");
+        }
+        let before = reasons.len();
+        if matches!(region.bound, Bound::Busy) && !region.handled {
+            reasons.push("The loop has no visible way to stop.");
+        } else if matches!(region.bound, Bound::Range(_)) {
+            reasons.push("A literal range has at least 10,000 iterations.");
+        }
+        if !self.file_operations.is_empty() {
+            reasons.push("A repeated call can reach synchronous filesystem work.");
+        }
+        if region.nested_scans > 0 {
+            reasons.push(
+                "An inner loop or comprehension can scan another collection on each iteration.",
+            );
+        }
+        if region.list_writes > 1 {
+            reasons.push("Multiple list writes can accumulate results on every iteration.");
+        }
+        self.priority = if lower {
+            Priority::Low
+        } else if reasons.len() > before {
+            Priority::High
+        } else if dispatch == Dispatch::Method {
+            Priority::Low
+        } else {
+            reasons.push("Check the size of the input and how often this route runs.");
+            Priority::Medium
+        };
+    }
 }

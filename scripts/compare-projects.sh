@@ -2,6 +2,11 @@
 # The comparison action uses two existing checkouts and one installed Strato.
 set -euo pipefail
 args=()
+case "$ONLY_NEW" in
+  true) args+=(--only-new) ;;
+  false) ;;
+  *) echo "only-new must be true or false" >&2; exit 2 ;;
+esac
 case "$FAIL_ON_COVERAGE_LOSS" in
   true) args+=(--fail-on-coverage-loss) ;;
   false) ;;

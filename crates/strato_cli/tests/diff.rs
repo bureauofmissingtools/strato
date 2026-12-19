@@ -280,3 +280,142 @@ fn malformed_reports_are_errors_even_if_the_other_report_is_usable() {
     fs::remove_file(path).unwrap();
     assert!(run(root, DIFF, 2).contains("head.json"));
 }
+
+fn only_new(root: &Path, exit: i32) -> Value {
+    let output = run(
+        root,
+        &[DIFF, &["--only-new", "--output", "json"]].concat(),
+        exit,
+    );
+    let result: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(result["exit_code"], exit);
+    assert_eq!(result["only_new"], true);
+    result
+}
+
+#[test]
+fn annotations_can_reveal_an_existing_direct_call_but_other_callers_still_count() {
+    let dir = project();
+    let root = dir.path();
+    let untyped = "from pathlib import Path\nasync def info(p): return p.exists()\n";
+    let mut base = check(root, "base.json", untyped, &[], 0);
+    let typed = untyped.replace("(p)", "(p: Path)");
+    check(root, "head.json", &format!("\n{typed}"), &[], 1);
+    let strict = diff(root, 1);
+    assert_eq!(strict["new_exposures"][0]["attribution"], "newly_resolved");
+    assert_eq!(strict["gated_exposures"], 1);
+    let relaxed = only_new(root, 0);
+    assert_eq!(relaxed["new_exposures"][0]["gated"], false);
+    assert_eq!(relaxed["gated_exposures"], 0);
+    let text = run(root, &[DIFF, &["--only-new"]].concat(), 0);
+    assert!(
+        text.contains("newly resolved") && text.contains("(advisory)"),
+        "{text}"
+    );
+
+    check(
+        root,
+        "head.json",
+        &format!("{typed}async def other(): await info(Path('.'))\n"),
+        &[],
+        1,
+    );
+    let delta = only_new(root, 1);
+    assert_eq!(delta["new_exposures"][0]["attribution"], "new_exposure");
+    assert_eq!(delta["new_exposures"][0]["entry"]["function"], "other");
+
+    // Two calls to p.exists cannot be paired with confidence.
+    check(
+        root,
+        "head.json",
+        &typed.replace("return p.exists()", "p.exists(); return p.exists()"),
+        &[],
+        1,
+    );
+    assert_eq!(only_new(root, 1)["gated_exposures"], 2);
+
+    // Older artifacts do not have the extra evidence. Fail conservatively.
+    base["coverage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("call_origins");
+    fs::write(root.join("base.json"), base.to_string()).unwrap();
+    check(root, "head.json", &typed, &[], 1);
+    assert_eq!(only_new(root, 1)["gated_exposures"], 1);
+}
+
+#[test]
+fn one_to_one_helper_moves_are_distinct_from_new_routes() {
+    let dir = project();
+    let root = dir.path();
+    check(root, "base.json", BASE, &[], 1);
+    let extracted = BASE.replace(
+        "shared(): block()",
+        "shared(): helper()\ndef helper(): block()",
+    );
+    check(root, "head.json", &extracted, &[], 1);
+    let moved = only_new(root, 0);
+    assert_eq!(moved["new_exposures"][0]["attribution"], "boundary_changed");
+    assert_eq!(moved["new_exposures"][0]["previous_location"]["line"], 3);
+    assert_eq!(moved["no_longer_observed"].as_array().unwrap().len(), 1);
+
+    check(
+        root,
+        "head.json",
+        &BASE.replace("block()", "renamed()"),
+        &[],
+        1,
+    );
+    assert_eq!(
+        only_new(root, 0)["new_exposures"][0]["attribution"],
+        "possible_refactor"
+    );
+    check(
+        root,
+        "head.json",
+        &BASE
+            .replace("block()", "renamed()")
+            .replace("sleep(1)", "sleep(60)"),
+        &[],
+        1,
+    );
+    assert_eq!(only_new(root, 1)["gated_exposures"], 1);
+
+    let ambiguous = extracted.replace("shared(): helper()", "shared(): helper(); helper()");
+    check(root, "head.json", &ambiguous, &[], 1);
+    assert_eq!(only_new(root, 1)["gated_exposures"], 2);
+
+    check(
+        root,
+        "head.json",
+        &format!("{extracted}def f(callback): callback()\n"),
+        &[],
+        1,
+    );
+    run(
+        root,
+        &[DIFF, &["--only-new", "--fail-on-coverage-loss"]].concat(),
+        1,
+    );
+}
+
+#[test]
+fn a_shared_feature_groups_callers_boundary_slots_and_terminal_operations() {
+    let dir = project();
+    let root = dir.path();
+    let base = "import time\ndef parse(p):\n    time.sleep(1)\n    open(p)\nasync def known(p): parse(p)\n";
+    check(root, "base.json", base, &[], 1);
+    let head = format!(
+        "{base}async def feature(a, b):\n    parse(a)\n    parse(b)\nasync def send(a,b): await feature(a,b)\nasync def reply(a,b): await feature(a,b)\n"
+    );
+    check(root, "head.json", &head, &[], 1);
+    let delta = only_new(root, 1);
+    let groups = delta["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(groups[0]["owner"]["function"], "feature");
+    assert_eq!(groups[0]["paths"], 8);
+    assert_eq!(delta["gated_exposures"], 8);
+    for key in ["entries", "interventions", "terminals", "targets"] {
+        assert_eq!(groups[0][key].as_array().unwrap().len(), 2, "{key}");
+    }
+}

@@ -25,7 +25,10 @@ jobs:
       - name: Test release planning and packaging
         run: python -m unittest discover -s tests -p 'test_release*.py'
       - name: Verify opt-in asyncio instrumentation
-        run: python tests/test_runtime.py
+        run: |
+          python tests/test_runtime.py
+          python tests/test_paired.py
+          python tests/test_reconcile.py
       - name: Test the offline audit comparison harness
         run: python -m unittest discover -s experiments/audits
       - name: Validate accuracy benchmark offline

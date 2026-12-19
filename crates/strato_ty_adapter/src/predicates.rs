@@ -16,6 +16,13 @@ pub(crate) fn opaque() -> (String, bool) {
     (OPAQUE.into(), true)
 }
 
+/// These markers affect reachability confidence, never target selection.
+/// An empty guard list also allows unconditional dispatch.
+#[must_use]
+pub fn only_opaque(conditions: &[(String, bool)]) -> bool {
+    conditions.iter().all(|(key, _)| key == OPAQUE)
+}
+
 pub(crate) fn exact_test(parameter: &str, class: &str) -> String {
     format!("{parameter}{EXACT}{class}")
 }

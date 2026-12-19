@@ -264,6 +264,9 @@ fn check(
         if filtering { Some(&mut keep) } else { None },
     );
     let excerpts = source_excerpts(config, &report, input.source_text_by_path);
+    if !options.group_by_site && config.output_format == types::OutputFormat::Json {
+        coverage.add_call_origins(&report, &input);
+    }
     coverage.waived = filter.waived;
     coverage.baselined = filter.baselined;
     let exit_code = coverage.evaluate(config, &report, gate_findings);

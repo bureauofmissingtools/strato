@@ -51,7 +51,7 @@ To reproduce, copy [A12](https://github.com/bureauofmissingtools/strato/tree/mai
 
 ### Read a comparison
 
-Text output groups new paths by async entry, blocking site and kind of change. Each group shows its path count, a shortest call chain, that chain's async boundary and the terminal operation. Use `strato diff base.json head.json --output json` to inspect every path. Each exposure combines the entry's file and function name with the [intervention fingerprint](./appendix-c-output-format-specifications.md#fingerprints). Moving a function down a few lines preserves its identity. Renaming it can produce a removal and an addition.
+Strato groups new paths by the async function that calls synchronous code, the kind of change and its likely cause. Suppose four callers each upload two files through the same async helper. If the helper checks and opens each file inline, the comparison can show all 16 paths as a single group. The text view gives a shortest example chain and counts callers, boundary calls and blocking sites. Use `strato diff base.json head.json --output json` to inspect every path. Each exposure combines the entry's file and function name with the [intervention fingerprint](./appendix-c-output-format-specifications.md#fingerprints). Moving a function down a few lines preserves its identity. Renaming it can produce a removal and an addition.
 
 | `change` in `new_exposures` | What to review |
 |---|---|
@@ -59,10 +59,26 @@ Text output groups new paths by async entry, blocking site and kind of change. E
 | `new_intervention` | A different async boundary reaches an existing blocking site. Inspect the call at `intervention_location`. |
 | `new_terminal` | The base scan had no matching blocking site. Check `terminal_location` for a new operation or a change to its identity. |
 
+- `groups` lists the boundary `owner`, distinct `entries`, `interventions`, `terminals`, operation `targets`, a representative `chain` and the number of `paths`. Grouping leaves the individual exposures and exit status intact.
 - `new_exposures` lists the entry, `chain`, intervention and terminal locations, fingerprints and target for each addition. `existing_terminal` is true when the base report already contained the blocking site.
 - `unchanged` counts matches. `no_longer_observed` lists missing paths with their original chains. Check why they disappeared before counting them as fixes.
 - `coverage_losses` flags missing sources or stubs, failed files, newly missing imports, omitted local definitions, extra unresolved calls and new warnings. A deliberately deleted file can appear here. Unresolved calls are compared by count per file, so one newly unresolved call can replace another undetected. Review unexpected changes with [`strato doctor`](./supporting-systems.md#doctor-options).
-- `exit_code` is 1 for new exposures or for coverage losses when `fail_on_coverage_loss` is true. Otherwise it is 0.
+- `gated_exposures` counts paths with `gated` set to true. A positive count or a coverage loss with `fail_on_coverage_loss` enabled gives `exit_code` 1. Otherwise it is 0.
+
+### Review likely refactors and resolution changes
+
+By default every new path counts. To make likely refactors and improved resolution advisory, run `strato diff base.json head.json --only-new`. Expect exit 0 if every new path is advisory and any separate coverage policy passes. In the A12 example above, the new caller still gives exit 1. The JSON flag `only_new` records the policy. Each group and new exposure has an `attribution` and a `gated` flag.
+
+| Attribution | Evidence | Counts with `--only-new` |
+|---|---|---|
+| `new_exposure` | A new caller, a new operation or insufficient evidence to pair the addition | Yes |
+| `boundary_changed` | The same async entry lost a path to the same terminal fingerprint and gained one through a different boundary | No |
+| `possible_refactor` | The same async entry lost a path with the same operation and identical call expression, for example after moving code to another helper | No |
+| `newly_resolved` | A direct call to the same unique callee in the same async definition and file was unresolved in the base | No |
+
+After removing exact matches, Strato assigns `boundary_changed` or `possible_refactor` only when the evidence pairs one removed path with one addition. The new path includes `previous_location` for the earlier boundary. The removed path stays visible in `no_longer_observed`. Expanded JSON checks can include `coverage.call_origins` with source positions and hashes of the call expression or the enclosing name and callee. Older reports without these hints can still match terminal fingerprints.
+
+Review advisory paths too. New argument values, a change in receiver type or a loop around an existing call can make an operation much more expensive. The callee match ignores arguments, so use the default gate if you need to review every new path. Neither policy measures runtime frequency.
 
 ## GitHub Actions
 
@@ -90,7 +106,7 @@ To gate new exposures, check out the base and proposed revisions side by side. W
     fail-on-coverage-loss: 'true'
 ```
 
-Use the two project roots as the paths. With `base-path`, the Action runs two uncached full scans, prints the comparison and returns its status in `exit-code`. This mode produces no SARIF. Expect exit 0 for unchanged exposures and coverage, 1 for a new exposure or a coverage loss with the option above, and 2 for incompatible reports. Set `strict: 'true'` to also run `strato doctor . --strict` on the proposed revision if the comparison passes.
+Use the two project roots as the paths. With `base-path`, the Action runs two uncached full scans, prints the comparison and returns its status in `exit-code`. This mode produces no SARIF. Expect exit 0 for unchanged exposures and coverage, 1 for a new exposure or a coverage loss with the option above, and 2 for incompatible reports. Set `only-new: 'true'` for the advisory policy above. Set `strict: 'true'` to also run `strato doctor . --strict` on the proposed revision if the comparison passes.
 
 ## Pre-commit
 

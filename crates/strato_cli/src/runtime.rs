@@ -29,6 +29,7 @@ pub(crate) fn stress(
     root: PathBuf,
     filesystem_delay: f64,
     max_lag_ms: Option<f64>,
+    paired: bool,
     command: Vec<OsString>,
 ) -> i32 {
     let mut args = vec![
@@ -43,12 +44,20 @@ pub(crate) fn stress(
     if let Some(budget) = max_lag_ms {
         args.extend(["--max-lag-ms".into(), budget.to_string().into()]);
     }
+    if paired {
+        args.push("--paired".into());
+    }
     args.push("--".into());
     args.extend(command);
     run(&args)
 }
 
-pub(crate) fn report(file: PathBuf, check: Option<PathBuf>, output: args::ImpactFormat) -> i32 {
+pub(crate) fn report(
+    file: PathBuf,
+    check: Option<PathBuf>,
+    output: args::ImpactFormat,
+    fail_on_unmatched: bool,
+) -> i32 {
     let mut args = vec![
         "report".into(),
         file.into_os_string(),
@@ -61,6 +70,9 @@ pub(crate) fn report(file: PathBuf, check: Option<PathBuf>, output: args::Impact
     ];
     if let Some(path) = check {
         args.extend(["--check".into(), path.into_os_string()]);
+    }
+    if fail_on_unmatched {
+        args.push("--fail-on-unmatched".into());
     }
     run(&args)
 }
@@ -75,6 +87,20 @@ fn run(args: &[OsString]) -> i32 {
         serde_json::to_string(probe).expect("string serialization"),
         include_str!("../../../python/strato/runtime.py")
     );
+    // Passing both modules with -c would exceed the Windows command-line
+    // limit. Keep stdin available to the workload and isolate the script.
+    let directory = match tempfile::tempdir() {
+        Ok(directory) => directory,
+        Err(err) => {
+            eprintln!("Cannot create a temporary runtime directory: {err}");
+            return 2;
+        }
+    };
+    let script = directory.path().join("runtime.py");
+    if let Err(err) = std::fs::write(&script, program) {
+        eprintln!("Cannot prepare the runtime script: {err}");
+        return 2;
+    }
     let interpreters = if cfg!(windows) {
         ["python", "python3"]
     } else {
@@ -82,7 +108,8 @@ fn run(args: &[OsString]) -> i32 {
     };
     for python in interpreters {
         match Command::new(python)
-            .args(["-I", "-c", &program])
+            .arg("-I")
+            .arg(&script)
             .args(args)
             .status()
         {

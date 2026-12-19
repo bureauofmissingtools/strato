@@ -13,6 +13,9 @@ inputs:
   fail-on-coverage-loss:
     description: Fail a comparison if analysis loses coverage
     default: 'false'
+  only-new:
+    description: Treat likely refactors and resolution changes as advisory in comparisons
+    default: 'false'
 outputs:
   exit-code:
     description: Strato exit code
@@ -31,6 +34,7 @@ runs:
         STRICT: ${{ inputs.strict }}
         BASE_PATH: ${{ inputs.base-path }}
         FAIL_ON_COVERAGE_LOSS: ${{ inputs.fail-on-coverage-loss }}
+        ONLY_NEW: ${{ inputs.only-new }}
       run: |
         args=()
         case "$STRICT" in
@@ -43,8 +47,8 @@ runs:
           bash "$GITHUB_ACTION_PATH/scripts/compare-projects.sh" || status=$?
           echo "exit-code=$status" >> "$GITHUB_OUTPUT"
           exit "$status"
-        elif [[ "$FAIL_ON_COVERAGE_LOSS" != false ]]; then
-          echo "fail-on-coverage-loss requires base-path" >&2
+        elif [[ "$FAIL_ON_COVERAGE_LOSS" != false || "$ONLY_NEW" != false ]]; then
+          echo "fail-on-coverage-loss and only-new require base-path" >&2
           exit 2
         fi
         report=$(mktemp "$RUNNER_TEMP/strato.XXXXXX")

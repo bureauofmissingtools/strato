@@ -625,7 +625,7 @@ pub fn tarjan_scc(graph: &CallGraph) -> Vec<Vec<NodeId>> {
 }
 
 // Explicit DFS frames keep deeply nested call graphs off the Rust stack.
-fn components(outgoing: &[Vec<&CallEdge>]) -> Vec<Vec<NodeId>> {
+pub(crate) fn components(outgoing: &[Vec<&CallEdge>]) -> Vec<Vec<NodeId>> {
     let mut next = 0;
     let mut indices = vec![None; outgoing.len()];
     let mut low = vec![0; outgoing.len()];

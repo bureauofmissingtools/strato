@@ -19,6 +19,7 @@ pub(crate) fn run(
     head: &Path,
     format: ImpactFormat,
     fail_on_coverage_loss: bool,
+    only_new: bool,
 ) -> i32 {
     let (base, head) = match read(base).and_then(|a| read(head).map(|b| (a, b))) {
         Ok(pair) => pair,
@@ -36,7 +37,7 @@ pub(crate) fn run(
         );
         return 2;
     }
-    let diff = compare(&base, &head, fail_on_coverage_loss);
+    let diff = compare(&base, &head, fail_on_coverage_loss, only_new);
     crate::write_output(diff.exit_code, |out| match format {
         ImpactFormat::Json => {
             serde_json::to_writer_pretty(&mut *out, &diff)?;
@@ -80,7 +81,9 @@ struct Coverage {
     failed_files: BTreeSet<String>,
     stub_files: BTreeSet<String>,
     unresolved_calls: usize,
-    unresolved_sites: BTreeMap<String, Vec<serde::de::IgnoredAny>>,
+    unresolved_sites: BTreeMap<String, Vec<Position>>,
+    #[serde(default)]
+    call_origins: BTreeMap<String, Vec<Origin>>,
     unresolved_imports: BTreeMap<String, BTreeSet<String>>,
     omitted_local_files: BTreeMap<String, BTreeSet<String>>,
     warning_count: usize,
@@ -88,6 +91,20 @@ struct Coverage {
     baselined: usize,
     findings: usize,
     policy_failures: Vec<String>,
+}
+
+#[derive(Deserialize, Eq, PartialEq, Ord, PartialOrd)]
+struct Position {
+    line: NonZeroUsize,
+    column: NonZeroUsize,
+}
+
+#[derive(Deserialize)]
+struct Origin {
+    #[serde(flatten)]
+    position: Position,
+    callee: Option<String>,
+    expression: Option<String>,
 }
 
 #[derive(Deserialize, Eq, PartialEq, Ord, PartialOrd)]
@@ -221,6 +238,9 @@ impl Check {
 struct Diff<'a> {
     version: &'static str,
     new_exposures: Vec<Exposure<'a>>,
+    groups: Vec<Group<'a>>,
+    only_new: bool,
+    gated_exposures: usize,
     unchanged: usize,
     no_longer_observed: Vec<Exposure<'a>>,
     coverage_losses: Vec<Loss<'a>>,
@@ -238,6 +258,33 @@ enum Change {
     Terminal,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Attribution {
+    NewExposure,
+    BoundaryChanged,
+    PossibleRefactor,
+    NewlyResolved,
+}
+
+#[derive(Serialize)]
+struct Group<'a> {
+    owner: &'a Link,
+    entries: BTreeSet<&'a Link>,
+    interventions: BTreeSet<&'a Location>,
+    terminals: BTreeSet<&'a Location>,
+    targets: BTreeSet<&'a str>,
+    paths: usize,
+    change: Change,
+    attribution: Attribution,
+    gated: bool,
+    chain: &'a [Link],
+    #[serde(skip)]
+    sample: &'a Location,
+    #[serde(skip)]
+    sample_terminal: &'a Location,
+}
+
 #[derive(Serialize)]
 struct Exposure<'a> {
     entry: &'a Link,
@@ -251,6 +298,12 @@ struct Exposure<'a> {
     existing_terminal: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     change: Option<Change>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attribution: Option<Attribution>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous_location: Option<&'a Location>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gated: Option<bool>,
 }
 
 impl<'a> From<&'a Diagnostic> for Exposure<'a> {
@@ -265,6 +318,9 @@ impl<'a> From<&'a Diagnostic> for Exposure<'a> {
             target: &d.chain[d.chain.len() - 1].function,
             existing_terminal: None,
             change: None,
+            attribution: None,
+            previous_location: None,
+            gated: None,
         }
     }
 }
@@ -295,7 +351,160 @@ fn exposures(check: &Check) -> BTreeMap<Identity<'_>, Exposure<'_>> {
     rows
 }
 
-fn compare<'a>(base: &'a Check, head: &'a Check, fail_on_coverage_loss: bool) -> Diff<'a> {
+fn groups<'a>(rows: &[Exposure<'a>]) -> Vec<Group<'a>> {
+    let mut groups = BTreeMap::new();
+    for row in rows {
+        let change = row.change.expect("classified addition");
+        let attribution = row.attribution.expect("attributed addition");
+        // Use the same transition as the reporter's async boundary. Multiple
+        // public callers and argument slots can expose a single feature.
+        let owner = row
+            .chain
+            .windows(2)
+            .find(|pair| pair[0].is_async && !pair[1].is_async)
+            .map_or(row.entry, |pair| &pair[0]);
+        let group = groups
+            .entry((owner, change, attribution))
+            .or_insert_with(|| Group {
+                owner,
+                change,
+                attribution,
+                paths: 0,
+                entries: BTreeSet::new(),
+                interventions: BTreeSet::new(),
+                terminals: BTreeSet::new(),
+                targets: BTreeSet::new(),
+                chain: row.chain,
+                sample: row.intervention_location,
+                sample_terminal: row.terminal_location,
+                gated: row.gated.expect("classified addition"),
+            });
+        group.entries.insert(row.entry);
+        group.interventions.insert(row.intervention_location);
+        group.terminals.insert(row.terminal_location);
+        group.targets.insert(row.target);
+        group.paths += 1;
+        if (row.chain.len(), row.intervention_location) < (group.chain.len(), group.sample) {
+            group.chain = row.chain;
+            group.sample = row.intervention_location;
+            group.sample_terminal = row.terminal_location;
+        }
+    }
+    groups.into_values().collect()
+}
+
+// Use only direct, uniquely named async calls as evidence of improved
+// resolution. A newly introduced caller of a shared helper is still new.
+fn resolution_candidates(c: &Coverage) -> BTreeSet<(&str, &str)> {
+    let mut result = BTreeSet::new();
+    for (file, origins) in &c.call_origins {
+        let Some(sites) = c.unresolved_sites.get(file) else {
+            continue;
+        };
+        let unresolved = sites.iter().collect::<BTreeSet<_>>();
+        for origin in origins {
+            if origin.expression.is_none()
+                && unresolved.contains(&origin.position)
+                && let Some(key) = origin.callee.as_deref()
+                && valid_fingerprint(key)
+            {
+                result.insert((file.as_str(), key));
+            }
+        }
+    }
+    result
+}
+
+fn origin<'a>(coverage: &'a Coverage, site: &Location) -> Option<&'a Origin> {
+    let sites = coverage.call_origins.get(&site.file)?;
+    let pos = Position {
+        line: site.line,
+        column: site.column,
+    };
+    let i = sites.binary_search_by(|s| s.position.cmp(&pos)).ok()?;
+    sites.get(i)
+}
+
+// Match only additions and removals left over after exact matches. Pairing
+// requires a unique candidate on *both* sides, within the same entry.
+#[derive(Ord, PartialOrd, Eq, PartialEq)]
+enum PairKey<'a> {
+    Terminal(&'a str),
+    Expression(&'a str, &'a str),
+}
+
+fn attribute<'a>(
+    base: &'a Check,
+    head: &'a Check,
+    removed: &[Exposure<'a>],
+    added: &mut [Exposure<'a>],
+    only_new: bool,
+) -> usize {
+    let unknown = resolution_candidates(&base.coverage);
+    let keys = |row: &Exposure<'a>, coverage: &'a Coverage| {
+        let entry = (row.entry.file.as_deref(), row.entry.function.as_str());
+        let terminal = PairKey::Terminal(row.terminal_fingerprint);
+        let expression = origin(coverage, row.terminal_location)
+            .and_then(|o| o.expression.as_deref())
+            .filter(|hash| valid_fingerprint(hash))
+            .map(|hash| PairKey::Expression(row.target, hash));
+        [Some(terminal), expression]
+            .into_iter()
+            .flatten()
+            .map(move |key| (entry, key))
+    };
+    let mut candidates = BTreeMap::new();
+    for row in removed {
+        for key in keys(row, &base.coverage) {
+            candidates
+                .entry(key)
+                .and_modify(|v| *v = None)
+                .or_insert(Some(row.intervention_location));
+        }
+    }
+    let mut counts = BTreeMap::new();
+    for row in added.iter() {
+        for key in keys(row, &head.coverage) {
+            *counts.entry(key).or_insert(0) += 1;
+        }
+    }
+    let mut gated = 0;
+    for row in added {
+        let mut reason = Attribution::NewExposure;
+        for key in keys(row, &head.coverage) {
+            if counts[&key] == 1
+                && let Some(Some(old)) = candidates.get(&key)
+            {
+                reason = match key.1 {
+                    PairKey::Terminal(_) => Attribution::BoundaryChanged,
+                    PairKey::Expression(_, _) => Attribution::PossibleRefactor,
+                };
+                row.previous_location = Some(old);
+                break;
+            }
+        }
+        if reason == Attribution::NewExposure
+            && row.chain.len() == 2
+            && let Some(callee) =
+                origin(&head.coverage, row.terminal_location).and_then(|o| o.callee.as_deref())
+            && unknown.contains(&(row.terminal_location.file.as_str(), callee))
+        {
+            reason = Attribution::NewlyResolved;
+        }
+        let fail = !only_new || reason == Attribution::NewExposure;
+        row.attribution = Some(reason);
+        row.gated = Some(fail);
+        gated += usize::from(fail);
+    }
+    gated
+}
+
+fn compare<'a>(
+    base: &'a Check,
+    head: &'a Check,
+    fail_on_coverage_loss: bool,
+    only_new: bool,
+) -> Diff<'a> {
     let mut previous = exposures(base);
     // Compare against all base paths, including those matched to another
     // caller earlier in this loop. One boundary can have many callers.
@@ -325,13 +534,24 @@ fn compare<'a>(base: &'a Check, head: &'a Check, fail_on_coverage_loss: bool) ->
         }
     }
     let coverage_losses = losses(base, head);
-    let fail = !new_exposures.is_empty() || (fail_on_coverage_loss && !coverage_losses.is_empty());
+    let no_longer_observed = previous.into_values().collect::<Vec<_>>();
+    let gated_exposures = attribute(
+        base,
+        head,
+        &no_longer_observed,
+        &mut new_exposures,
+        only_new,
+    );
+    let fail = gated_exposures != 0 || (fail_on_coverage_loss && !coverage_losses.is_empty());
     Diff {
         version: "1.0",
         unchanged: head.diagnostics.len() - new_exposures.len(),
         exit_code: i32::from(fail),
+        groups: groups(&new_exposures),
+        only_new,
+        gated_exposures,
         new_exposures,
-        no_longer_observed: previous.into_values().collect(),
+        no_longer_observed,
         coverage_losses,
         fail_on_coverage_loss,
     }
@@ -435,48 +655,67 @@ impl Diff<'_> {
             self.unchanged,
             self.no_longer_observed.len()
         )?;
-        // Only collapse the text view. Preserve all locations and paths in
-        // JSON, and keep distinct kinds of change visible at the same site.
-        let mut groups = BTreeMap::new();
-        for row in &self.new_exposures {
-            let key = (
-                row.entry,
-                row.terminal_location,
-                row.terminal_fingerprint,
-                row.change.expect("classified addition"),
-            );
-            let (sample, paths) = groups.entry(key).or_insert((row, 0));
-            *paths += 1;
-            if (row.chain.len(), row.intervention_location)
-                < (sample.chain.len(), sample.intervention_location)
-            {
-                *sample = row;
-            }
+        if self.only_new {
+            writeln!(
+                out,
+                "{} counted by --only-new",
+                count(self.gated_exposures, "exposure")
+            )?;
         }
-        for ((entry, terminal, _, change), (row, paths)) in groups {
-            let site = row.intervention_location;
-            let status = match change {
+        for group in &self.groups {
+            let entry = &group.chain[0];
+            let site = group.sample;
+            let terminal = group.sample_terminal;
+            let status = match group.change {
                 Change::Entry => "new caller at an existing boundary, existing blocking site",
                 Change::Intervention => "new async boundary, existing blocking site",
                 Change::Terminal => "new blocking site",
             };
+            let target = &group.chain.last().expect("validated chain").function;
             writeln!(
                 out,
                 "  + {}:{}  {} -> {} ({status} {}:{}:{})",
                 entry.file.as_deref().expect("validated entry"),
                 entry.line.expect("validated entry"),
                 entry.function,
-                row.target,
+                target,
                 terminal.file,
                 terminal.line,
                 terminal.column
             )?;
-            let chain = row
+            let cause = match group.attribution {
+                Attribution::NewExposure => "new exposure",
+                Attribution::BoundaryChanged => "same caller and blocking site, boundary changed",
+                Attribution::PossibleRefactor => "possible refactor, matching call expression",
+                Attribution::NewlyResolved => "newly resolved, same callee previously unresolved",
+            };
+            writeln!(
+                out,
+                "    {} · {cause}{} · {}, {}, {}",
+                group.owner.function,
+                if group.gated { "" } else { " (advisory)" },
+                count(group.entries.len(), "caller"),
+                count(group.interventions.len(), "boundary call"),
+                count(group.terminals.len(), "site")
+            )?;
+            if group.targets.len() > 1 {
+                writeln!(
+                    out,
+                    "    Operations: {}",
+                    group.targets.iter().copied().collect::<Vec<_>>().join(", ")
+                )?;
+            }
+            let chain = group
                 .chain
                 .iter()
                 .map(|link| link.function.as_str())
                 .collect::<Vec<_>>();
-            writeln!(out, "    {} · {}", count(paths, "path"), chain.join(" -> "))?;
+            writeln!(
+                out,
+                "    {} · {}",
+                count(group.paths, "path"),
+                chain.join(" -> ")
+            )?;
             writeln!(
                 out,
                 "    Async boundary at {}:{}:{}",

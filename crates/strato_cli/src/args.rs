@@ -74,6 +74,9 @@ pub(crate) enum Command {
     Starvation {
         #[command(flatten)]
         project: Project,
+        /// Report and apply finding policy only to high-priority loops.
+        #[arg(long)]
+        high_only: bool,
         /// Loop report format.
         #[arg(long, value_enum, default_value = "text")]
         output: ImpactFormat,
@@ -83,9 +86,12 @@ pub(crate) enum Command {
         /// Milliseconds added per supported call, e.g. 5 or 5ms (maximum 1000).
         #[arg(long, value_parser = milliseconds, value_name = "MS")]
         filesystem_delay: f64,
-        /// Exit 1 when the worst observed timer delay exceeds this many milliseconds.
+        /// Maximum lag in ms. In paired mode, fail on a new budget crossing.
         #[arg(long, value_parser = milliseconds, value_name = "MS")]
         max_lag_ms: Option<f64>,
+        /// Run the trusted command three times (warm-up, control, injected).
+        #[arg(long)]
+        paired: bool,
         /// Path for the recording. Replaces the file on success.
         #[arg(long, default_value = "strato-stress.json")]
         output: PathBuf,
@@ -119,6 +125,9 @@ pub(crate) enum Command {
         /// JSON from strato check . --all-paths --output json.
         #[arg(long)]
         check: Option<PathBuf>,
+        /// Exit 1 for observed calls in analyzed files with no matching static site.
+        #[arg(long, requires = "check")]
+        fail_on_unmatched: bool,
         /// Observation report format.
         #[arg(long, value_enum, default_value = "text")]
         output: ImpactFormat,
@@ -140,6 +149,9 @@ pub(crate) enum Command {
         /// Exit 1 for a coverage loss even if no new exposure was observed.
         #[arg(long)]
         fail_on_coverage_loss: bool,
+        /// Gate new exposures while keeping likely refactors and resolution changes advisory.
+        #[arg(long)]
+        only_new: bool,
         /// Comparison format.
         #[arg(long, value_enum, default_value = "text")]
         output: ImpactFormat,

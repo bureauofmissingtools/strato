@@ -5,11 +5,11 @@ use crate::{
     args::{ImpactFormat, Project},
     output::text::count,
 };
-use strato_core::starvation::{Report, analyze};
+use strato_core::starvation::{Priority, Report, analyze_filtered};
 
-pub(crate) fn run(project: Project, output: ImpactFormat) -> i32 {
+pub(crate) fn run(project: Project, output: ImpactFormat, high_only: bool) -> i32 {
     let (paths, options) = project.into_analysis();
-    let report = match analyze(&paths, &options) {
+    let report = match analyze_filtered(&paths, &options, high_only) {
         Ok(report) => report,
         Err(error) => return crate::handle_error(error),
     };
@@ -29,7 +29,19 @@ fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
         "Experimental starvation analysis    {}",
         count(c.findings, "potential stall")
     )?;
+    if report.filtered != 0 {
+        writeln!(
+            out,
+            "{} omitted by --high-only",
+            count(report.filtered, "lower-priority loop")
+        )?;
+    }
     for d in &report.diagnostics {
+        let priority = match d.priority {
+            Priority::High => "high",
+            Priority::Medium => "medium",
+            Priority::Low => "low",
+        };
         let reason = match d.iterations {
             Some(n) => format!("Range of {n} iterations"),
             None if d.kind == "busy_loop" => "Unconditional while loop".into(),
@@ -37,7 +49,7 @@ fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
         };
         writeln!(
             out,
-            "\n{}:{}:{}  {}  {reason} without a known suspension point",
+            "\n{}:{}:{}  {}  [{priority}] {reason} without a known suspension point",
             d.file, d.line, d.column, d.code
         )?;
         let route = d
@@ -47,6 +59,12 @@ fn render(out: &mut impl Write, report: &Report) -> io::Result<()> {
             .collect::<Vec<_>>()
             .join(" -> ");
         writeln!(out, "  {route}")?;
+        for evidence in &d.evidence {
+            writeln!(out, "  {evidence}")?;
+        }
+        for name in &d.file_operations {
+            writeln!(out, "  Can reach {name}.")?;
+        }
         for name in &d.repeated_calls {
             writeln!(out, "  Repeated call to {name}.")?;
         }

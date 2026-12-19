@@ -21,14 +21,19 @@ fn main() {
 
 fn run(cli: Cli) -> i32 {
     match cli.command {
-        Command::Starvation { project, output } => starvation::run(project, output),
+        Command::Starvation {
+            project,
+            output,
+            high_only,
+        } => starvation::run(project, output, high_only),
         Command::Stress {
             output,
             root,
             filesystem_delay,
             max_lag_ms,
+            paired,
             command,
-        } => runtime::stress(output, root, filesystem_delay, max_lag_ms, command),
+        } => runtime::stress(output, root, filesystem_delay, max_lag_ms, paired, command),
         Command::Record {
             output,
             root,
@@ -39,14 +44,16 @@ fn run(cli: Cli) -> i32 {
             file,
             check,
             output,
-        } => runtime::report(file, check, output),
+            fail_on_unmatched,
+        } => runtime::report(file, check, output, fail_on_unmatched),
         Command::Doctor { project, output } => doctor::run(project, output),
         Command::Diff {
             base,
             head,
             output,
             fail_on_coverage_loss,
-        } => diff::run(&base, &head, output, fail_on_coverage_loss),
+            only_new,
+        } => diff::run(&base, &head, output, fail_on_coverage_loss, only_new),
         Command::Overrides {
             distribution,
             profile,
@@ -63,15 +70,7 @@ fn run(cli: Cli) -> i32 {
             fixes,
             limit,
             output,
-        } => {
-            let (paths, options) = project.into_analysis();
-            match strato_core::analyze_impact(&paths, &options, &fixes) {
-                Ok(impact) => write_output(impact.exit_code, |out| {
-                    output::impact::render(out, &impact, output, limit.get())
-                }),
-                Err(error) => handle_error(error),
-            }
-        }
+        } => run_impact(project, &fixes, limit.get(), output),
         Command::Check {
             project,
             output,
@@ -117,6 +116,21 @@ fn run(cli: Cli) -> i32 {
                 Err(error) => handle_error(error),
             }
         }
+    }
+}
+
+fn run_impact(
+    project: args::Project,
+    fixes: &[String],
+    limit: usize,
+    output: args::ImpactFormat,
+) -> i32 {
+    let (paths, options) = project.into_analysis();
+    match strato_core::analyze_impact(&paths, &options, fixes) {
+        Ok(impact) => write_output(impact.exit_code, |out| {
+            output::impact::render(out, &impact, output, limit)
+        }),
+        Err(error) => handle_error(error),
     }
 }
 

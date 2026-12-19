@@ -41,6 +41,8 @@ The [development build](./installation.md#unstable) adds `entry` (the example's 
 
 A warning has `kind`, `message` and an optional `file`. Kinds are `syntax`, `adapter`, `import`, `coverage`, `configuration`, `general` and `library_override`. The last kind counts toward `warning_count` and appears in SARIF notifications, but never trips the warning gate.
 
+Expanded check reports may include `coverage.call_origins` for [comparing revisions](./ci.md#read-a-comparison). The entries contain source positions and optional hashes for a call expression or a callee within its enclosing function. These hints are optional, can change as code moves and do not establish that two calls behave identically.
+
 When versioned libraries are detected, `coverage.library_overrides` maps each distribution name to `revision`, `versions`, `platform` and `status` (`matched`, `unsupported`, `ambiguous` or `invalid_metadata`). A match describes the selected [library rules](./library-overrides.md) before project settings.
 
 - `python_version` and `source_roots` describe the analysis environment. `property_dispatch` appears only for active rules.
