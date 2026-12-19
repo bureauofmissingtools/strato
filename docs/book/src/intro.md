@@ -6,27 +6,37 @@ Strato finds blocking work that an asyncio coroutine reaches through synchronous
 
 ## Quickstart with uvx
 
-[Install uv](https://docs.astral.sh/uv/getting-started/installation/) and run this command from your Python project root. It checks your project without cloning Strato, compiling Rust or adding a project dependency.
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/) and run this from your Python project root.
 
 ```bash
-uvx --isolated --refresh --no-index --find-links https://github.com/tasercake/strato/releases/latest/download/wheels.html --from strato-cli strato check .
+uvx strato check .
 ```
 
-Each push to `main` that passes CI publishes [a GitHub release](https://github.com/tasercake/strato/releases/latest). The command refreshes the release index and chooses a compatible `strato_cli` wheel in isolation. Prebuilt wheels cover Linux x86-64 (glibc 2.28+), macOS 11+ on Apple silicon and Windows x86-64.
+`uvx` gets Strato from PyPI and runs it in isolation. No checkout, Rust toolchain or project dependency is required. Wheels cover Linux x86-64 (glibc 2.28+), macOS 11+ on Apple silicon and Windows x86-64. If the package is unavailable on PyPI, use the [GitHub release](#github-release).
 
-For a first run, [try a small example](./problem-statement-motivation.md) or [interpret a clean report](./known-limitations-scope-boundaries.md). In later examples, replace `check .` at the end of the command with the arguments after `strato`.
+[Try a small example](./problem-statement-motivation.md) or [interpret a clean report](./known-limitations-scope-boundaries.md). In later examples, use `uvx strato` wherever you see `strato`.
 
-**Pin a release for CI.** Copy its tag from [GitHub Releases](https://github.com/tasercake/strato/releases). Replace `releases/latest/download/wheels.html` with `releases/download/<tag>/wheels.html`. Several builds can share one package version. The tag identifies the workflow run and commit.
+Use `uvx strato@latest check .` to refresh a cached tool. For CI, pin a tested version such as `uvx strato@0.1.0 check .`.
 
 ### Unstable
 
 To run the latest commit on [`main`](https://github.com/tasercake/strato/commits/main/), including changes still going through CI, use the Git source directly. Install Git, rustup and a native linker first.
 
 ```bash
-uvx --refresh --from "git+https://github.com/tasercake/strato.git@main#subdirectory=crates/strato_cli" strato check .
+uvx --refresh --from "git+https://github.com/tasercake/strato.git@main" strato check .
 ```
 
 `--refresh` checks the branch for updates. `uvx` fetches the repository and its Ruff submodule, then builds the native CLI from `crates/strato_cli`. The first build can take several minutes. To reproduce a specific commit, replace `@main` with `@` followed by its full SHA.
+
+### GitHub release
+
+Every successful push to `main` produces [tested wheels on GitHub](https://github.com/tasercake/strato/releases/latest). This can be newer than the latest PyPI version. To run that build without compiling locally, use the release index.
+
+```bash
+uvx --isolated --refresh --no-index --find-links https://github.com/tasercake/strato/releases/latest/download/wheels.html strato check .
+```
+
+To reproduce a specific GitHub build, replace `releases/latest/download` with `releases/download/<tag>`. Use a [release tag](https://github.com/tasercake/strato/releases) that includes the bundled CLI.
 
 ## Build from source
 
@@ -58,23 +68,21 @@ Expect **exit 0**. This fixture passes the blocking function to `asyncio.to_thre
 
 ## Python installation
 
-The pure Python `strato` wheel provides type information and identity decorators on Python 3.7+. To install both the decorators and CLI in an active virtual environment from the same release, run the following command. Omit `[cli]` for the decorators alone.
+A single `strato` wheel includes the native CLI, decorators and typing marker. To import the decorators in your application, install it in the application's Python environment. The package supports Python 3.7+ on the platforms above.
 
 ```bash
-uv pip install --no-index --find-links https://github.com/tasercake/strato/releases/latest/download/wheels.html "strato[cli]"
-```
-
-To build both wheels locally instead, initialize the submodule as above. Use a current build interpreter such as Python 3.12. The native wheel targets the build platform.
-
-```bash
-python -m pip install 'maturin>=1.9,<2'
-python -m pip wheel --no-deps . -w dist
-(cd crates/strato_cli && maturin build --release --locked --out ../../dist)
-python -m pip install --no-index --find-links dist 'strato[cli]'
+python -m pip install strato
 strato --version
 ```
 
-The extra pins a matching `strato-cli` version. For reproducible builds, use the same Strato revision and project dependencies in development and [CI](./ci.md).
+For a local wheel, initialize the submodule as above. Use a current build interpreter such as Python 3.12. From the repository root, run the following commands in a fresh virtual environment.
+
+```bash
+python -m pip install 'maturin>=1.9,<2'
+maturin build --release --locked --out dist
+python -m pip install --no-index --find-links dist strato
+strato --version
+```
 
 ## Check your project
 

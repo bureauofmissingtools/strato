@@ -24,7 +24,7 @@ Preserve the command's status. A failed policy can still produce a usable report
 
 ## GitHub Actions
 
-The [working scan job](https://github.com/tasercake/strato/blob/main/.github/workflows/ci.yml#L100) downloads wheels built earlier in the workflow, installs them, checks a directory and uploads SARIF. It grants `contents: read`, `actions: read` and `security-events: write` on pushes to main.
+The [working scan job](https://github.com/tasercake/strato/blob/main/.github/workflows/ci.yml#L93) downloads the tested Linux wheel, installs it, checks a directory and uploads SARIF. It grants `contents: read`, `actions: read` and `security-events: write` on pushes to main.
 
 The [composite Action](https://github.com/tasercake/strato/blob/main/action.yml) expects `strato` on PATH. Pin the Action and binary together. It accepts `path` and `strict`, uses `--all-paths` and returns `exit-code` and, when available, `sarif`. Run the upload even on a policy rejection if the SARIF output exists. The scan step preserves failure status.
 
