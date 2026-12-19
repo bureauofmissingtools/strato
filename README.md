@@ -30,7 +30,7 @@ To try the example above, save it as `main.py` in an empty directory and run the
 
 ### Unstable
 
-To try the latest commit on `main` while release checks are still running, use the command below. It fetches the source and builds the CLI locally. Install Git, rustup and a native linker first.
+To try the latest commit on `main` before the next release, use the command below. It fetches the source and builds the CLI locally. Install Git, rustup and a native linker first.
 
 ```bash
 uvx --refresh --from "git+https://github.com/tasercake/strato.git@main" strato check .

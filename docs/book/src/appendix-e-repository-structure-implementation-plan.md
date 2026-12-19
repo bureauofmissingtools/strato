@@ -32,7 +32,15 @@ For performance work, [measure the release binary](./validation.md).
 
 [Build and install the wheel](./installation.md#python-installation) in a clean environment. Run `python scripts/wheel_smoke.py` and, with uv installed, `python scripts/wheel_smoke.py --uvx`. The second command resolves the wheel from `dist` with public indexes disabled.
 
-A successful push to `main` publishes a GitHub release containing the tested Linux, macOS and Windows wheels and a hash-checked index. Release assembly checks that all three binaries report identical library catalogs and attaches `overrides.json`. [Publish to PyPI](https://github.com/tasercake/strato/actions/workflows/publish.yml) uses those same wheels and the `pypi` environment. PyPI receives each package version once. To ship a new version, bump `workspace.package.version` in `Cargo.toml` and refresh `Cargo.lock` and `uv.lock`. Use a three-part version such as `0.1.1`.
+Pushes to `main` run checks and upload SARIF. To ship a version, [create a GitHub release](https://github.com/tasercake/strato/releases/new).
+
+1. Target a commit on `main`. Create a unique descriptive tag such as `release-2027-01` for automatic versioning. To choose an exact version, use a newer three-part tag such as `v0.2.0`. Use an explicit tag for a major release.
+2. Leave the title and notes blank to generate both, or supply either one yourself. Click **Publish release**. Saving a draft, publishing a prerelease or pushing a tag alone skips distribution.
+3. Watch [Release](https://github.com/tasercake/strato/actions/workflows/release.yml) build and test the tagged commit. The workflow stamps the version into the build checkouts and fills a blank title with `Strato vX.Y.Z`. The Git tag and source manifests stay unchanged.
+
+A small Qwen model runs locally on the Actions runner without an API key. It uses merged PR titles and commit subjects since the previous stable release to suggest a minor bump for new functionality or a patch for fixes and maintenance. The starting version is the newer of the PyPI version and the previous release’s wheels. The model summarizes up to 40 changes. If inference fails, the workflow uses the original titles and defaults to a patch. Generated notes link to the changes and the full comparison. Review them on GitHub and edit as needed.
+
+After the checks pass, the workflow attaches Linux, macOS and Windows wheels, a hash-checked index and `overrides.json`. All three binaries must report identical library catalogs. [Publish to PyPI](https://github.com/tasercake/strato/actions/workflows/publish.yml) uses those same wheels and the `pypi` environment. Each PyPI version can be published once.
 
 If an upload is interrupted, retry the original publishing run to keep the artifacts identical. If a released build is broken, pin a known working version, yank the affected release on PyPI and publish a new patch version.
 
