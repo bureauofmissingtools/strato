@@ -1,0 +1,13 @@
+@font-face {
+  font-family: "IA Writer Quattro S";
+  font-style: normal;
+  font-weight: 400;
+  src: url('../fonts/iAWriterQuattroS-Regular-c8d49e11.woff2') format("woff2");
+}
+
+@font-face {
+  font-family: "Lora";
+  src: url('../fonts/Lora-4eda5521.var.woff2') format("woff2-variations");
+  font-weight: 100 900;
+  font-style: normal;
+}
