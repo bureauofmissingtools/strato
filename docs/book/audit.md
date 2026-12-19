@@ -16,17 +16,28 @@ If uvx is unavailable, use an installed `strato` with the same arguments. If nei
 
 Read the JSON even on exit 1. It can indicate findings or a coverage policy failure. For [exits 2 or 3](https://strato.penukonda.me/supporting-systems.html#exit-codes), explain what prevented analysis. Keep failed scans separate from clean ones.
 
-## Prioritize fixes
+## Check the evidence
 
-Trace each finding from its async entry point to the blocking operation in the source. Group paths that share a fix. Prioritize repeated work in request handlers, loops, or shared helpers over one-time startup work and test code. Use evidence from the repository to explain how often a path might run. Call counts and reachability alone cannot establish latency or speedup.
+Group paths that share a fix. Trace representative chains from the async entry point to the blocking operation. Check whether the actual arguments, branch conditions, and execution context allow the call to run on the event loop. A test can reach a library function without showing that it runs on a production request. Distinguish repeated work from startup, tests, and examples. Path counts cannot establish frequency or latency.
 
 ## Report in chat
 
-Lead with up to three changes worth making first, in priority order. For each, give the following details.
+Start with a compact Markdown table of raw Strato findings, before any recommendations. Use these columns.
+
+| Blocking operation and example location | Reported paths | Distinct sites | Where paths start |
+|---|---:|---:|---|
+
+Group related blocking operations together. Count each diagnostic once, including conditional and unlikely paths. Count distinct sites by project and `terminal_location` file, line, and column. Use the first frame of `chain` to distinguish tests, examples, and library or application code. Combine small groups into an “Other” row if needed. Include a total row and reconcile paths with `coverage.findings`. For a clean scan, show zero counts. Mark failed scans as unavailable.
+
+Below the table, summarize scope, warnings, skipped files, and unresolved calls in one line. Flag misleading counts or unreachable branches.
+
+Recommend up to three changes tied to reported blocking sites, starting with the strongest evidence of a recurring stall and a low-risk fix. If none qualify, say so. Label any additional caller you traced manually. Put closely related issues found only through source review in a separate, optional note. Omit unrelated performance tips.
+
+For each recommendation, give the following details.
 
 - Cite the repository-relative `file:line`, Strato code, and a short call chain.
 - Explain which tasks may stall and why this fix ranks highly.
 - Suggest the smallest safe change and name any important tradeoff. Prefer an async API where available. Check thread safety before recommending `asyncio.to_thread` for blocking I/O.
 - Suggest a way to verify the improvement, such as comparing event-loop lag under the same workload. Leave the change and measurement to the user.
 
-End with the scope, finding count, and any warnings, skipped files, or unresolved calls that limit confidence. If there are no actionable findings, say so and explain [what a clean run covers](https://strato.penukonda.me/known-limitations-scope-boundaries.html).
+If the scan is clean, explain [what a clean run covers](https://strato.penukonda.me/known-limitations-scope-boundaries.html).
