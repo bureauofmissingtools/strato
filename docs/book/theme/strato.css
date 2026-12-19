@@ -40,6 +40,16 @@ body {
     text-underline-offset: 0.18em;
 }
 .content main pre { line-height: 1.5; }
+/* Make the quickstart easy to copy on touchscreens. */
+.content main #quickstart-with-uvx pre > .buttons {
+    visibility: visible;
+    opacity: 1;
+}
+.content main #quickstart-with-uvx pre code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding-right: 3.5em;
+}
 .content main table {
     width: 100%;
     text-align: left;

@@ -62,6 +62,11 @@ def check_pages(page, origin):
 def check_navigation(page, origin, width):
     page.set_viewport_size({"width": width, "height": 840})
     page.goto(origin + "index.html")
+    example = BOOK.parents[1] / "tests/fixtures/a02_transitive_blocking/main.py"
+    assert page.locator("main code.language-python").text_content() == example.read_text()
+    prompt = page.locator("main pre:has(code.language-text)")
+    assert prompt.locator(".clip-button").is_visible()
+    assert prompt.locator("code").evaluate("e => e.scrollWidth <= e.clientWidth"), width
     page.keyboard.press("Control+k")
     search = page.locator("#mdbook-searchbar")
     search.press_sequentially("baseline")

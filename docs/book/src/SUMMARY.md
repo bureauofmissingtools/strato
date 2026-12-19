@@ -2,9 +2,10 @@
 
 # Getting started
 
-- [Run Strato](intro.md)
+- [Strato](intro.md)
 - [Find and fix a blocking call](problem-statement-motivation.md)
 - [What a clean run means](known-limitations-scope-boundaries.md)
+- [Installation options](installation.md)
 
 ---
 

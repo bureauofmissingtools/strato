@@ -1,6 +1,6 @@
 # Annotations and stubs
 
-Use a [project rule](./appendix-d-configuration-schema.md#blocking-rules) for a library you cannot edit. For a function you own, a decorator keeps the decision next to its definition. Install the [Python package](./intro.md#python-installation) before importing `strato` in your application.
+Use a [project rule](./appendix-d-configuration-schema.md#blocking-rules) for a library you cannot edit. For a function you own, a decorator keeps the decision next to its definition. Install the [Python package](./installation.md#python-installation) before importing `strato` in your application.
 
 ## Annotations API
 

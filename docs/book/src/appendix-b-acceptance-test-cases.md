@@ -1,6 +1,6 @@
 # Acceptance fixtures
 
-Each row links to the actual inputs, `pyproject.toml`, `fixture.toml` and `expected.json`. To replay a case from the repository root, use the [installed CLI](./intro.md) and the fixture's `[run].args` from its directory. For example, A2 deliberately exits 1.
+Each row links to the actual inputs, `pyproject.toml`, `fixture.toml` and `expected.json`. To replay a case from the repository root, use the [installed CLI](./installation.md) and the fixture's `[run].args` from its directory. For example, A2 deliberately exits 1.
 
 ```bash
 (cd tests/fixtures/a02_transitive_blocking && strato check . --output json)

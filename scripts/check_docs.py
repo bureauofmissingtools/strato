@@ -109,10 +109,13 @@ def check(binary, root):
         "fixtures.md": fixture_index(),
         "impact.txt": check_impact(binary, root),
     }
-    quickstart = blocks(ROOT / "README.md", "bash")
-    assert len(quickstart) == 2 and quickstart == blocks("intro.md", "bash")[:2], (
+    (quickstart,) = blocks("intro.md", "bash")
+    unstable = blocks("installation.md", "bash")[0]
+    assert blocks(ROOT / "README.md", "bash") == [quickstart, unstable], (
         "Keep the release and unstable commands in sync with the manual"
     )
+    (prompt,) = blocks("intro.md", "text")
+    assert len(prompt.splitlines()) == 1 and quickstart.strip() in prompt
     (readme,) = blocks(ROOT / "README.md")
     a2 = fixture(2)
     assert readme == (a2 / "main.py").read_text()
