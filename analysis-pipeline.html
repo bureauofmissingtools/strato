@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-b2110d01.js";
+            window.path_to_searchindex_js = "searchindex-93cecfa1.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-64a5fe0a.js"></script>
+        <script src="toc-3d0c383d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -191,7 +191,7 @@
 <p>For examples of how argument values and startup dependencies affect individual paths, see <a href="./call-graph-type-resolution.html#guards-on-helper-arguments">guards on helper arguments</a> and <a href="./blocking-propagation.html#first-and-repeated-imports">first and repeated imports</a>.</p>
 <h2 id="graph-and-reporting"><a class="header" href="#graph-and-reporting">Graph and reporting</a></h2>
 <ol start="4">
-<li><strong>Build.</strong> Release the facade. Register definitions by source identity, bind matching stubs and add <a href="./call-graph-type-resolution.html">call edges</a>. Preserve ordinary setup when protecting a wrapper’s callback.</li>
+<li><strong>Build.</strong> Enroll <a href="./conditional-blocking.html#installed-libraries">installed dependencies</a> selected by resolved calls and finalize dispatch before releasing the facade. Register definitions by source identity, bind matching stubs and add <a href="./call-graph-type-resolution.html">call edges</a>. Preserve ordinary setup when protecting a wrapper’s callback.</li>
 <li><strong>Annotate.</strong> This logical phase happens during graph construction. Apply <a href="./blocking-function-database-annotations.html#override-precedence">annotation precedence</a> and match aliases against the effective database. Materialize external blocking roots on demand.</li>
 <li><strong>Propagate.</strong> Compute <a href="./blocking-propagation.html">blocking reachability</a> on the transmitting graph.</li>
 <li><strong>Report.</strong> Trace explanations that touch the selection. Apply waivers and baseline matching before display grouping. Evaluate the policy with the full finding count and <a href="./appendix-c-output-format-specifications.html#warnings-and-coverage">coverage</a>. See how configuration, I/O and unusable input failures map to <a href="./supporting-systems.html#exit-codes">exit codes</a>.</li>

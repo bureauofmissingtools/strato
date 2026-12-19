@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-b2110d01.js";
+            window.path_to_searchindex_js = "searchindex-93cecfa1.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-64a5fe0a.js"></script>
+        <script src="toc-3d0c383d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -226,7 +226,7 @@ sort edges and remove duplicates
 <h3 id="resolving-aliases"><a class="header" href="#resolving-aliases">Resolving aliases</a></h3>
 <p>Aliases include public spellings and available implementation names. For example, <code>requests.get</code> can resolve through <code>requests.api.get</code>. Recognition of a method such as <code>Session.get</code> depends on the receiver. An arbitrary method named <code>get</code> carries no network classification.</p>
 <h3 id="unmodeled-libraries"><a class="header" href="#unmodeled-libraries">Unmodeled libraries</a></h3>
-<p>Strato analyzes selected project bodies. For an external function with no known blocking effect, it has no blocking path to propagate. Use a stub, a configured entry or a module prefix to add knowledge about that library.</p>
+<p>Strato can follow <a href="./conditional-blocking.html#installed-libraries">resolved installed implementations</a>. If there is no readable implementation or known blocking effect, there is no blocking path to propagate. Use a stub, a configured entry or a module prefix to add knowledge about that library.</p>
 <h2 id="properties-and-dunder-methods"><a class="header" href="#properties-and-dunder-methods">Properties and dunder methods</a></h2>
 <h3 id="property-detection"><a class="header" href="#property-detection">Property detection</a></h3>
 <p>Descriptor access selects a getter, setter or deleter according to the AST context. Reading a property on a class returns the descriptor. An instance read may invoke a resolved <code>@property</code> or <code>functools.cached_property</code> getter. Strato cannot determine whether an instance cache is already populated at runtime.</p>

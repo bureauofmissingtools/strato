@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-b2110d01.js";
+            window.path_to_searchindex_js = "searchindex-93cecfa1.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-64a5fe0a.js"></script>
+        <script src="toc-3d0c383d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -220,7 +220,7 @@ async def log_status(obj):
 <li><strong>Runtime-only behavior.</strong> <a href="./runtime.html">Record a trusted asyncio workload</a> to look for supported calls on the event loop. Imports through hooks, monkey patches, generated classes, opaque decorators, unfamiliar generator consumers and callbacks escaping simple forwarders can hide work.</li>
 </ul>
 <h2 id="scope"><a class="header" href="#scope">Scope</a></h2>
-<p>Strato follows first-party code across packages within a project. It uses resolved names, stubs and configured rules for external dependencies. Analyze independent projects with their own settings. Built-in executor handling targets asyncio. Trio, AnyIO and Curio scheduling semantics are outside this scope.</p>
+<p>Strato follows first-party code across packages within a project. For dependencies it can follow <a href="./conditional-blocking.html#installed-libraries">installed Python implementations</a> and use resolved names, stubs and configured rules. Analyze independent projects with their own settings. Built-in executor handling targets asyncio. Trio, AnyIO and Curio scheduling semantics are outside this scope.</p>
 <p>A reported path indicates a potentially blocking operation. Runtime guards, cached values and resource state can affect whether it runs. <a href="./appendix-e-repository-structure-implementation-plan.html#report-a-problem">Report a missed call or false positive</a>.</p>
 
                     </main>

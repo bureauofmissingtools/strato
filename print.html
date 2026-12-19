@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-b2110d01.js";
+            window.path_to_searchindex_js = "searchindex-93cecfa1.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-64a5fe0a.js"></script>
+        <script src="toc-3d0c383d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -325,7 +325,7 @@ async def log_status(obj):
 <li><strong>Runtime-only behavior.</strong> <a href="#measure-an-asyncio-workload">Record a trusted asyncio workload</a> to look for supported calls on the event loop. Imports through hooks, monkey patches, generated classes, opaque decorators, unfamiliar generator consumers and callbacks escaping simple forwarders can hide work.</li>
 </ul>
 <h2 id="scope"><a class="header" href="#scope">Scope</a></h2>
-<p>Strato follows first-party code across packages within a project. It uses resolved names, stubs and configured rules for external dependencies. Analyze independent projects with their own settings. Built-in executor handling targets asyncio. Trio, AnyIO and Curio scheduling semantics are outside this scope.</p>
+<p>Strato follows first-party code across packages within a project. For dependencies it can follow <a href="#installed-libraries">installed Python implementations</a> and use resolved names, stubs and configured rules. Analyze independent projects with their own settings. Built-in executor handling targets asyncio. Trio, AnyIO and Curio scheduling semantics are outside this scope.</p>
 <p>A reported path indicates a potentially blocking operation. Runtime guards, cached values and resource state can affect whether it runs. <a href="#report-a-problem">Report a missed call or false positive</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="installation-options"><a class="header" href="#installation-options">Installation options</a></h1>
@@ -783,13 +783,17 @@ exclude = ["generated/**"]
 <p>Directory for those artifacts.</p>
 <h2 id="blocking-rules"><a class="header" href="#blocking-rules">Blocking rules</a></h2>
 <p>Put these keys in <code>[tool.strato.blocking]</code>.</p>
-<p><strong><code>add</code></strong> (<code>list[object]</code>, default <code>[]</code>)</p>
-<p>Custom blocking functions with <code>name</code>, <code>help</code> and <code>category</code> fields.</p>
+<p><strong><code>add</code></strong> (list, default <code>[]</code>)</p>
+<p>Supply qualified name strings or tables with <code>name</code>, <code>help</code> and <code>category</code>.</p>
+<p><strong><code>rules</code></strong> (list of tables, default <code>[]</code>)</p>
+<p>Declare a qualified <code>name</code> with optional <code>unless</code>, <code>reason</code>, <code>help</code> and <code>category</code>. See <a href="#project-rules">conditional rules</a>.</p>
+<p><strong><code>library_files</code></strong> (list of paths, default <code>[]</code>)</p>
+<p>Select <a href="#optional-library-metadata">version-specific rule files</a> relative to the project configuration.</p>
 <p><strong><code>remove</code></strong> (<code>list[str]</code>, default <code>[]</code>)</p>
 <p>Remove built-in entries by qualified name. <a href="#library-overrides">Version-specific rules</a> can be removed even when the matching version is absent.</p>
 <p><strong><code>blocking_modules</code></strong> (<code>list[str]</code>, default <code>[]</code>)</p>
 <p>Mark all resolved call targets under these module prefixes as blocking using module-boundary prefix matching.</p>
-<p>Each <code>add</code> entry requires a fully qualified <code>name</code>, a remediation suggestion in <code>help</code> and a <code>category</code> selected from <code>sleep</code>, <code>network-io</code>, <code>file-io</code>, <code>subprocess</code>, <code>database-io</code>, <code>user-input</code> or <code>other</code>. Custom entries can explicitly target local functions. Built-in rules apply to external library symbols.</p>
+<p>Each table in <code>add</code> requires a fully qualified <code>name</code>, a remediation suggestion in <code>help</code> and a <code>category</code> selected from <code>sleep</code>, <code>network-io</code>, <code>file-io</code>, <code>subprocess</code>, <code>database-io</code>, <code>user-input</code> or <code>other</code>. Custom entries can explicitly target local functions. Built-in rules apply to external library symbols.</p>
 <p>Use the <a href="#blocking-functions">public name</a> to remove a built-in. A prefix such as <code>legacy</code> covers <code>legacy.db</code> but leaves <code>legacy_extra</code> alone. See <a href="#rule-controls">the add and remove controls</a>.</p>
 <h2 id="executor-wrappers"><a class="header" href="#executor-wrappers">Executor wrappers</a></h2>
 <p>Under <code>[tool.strato.executor-wrappers]</code>, each key names a qualified function. Select a zero-based positional index or a keyword string with <code>callable_param</code>. Duplicate keys are invalid TOML. A wrapper’s <code>@unblocker</code> takes precedence. <a href="#configure-a-wrapper">Test a complete wrapper project</a>.</p>
@@ -851,6 +855,69 @@ blocking_modules = [
 "myproject.async_helpers.run_blocking" = { callable_param = "func" }
 </code></pre>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="conditional-blocking"><a class="header" href="#conditional-blocking">Conditional blocking</a></h1>
+<p>A blocking operation may wait synchronously for I/O, a resource, another actor or time to pass. A helper inherits that possibility on the paths that reach the operation. Strato reports those paths from asyncio entry points. A high-confidence finding means the call permits waiting, even if a particular invocation returns quickly.</p>
+<h2 id="follow-a-wait-through-a-helper"><a class="header" href="#follow-a-wait-through-a-helper">Follow a wait through a helper</a></h2>
+<p>Save this as <code>app.py</code> in an empty directory and run <code>strato check . --all-paths</code>.</p>
+<pre><code class="language-python">from queue import Queue
+
+def take(q: Queue, wait: bool = True):
+    return q.get(block=wait)
+
+async def poll(q: Queue):
+    return take(q, False)
+
+async def consume(q: Queue):
+    return take(q)
+
+async def dynamic(q: Queue, wait: bool):
+    return take(q, wait)
+</code></pre>
+<p>Expect exit 1 and two STRATO002 paths. The default in <code>consume</code> allows a wait. The value in <code>dynamic</code> is unknown, so the finding is conditional. The call in <code>poll</code> asks for an immediate result. Use <code>--all-paths</code> to see the two callers separately when locations coincide.</p>
+<p>Strato follows literal arguments through supported positional and keyword calls, defaults, forwarding and simple negation. It uses branch conditions including equality with literals, early returns and <a href="#guards-on-helper-arguments">type guards</a>. Unknown unpacking or mutation can prevent a decision. Unresolved calls supply no speculative target.</p>
+<p>The parameter matters. Passing zero as the item in <code>q.put(0)</code> can still wait. A zero timeout in <code>event.wait(0)</code>, <code>lock.acquire(timeout=0)</code> or <code>future.result(timeout=0)</code> rules out that wait. It leaves unrelated work in the same helper visible.</p>
+<h2 id="project-rules"><a class="header" href="#project-rules">Project rules</a></h2>
+<p>For an opaque operation, supply the smallest rule that describes the API. Save the following files as <code>pyproject.toml</code> and <code>sdk.py</code> in a new directory.</p>
+<pre><code class="language-toml">[tool.strato.blocking]
+add = ["sdk.flush"]
+
+[[tool.strato.blocking.rules]]
+name = "sdk.take"
+unless = { wait = false }
+reason = "May wait for the next message"
+help = "Use the polling mode"
+</code></pre>
+<pre><code class="language-python">def flush(): ...
+def take(wait=True): ...
+
+async def run():
+    take(False)
+    take()
+    flush()
+</code></pre>
+<p>Run <code>strato check .</code>. Expect exit 1 for <code>take()</code> and <code>flush()</code>. The <code>unless</code> table accepts a single named parameter and a Boolean, string or numeric literal. Strato needs a known match to exempt the operation. Omitting <code>unless</code> makes the rule unconditional. A matching exemption applies only to this rule. Other blocking paths in the implementation can still produce findings.</p>
+<h2 id="installed-libraries"><a class="header" href="#installed-libraries">Installed libraries</a></h2>
+<p>Use the project’s Python environment. Run <code>strato doctor .</code> to inspect the resolver paths. Strato follows resolved calls into installed Python files and matching stubs without importing packages. Installed async definitions never become independent entry points. The primary location stays in project code. Inspect the chain for the library call and the JSON fields <code>coverage.dependency_files</code> and <code>coverage.skipped</code> for what was loaded or skipped.</p>
+<p>The analysis stops at modeled external APIs, including names explicitly removed from the catalog. Selected project bodies still get analyzed. Strato limits extra source to 48 files and 2 MiB per scan. Dynamic imports, native code and ambiguous definitions can leave gaps. Supplying <code>--site-packages</code> for <a href="#how-selection-works">catalog version selection</a> does not change import resolution.</p>
+<h2 id="optional-library-metadata"><a class="header" href="#optional-library-metadata">Optional library metadata</a></h2>
+<p>For one operation, put a comment on the line immediately above the definition in a Python file or stub. Consumers need no Strato import. Save this as <code>main.py</code> and run <code>strato check .</code>. Expect exit 1 and a STRATO001 finding with the reason.</p>
+<pre><code class="language-python"># strato: blocking -- Waits for a native client
+def fetch(): ...
+
+async def handler():
+    fetch()
+</code></pre>
+<p>For a package named <code>sdk</code>, include <code>sdk/_strato.toml</code> as package data alongside the Python implementation or stub. A conditional rule needs a signature for positional and default arguments.</p>
+<pre><code class="language-toml">schema = 1
+
+[[rules]]
+name = "sdk.Client.take"
+unless = { wait = false }
+reason = "May wait for a message"
+</code></pre>
+<p>The file can describe symbols in its own package. A malformed optional file produces a warning. Explicit project settings take precedence. Only project-controlled <a href="#annotations-and-stubs">annotations</a> can use <code>@non_blocking</code> to suppress propagation. For one accepted path use a <a href="#choose-the-line">waiver</a>.</p>
+<p>To use a separate reviewed file, add <code>distribution = "sdk"</code> and <code>version = "1.0"</code> at the top of the same file before <code>[[rules]]</code>. List its path in <code>library_files = ["sdk-rules.toml"]</code> under <code>[tool.strato.blocking]</code>. The distribution and exact installed version must match. A malformed explicitly selected file fails configuration with exit 2.</p>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="library-overrides"><a class="header" href="#library-overrides">Library overrides</a></h1>
 <p>Strato ships a <a href="https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_core/library-overrides">catalog of library rules</a> in each binary. For example, aiohttp 3.14.5 opens files synchronously in <code>CookieJar.save</code> and <code>CookieJar.load</code>. HTTPX 0.28.1 reads a file when constructing <code>NetRCAuth</code>. Strato follows these calls through helpers in both <code>check</code> and <code>impact</code>.</p>
 <h2 id="inspect-a-release"><a class="header" href="#inspect-a-release">Inspect a release</a></h2>
@@ -882,6 +949,7 @@ strato overrides aiohttp 3.14.5 --python-version 3.12
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="annotations-and-stubs"><a class="header" href="#annotations-and-stubs">Annotations and stubs</a></h1>
 <p>Use a <a href="#blocking-rules">project rule</a> for a library you cannot edit. For a function you own, a decorator keeps the decision next to its definition. Install the <a href="#python-installation">Python package</a> before importing <code>strato</code> in your application.</p>
+<p>To avoid a runtime dependency, use a <a href="#optional-library-metadata">declaration comment or optional metadata file</a>. With the decorator package installed, <code>@blocking(reason="Waits for a native client")</code> adds the explanation to diagnostic help.</p>
 <h2 id="annotations-api"><a class="header" href="#annotations-api">Annotations API</a></h2>
 <p>The decorators return the original function. They set no runtime attributes and perform no scheduling. Strato resolves the decorator’s identity statically, including aliases and re-exports. An unrelated decorator with the same spelling has no effect.</p>
 <h3 id="declare-a-blocking-root"><a class="header" href="#declare-a-blocking-root">Declare a blocking root</a></h3>
@@ -896,7 +964,7 @@ async def handler():
     custom_slow()
 </code></pre>
 <h3 id="stop-propagation-through-one-function"><a class="header" href="#stop-propagation-through-one-function">Stop propagation through one function</a></h3>
-<p>Use <code>@non_blocking</code> only after confirming that the decorated function cannot block in the relevant context. A7 deliberately makes a false promise.</p>
+<p>Strato trusts <code>@non_blocking</code> for every caller, without checking the promise. Reserve it for an invariant such as a private wakeup pipe whose owner always keeps its read descriptor in non-blocking mode. A later blocking operation added to the helper will also be hidden. A7 deliberately makes a false promise.</p>
 <pre><code class="language-python">import time
 from strato import non_blocking
 
@@ -2106,7 +2174,7 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 <p>For examples of how argument values and startup dependencies affect individual paths, see <a href="#guards-on-helper-arguments">guards on helper arguments</a> and <a href="#first-and-repeated-imports">first and repeated imports</a>.</p>
 <h2 id="graph-and-reporting"><a class="header" href="#graph-and-reporting">Graph and reporting</a></h2>
 <ol start="4">
-<li><strong>Build.</strong> Release the facade. Register definitions by source identity, bind matching stubs and add <a href="#call-graph-and-type-resolution">call edges</a>. Preserve ordinary setup when protecting a wrapper’s callback.</li>
+<li><strong>Build.</strong> Enroll <a href="#installed-libraries">installed dependencies</a> selected by resolved calls and finalize dispatch before releasing the facade. Register definitions by source identity, bind matching stubs and add <a href="#call-graph-and-type-resolution">call edges</a>. Preserve ordinary setup when protecting a wrapper’s callback.</li>
 <li><strong>Annotate.</strong> This logical phase happens during graph construction. Apply <a href="#override-precedence">annotation precedence</a> and match aliases against the effective database. Materialize external blocking roots on demand.</li>
 <li><strong>Propagate.</strong> Compute <a href="#blocking-propagation-1">blocking reachability</a> on the transmitting graph.</li>
 <li><strong>Report.</strong> Trace explanations that touch the selection. Apply waivers and baseline matching before display grouping. Evaluate the policy with the full finding count and <a href="#warnings-and-coverage">coverage</a>. See how configuration, I/O and unusable input failures map to <a href="#exit-codes">exit codes</a>.</li>
@@ -2186,7 +2254,7 @@ sort edges and remove duplicates
 <h3 id="resolving-aliases"><a class="header" href="#resolving-aliases">Resolving aliases</a></h3>
 <p>Aliases include public spellings and available implementation names. For example, <code>requests.get</code> can resolve through <code>requests.api.get</code>. Recognition of a method such as <code>Session.get</code> depends on the receiver. An arbitrary method named <code>get</code> carries no network classification.</p>
 <h3 id="unmodeled-libraries"><a class="header" href="#unmodeled-libraries">Unmodeled libraries</a></h3>
-<p>Strato analyzes selected project bodies. For an external function with no known blocking effect, it has no blocking path to propagate. Use a stub, a configured entry or a module prefix to add knowledge about that library.</p>
+<p>Strato can follow <a href="#installed-libraries">resolved installed implementations</a>. If there is no readable implementation or known blocking effect, there is no blocking path to propagate. Use a stub, a configured entry or a module prefix to add knowledge about that library.</p>
 <h2 id="properties-and-dunder-methods"><a class="header" href="#properties-and-dunder-methods">Properties and dunder methods</a></h2>
 <h3 id="property-detection"><a class="header" href="#property-detection">Property detection</a></h3>
 <p>Descriptor access selects a getter, setter or deleter according to the AST context. Reading a property on a class returns the descriptor. An instance read may invoke a resolved <code>@property</code> or <code>functools.cached_property</code> getter. Strato cannot determine whether an instance cache is already populated at runtime.</p>
@@ -2217,6 +2285,7 @@ sort edges and remove duplicates
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="blocking-propagation-1"><a class="header" href="#blocking-propagation-1">Blocking propagation</a></h1>
 <p>If a synchronous helper calls a blocking root, a caller can reach that root through the helper. Mutual recursion makes this a graph reachability problem. A cycle without a path to a blocking root contributes no blocking effect. A cycle with such a path can transmit the effect to every member.</p>
+<p>Structural reachability is an upper bound. During explanation search Strato carries argument facts per intervention, checking <a href="#conditional-blocking">conditional waits</a> before choosing a path. After 128 distinct contexts for one callable in an intervention, further combinations share an unknown input. Findings reached through this fallback are conditional.</p>
 <h2 id="why-components"><a class="header" href="#why-components">Why components?</a></h2>
 <p>For Boolean reachability, a node can become blocking only once. Repeated full scans therefore terminate even on a cycle, but an unfortunate ordering can require a pass per node. A reverse worklist with adjacency lists and constant-time marks could also solve reachability deterministically in O(V + E).</p>
 <p>Strato uses Tarjan’s algorithm because it also needs groups of mutually recursive functions for reporting. Sink-first component order lets the analysis decide each group once, with its callees already classified. A direct finding inside a recursive group stays visible. The <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/propagator.rs">implementation</a> keeps propagation separate from explanation selection.</p>

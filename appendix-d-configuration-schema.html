@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-b2110d01.js";
+            window.path_to_searchindex_js = "searchindex-93cecfa1.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-64a5fe0a.js"></script>
+        <script src="toc-3d0c383d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -224,13 +224,17 @@ exclude = ["generated/**"]
 <p>Directory for those artifacts.</p>
 <h2 id="blocking-rules"><a class="header" href="#blocking-rules">Blocking rules</a></h2>
 <p>Put these keys in <code>[tool.strato.blocking]</code>.</p>
-<p><strong><code>add</code></strong> (<code>list[object]</code>, default <code>[]</code>)</p>
-<p>Custom blocking functions with <code>name</code>, <code>help</code> and <code>category</code> fields.</p>
+<p><strong><code>add</code></strong> (list, default <code>[]</code>)</p>
+<p>Supply qualified name strings or tables with <code>name</code>, <code>help</code> and <code>category</code>.</p>
+<p><strong><code>rules</code></strong> (list of tables, default <code>[]</code>)</p>
+<p>Declare a qualified <code>name</code> with optional <code>unless</code>, <code>reason</code>, <code>help</code> and <code>category</code>. See <a href="./conditional-blocking.html#project-rules">conditional rules</a>.</p>
+<p><strong><code>library_files</code></strong> (list of paths, default <code>[]</code>)</p>
+<p>Select <a href="./conditional-blocking.html#optional-library-metadata">version-specific rule files</a> relative to the project configuration.</p>
 <p><strong><code>remove</code></strong> (<code>list[str]</code>, default <code>[]</code>)</p>
 <p>Remove built-in entries by qualified name. <a href="./library-overrides.html">Version-specific rules</a> can be removed even when the matching version is absent.</p>
 <p><strong><code>blocking_modules</code></strong> (<code>list[str]</code>, default <code>[]</code>)</p>
 <p>Mark all resolved call targets under these module prefixes as blocking using module-boundary prefix matching.</p>
-<p>Each <code>add</code> entry requires a fully qualified <code>name</code>, a remediation suggestion in <code>help</code> and a <code>category</code> selected from <code>sleep</code>, <code>network-io</code>, <code>file-io</code>, <code>subprocess</code>, <code>database-io</code>, <code>user-input</code> or <code>other</code>. Custom entries can explicitly target local functions. Built-in rules apply to external library symbols.</p>
+<p>Each table in <code>add</code> requires a fully qualified <code>name</code>, a remediation suggestion in <code>help</code> and a <code>category</code> selected from <code>sleep</code>, <code>network-io</code>, <code>file-io</code>, <code>subprocess</code>, <code>database-io</code>, <code>user-input</code> or <code>other</code>. Custom entries can explicitly target local functions. Built-in rules apply to external library symbols.</p>
 <p>Use the <a href="./appendix-a-blocking-function-database.html">public name</a> to remove a built-in. A prefix such as <code>legacy</code> covers <code>legacy.db</code> but leaves <code>legacy_extra</code> alone. See <a href="./appendix-b-acceptance-test-cases.html#rule-controls">the add and remove controls</a>.</p>
 <h2 id="executor-wrappers"><a class="header" href="#executor-wrappers">Executor wrappers</a></h2>
 <p>Under <code>[tool.strato.executor-wrappers]</code>, each key names a qualified function. Select a zero-based positional index or a keyword string with <code>callable_param</code>. Duplicate keys are invalid TOML. A wrapper’s <code>@unblocker</code> takes precedence. <a href="./escape-hatches-executor-wrappers.html#configure-a-wrapper">Test a complete wrapper project</a>.</p>
@@ -300,7 +304,7 @@ blocking_modules = [
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
-                            <a rel="next prefetch" href="library-overrides.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                            <a rel="next prefetch" href="conditional-blocking.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                             </a>
 
@@ -314,7 +318,7 @@ blocking_modules = [
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 
-                    <a rel="next prefetch" href="library-overrides.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                    <a rel="next prefetch" href="conditional-blocking.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                     </a>
             </nav>

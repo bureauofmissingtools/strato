@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-b2110d01.js";
+            window.path_to_searchindex_js = "searchindex-93cecfa1.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-64a5fe0a.js"></script>
+        <script src="toc-3d0c383d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -180,6 +180,7 @@
                     <main>
                         <h1 id="blocking-propagation"><a class="header" href="#blocking-propagation">Blocking propagation</a></h1>
 <p>If a synchronous helper calls a blocking root, a caller can reach that root through the helper. Mutual recursion makes this a graph reachability problem. A cycle without a path to a blocking root contributes no blocking effect. A cycle with such a path can transmit the effect to every member.</p>
+<p>Structural reachability is an upper bound. During explanation search Strato carries argument facts per intervention, checking <a href="./conditional-blocking.html">conditional waits</a> before choosing a path. After 128 distinct contexts for one callable in an intervention, further combinations share an unknown input. Findings reached through this fallback are conditional.</p>
 <h2 id="why-components"><a class="header" href="#why-components">Why components?</a></h2>
 <p>For Boolean reachability, a node can become blocking only once. Repeated full scans therefore terminate even on a cycle, but an unfortunate ordering can require a pass per node. A reverse worklist with adjacency lists and constant-time marks could also solve reachability deterministically in O(V + E).</p>
 <p>Strato uses Tarjan’s algorithm because it also needs groups of mutually recursive functions for reporting. Sink-first component order lets the analysis decide each group once, with its callees already classified. A direct finding inside a recursive group stays visible. The <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/propagator.rs">implementation</a> keeps propagation separate from explanation selection.</p>

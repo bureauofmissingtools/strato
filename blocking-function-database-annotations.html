@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-b2110d01.js";
+            window.path_to_searchindex_js = "searchindex-93cecfa1.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-64a5fe0a.js"></script>
+        <script src="toc-3d0c383d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -180,6 +180,7 @@
                     <main>
                         <h1 id="annotations-and-stubs"><a class="header" href="#annotations-and-stubs">Annotations and stubs</a></h1>
 <p>Use a <a href="./appendix-d-configuration-schema.html#blocking-rules">project rule</a> for a library you cannot edit. For a function you own, a decorator keeps the decision next to its definition. Install the <a href="./installation.html#python-installation">Python package</a> before importing <code>strato</code> in your application.</p>
+<p>To avoid a runtime dependency, use a <a href="./conditional-blocking.html#optional-library-metadata">declaration comment or optional metadata file</a>. With the decorator package installed, <code>@blocking(reason="Waits for a native client")</code> adds the explanation to diagnostic help.</p>
 <h2 id="annotations-api"><a class="header" href="#annotations-api">Annotations API</a></h2>
 <p>The decorators return the original function. They set no runtime attributes and perform no scheduling. Strato resolves the decorator’s identity statically, including aliases and re-exports. An unrelated decorator with the same spelling has no effect.</p>
 <h3 id="declare-a-blocking-root"><a class="header" href="#declare-a-blocking-root">Declare a blocking root</a></h3>
@@ -194,7 +195,7 @@ async def handler():
     custom_slow()
 </code></pre>
 <h3 id="stop-propagation-through-one-function"><a class="header" href="#stop-propagation-through-one-function">Stop propagation through one function</a></h3>
-<p>Use <code>@non_blocking</code> only after confirming that the decorated function cannot block in the relevant context. A7 deliberately makes a false promise.</p>
+<p>Strato trusts <code>@non_blocking</code> for every caller, without checking the promise. Reserve it for an invariant such as a private wakeup pipe whose owner always keeps its read descriptor in non-blocking mode. A later blocking operation added to the helper will also be hidden. A7 deliberately makes a false promise.</p>
 <pre><code class="language-python">import time
 from strato import non_blocking
 
