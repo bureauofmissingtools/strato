@@ -14,7 +14,7 @@ def helper():
 
 Strato reports `STRATO002` at line 7 and traces `handler -> helper -> time.sleep`. For a delay, use `await asyncio.sleep(1)` in the coroutine. For a synchronous I/O helper you need to keep, pass the function to `await asyncio.to_thread(helper)` on Python 3.9+.
 
-**Early alpha, asyncio first.** A clean run can miss dynamic dispatch, even in strict mode. [See a reproducible miss](https://strato.penukonda.me/known-limitations-scope-boundaries.html) or [report a problem](https://github.com/bureauofmissingtools/strato/issues/new?template=analysis.yml).
+**Early alpha, asyncio first.** A clean run can miss dynamic dispatch, even in strict mode. [See a reproducible miss](https://missingtools.dev/strato/known-limitations-scope-boundaries.html) or [report a problem](https://github.com/bureauofmissingtools/strato/issues/new?template=analysis.yml).
 
 ## Quickstart with uvx
 
@@ -24,7 +24,7 @@ Strato reports `STRATO002` at line 7 and traces `handler -> helper -> time.sleep
 uvx strato check .
 ```
 
-`uvx` gets the prebuilt CLI from PyPI. If the package is unavailable, [use the GitHub release](https://strato.penukonda.me/installation.html#github-release).
+`uvx` gets the prebuilt CLI from PyPI. If the package is unavailable, [use the GitHub release](https://missingtools.dev/strato/installation.html#github-release).
 
 To try the example above, save it as `main.py` in an empty directory and run the command there. Expect **exit 1** with `main.py:7:5: error STRATO002`. Change `helper()` inside `handler` to `await asyncio.to_thread(helper)` and add `import asyncio`. Rerun on Python 3.9+ for **exit 0**.
 
@@ -36,31 +36,31 @@ To try the latest commit on `main` before the next release, use the command belo
 uvx --refresh --from "git+https://github.com/bureauofmissingtools/strato.git@main" strato check .
 ```
 
-See [supported platforms and version pinning](https://strato.penukonda.me/installation.html), [source builds](https://strato.penukonda.me/installation.html#build-from-source) and [Python decorators](https://strato.penukonda.me/installation.html#python-installation).
+See [supported platforms and version pinning](https://missingtools.dev/strato/installation.html), [source builds](https://missingtools.dev/strato/installation.html#build-from-source) and [Python decorators](https://missingtools.dev/strato/installation.html#python-installation).
 
 ## Choose what to fix first
 
-[Strato 0.2.0](https://github.com/bureauofmissingtools/strato/releases/tag/v0.2.0) groups blocking sites by function and operation type, separates tests and examples, and shows up to three candidates. Run `strato check . --details` for all groups. Use [doctor](https://strato.penukonda.me/supporting-systems.html#doctor-options) to investigate missing coverage, [diff](https://strato.penukonda.me/ci.html#compare-two-revisions) to catch new callers in CI, and [record and report](https://strato.penukonda.me/runtime.html) to measure a trusted asyncio workload.
+[Strato 0.2.0](https://github.com/bureauofmissingtools/strato/releases/tag/v0.2.0) groups blocking sites by function and operation type, separates tests and examples, and shows up to three candidates. Run `strato check . --details` for all groups. Use [doctor](https://missingtools.dev/strato/supporting-systems.html#doctor-options) to investigate missing coverage, [diff](https://missingtools.dev/strato/ci.html#compare-two-revisions) to catch new callers in CI, and [record and report](https://missingtools.dev/strato/runtime.html) to measure a trusted asyncio workload.
 
 Run `strato impact .` to rank synchronous helpers by how many async entries would lose their last finding. Use `--fix FILE:LINE` at a helper definition to simulate offloading it. Repeat the flag to check how several fixes work together. The command leaves source unchanged. After making a change, verify it with `strato check .`.
 
-[Try a migration with two routes to the same blocker](https://strato.penukonda.me/impact.html).
+[Try a migration with two routes to the same blocker](https://missingtools.dev/strato/impact.html).
 
 ## Test responsiveness on the unstable build
 
-- **Review a PR.** [Compare expanded reports](https://strato.penukonda.me/ci.html#compare-two-revisions) with `strato diff base.json head.json`. Inspect groups of callers and add `--only-new` to keep likely refactors and resolution changes advisory.
-- **Find long loops.** Use `strato starvation . --high-only` to start with the [highest-priority loops](https://strato.penukonda.me/starvation.html). Omit the flag to review all candidates and ranking evidence.
-- **Test slow I/O.** For a trusted workload that's safe to run **three times**, use `strato stress --paired --filesystem-delay 5ms -- python -m pytest`. Compare the [control and injected timer lag](https://strato.penukonda.me/stress.html#compare-against-a-control).
-- **Find gaps.** Run `strato report strato-stress.json --check check.json` to [review observed operations missing from the scan](https://strato.penukonda.me/runtime.html#find-operations-the-static-report-missed). Generate `check.json` with `strato check . --all-paths --output json > check.json` from the same project and revision.
+- **Review a PR.** [Compare expanded reports](https://missingtools.dev/strato/ci.html#compare-two-revisions) with `strato diff base.json head.json`. Inspect groups of callers and add `--only-new` to keep likely refactors and resolution changes advisory.
+- **Find long loops.** Use `strato starvation . --high-only` to start with the [highest-priority loops](https://missingtools.dev/strato/starvation.html). Omit the flag to review all candidates and ranking evidence.
+- **Test slow I/O.** For a trusted workload that's safe to run **three times**, use `strato stress --paired --filesystem-delay 5ms -- python -m pytest`. Compare the [control and injected timer lag](https://missingtools.dev/strato/stress.html#compare-against-a-control).
+- **Find gaps.** Run `strato report strato-stress.json --check check.json` to [review observed operations missing from the scan](https://missingtools.dev/strato/runtime.html#find-operations-the-static-report-missed). Generate `check.json` with `strato check . --all-paths --output json > check.json` from the same project and revision.
 
 ## Documentation
 
-[Read the manual](https://strato.penukonda.me) or jump directly to a guide.
+[Read the manual](https://missingtools.dev/strato/) or jump directly to a guide.
 
-- [Fix a finding and verify the result](https://strato.penukonda.me/problem-statement-motivation.html)
-- [Choose files, roots and Python version](https://strato.penukonda.me/appendix-d-configuration-schema.html)
-- [Read diagnostics](https://strato.penukonda.me/error-reporting-diagnostics.html) and [check coverage](https://strato.penukonda.me/known-limitations-scope-boundaries.html)
-- [Use annotations](https://strato.penukonda.me/blocking-function-database-annotations.html) and [model executor wrappers](https://strato.penukonda.me/escape-hatches-executor-wrappers.html)
-- [Review waivers and baselines](https://strato.penukonda.me/suppressions.html) and [run in CI](https://strato.penukonda.me/ci.html)
-- [CLI flags and exits](https://strato.penukonda.me/supporting-systems.html) · [JSON and SARIF](https://strato.penukonda.me/appendix-c-output-format-specifications.html)
-- [Build, test and contribute](https://strato.penukonda.me/appendix-e-repository-structure-implementation-plan.html) · [Performance and validation](https://strato.penukonda.me/validation.html)
+- [Fix a finding and verify the result](https://missingtools.dev/strato/problem-statement-motivation.html)
+- [Choose files, roots and Python version](https://missingtools.dev/strato/appendix-d-configuration-schema.html)
+- [Read diagnostics](https://missingtools.dev/strato/error-reporting-diagnostics.html) and [check coverage](https://missingtools.dev/strato/known-limitations-scope-boundaries.html)
+- [Use annotations](https://missingtools.dev/strato/blocking-function-database-annotations.html) and [model executor wrappers](https://missingtools.dev/strato/escape-hatches-executor-wrappers.html)
+- [Review waivers and baselines](https://missingtools.dev/strato/suppressions.html) and [run in CI](https://missingtools.dev/strato/ci.html)
+- [CLI flags and exits](https://missingtools.dev/strato/supporting-systems.html) · [JSON and SARIF](https://missingtools.dev/strato/appendix-c-output-format-specifications.html)
+- [Build, test and contribute](https://missingtools.dev/strato/appendix-e-repository-structure-implementation-plan.html) · [Performance and validation](https://missingtools.dev/strato/validation.html)

@@ -7,6 +7,7 @@ import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import sync_playwright
@@ -22,7 +23,7 @@ class Handler(SimpleHTTPRequestHandler):
 def check_pages(page, origin):
     targets, links = {}, []
     readme = (BOOK.parents[1] / "README.md").read_text(encoding="utf-8")
-    for path in re.findall(r"\]\(https://strato\.penukonda\.me/([^)]+)\)", readme):
+    for path in re.findall(r"\]\(https://missingtools\.dev/strato/([^)]+)\)", readme):
         links.append(("README.md", origin + path))
     for source in sorted((BOOK / "src").glob("*.md")):
         if source.name == "SUMMARY.md":
@@ -52,7 +53,7 @@ def check_pages(page, origin):
         links.extend((name, url) for url in urls if url.startswith(origin))
     for name, url in links:
         target = urlsplit(url)
-        path = target.path.lstrip("/")
+        path = target.path.removeprefix("/strato/")
         assert path in targets, (name, url)
         ids = targets[path]
         assert not target.fragment or unquote(target.fragment) in ids, (name, url)
@@ -61,11 +62,11 @@ def check_pages(page, origin):
 
 def check_navigation(page, origin, width):
     page.set_viewport_size({"width": width, "height": 840})
-    page.goto(origin + "index.html")
+    page.goto(origin)
     example = BOOK.parents[1] / "tests/fixtures/a02_transitive_blocking/main.py"
     assert page.locator("main code.language-python").text_content() == example.read_text()
     prompt = page.locator("main pre:has(code.language-text)")
-    audit = "https://strato.penukonda.me/audit.md"
+    audit = "https://missingtools.dev/strato/audit.md"
     assert prompt.locator("a").get_attribute("href") == audit
     line = prompt.locator("code").inner_text().strip()
     assert len(line.splitlines()) == 1 and audit in line and "read-only" in line
@@ -88,13 +89,18 @@ def check_navigation(page, origin, width):
 
 
 def main():
-    handler = partial(Handler, directory=str(BOOK / "book"))
+    with TemporaryDirectory() as root:
+        (Path(root) / "strato").symlink_to(BOOK / "book", target_is_directory=True)
+        check_site(partial(Handler, directory=root))
+
+
+def check_site(handler):
     with (
         ThreadingHTTPServer(("127.0.0.1", 0), handler) as server,
         sync_playwright() as pw,
     ):
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        origin = f"http://127.0.0.1:{server.server_port}/"
+        origin = f"http://127.0.0.1:{server.server_port}/strato/"
         chrome = os.environ.get("CHROME_BIN") or shutil.which("google-chrome")
         browser = pw.chromium.launch(executable_path=chrome)
         page = browser.new_page()

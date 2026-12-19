@@ -41,7 +41,7 @@ jobs:
           python scripts/check_docs.py target/debug/strato
       - name: Build and exercise the manual
         run: |
-          sh scripts/install-vercel-docs.sh
+          sh scripts/install-docs.sh
           PATH="$PWD:$PATH" ./mdbook build docs/book
           python -m pip install playwright==1.51.0
           python scripts/check_book.py

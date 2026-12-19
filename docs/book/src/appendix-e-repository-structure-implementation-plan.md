@@ -58,7 +58,7 @@ Use mdBook 0.5.4 and mdbook-mermaid 0.17.1 on PATH. On Linux x86-64 the followin
 
 ```bash
 tools=$(mktemp -d)
-installer="$PWD/scripts/install-vercel-docs.sh"
+installer="$PWD/scripts/install-docs.sh"
 (cd "$tools" && sh "$installer")
 export PATH="$tools:$PATH"
 ```

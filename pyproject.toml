@@ -13,7 +13,7 @@ license-files = ["LICENSE", "vendor/ruff/LICENSE"]
 authors = [{ name = "Krishna Penukonda", email = "krishna@penukonda.me" }]
 
 [project.urls]
-Documentation = "https://strato.penukonda.me"
+Documentation = "https://missingtools.dev/strato/"
 Repository = "https://github.com/bureauofmissingtools/strato"
 Issues = "https://github.com/bureauofmissingtools/strato/issues"
 

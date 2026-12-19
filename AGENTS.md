@@ -27,4 +27,11 @@
 - `docs/book/book.toml` has `create-missing = false`; adding a chapter requires both the `.md` file and a `SUMMARY.md` entry.
 - Local `mdbook build docs/book` requires both `mdbook` and `mdbook-mermaid`. Verified failure mode when missing: `mdbook-mermaid` preprocessor not found.
 - Serve docs locally with `mdbook serve docs/book` with the same `mdbook-mermaid` requirement.
-- Vercel uses `scripts/install-vercel-docs.sh` to install mdBook and mdbook-mermaid and runs `./mdbook build docs/book`, outputting `docs/book/book/`.
+- Install the pinned book tools with `scripts/install-docs.sh`. Build the manual for `https://missingtools.dev/strato/` and test it under that prefix.
+
+## Infrastructure
+
+- Manage all site infrastructure through OpenTofu in `infra/`. Never deploy with Wrangler or change production through the dashboard. No manual deployments of any kind.
+- The domain repository `bureauofmissingtools/missingtools.dev` owns the production infrastructure, state and routing. Keep deployment credentials out of this public repository.
+- Release only through production GitHub Actions workflows on main. Never run a production plan or apply locally. Verify the workflow’s plan guard, clean follow-up plan and live checks before reporting deployment success.
+- `Publish manual` publishes only tested files on `docs-static`. Never edit that branch by hand. The domain workflow picks up new builds automatically. Revert the source change on main to roll back.

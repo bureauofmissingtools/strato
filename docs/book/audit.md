@@ -12,9 +12,9 @@ From the repository root, run the following command. If the repository contains 
 uvx strato check . --all-paths --output json
 ```
 
-If uvx is unavailable, use an installed `strato` with the same arguments. If neither is available, report the blocker and link to the [quickstart](https://strato.penukonda.me/#quickstart).
+If uvx is unavailable, use an installed `strato` with the same arguments. If neither is available, report the blocker and link to the [quickstart](https://missingtools.dev/strato/#quickstart).
 
-Read the JSON even on exit 1. It can indicate findings or a coverage policy failure. For [exits 2 or 3](https://strato.penukonda.me/supporting-systems.html#exit-codes), explain what prevented analysis. Keep failed scans separate from clean ones.
+Read the JSON even on exit 1. It can indicate findings or a coverage policy failure. For [exits 2 or 3](https://missingtools.dev/strato/supporting-systems.html#exit-codes), explain what prevented analysis. Keep failed scans separate from clean ones.
 
 ## Check the evidence
 
@@ -42,4 +42,4 @@ For each recommendation, give the following details.
 - Suggest the smallest safe change and name any important tradeoff. Prefer an async API where available. Check thread safety before recommending `asyncio.to_thread` for blocking I/O.
 - Suggest a way to verify the improvement, such as comparing event-loop lag under the same workload. Leave the change and measurement to the user.
 
-If the scan is clean, explain [what a clean run covers](https://strato.penukonda.me/known-limitations-scope-boundaries.html).
+If the scan is clean, explain [what a clean run covers](https://missingtools.dev/strato/known-limitations-scope-boundaries.html).
