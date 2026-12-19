@@ -34,11 +34,19 @@ For performance work, [measure the release binary](./validation.md).
 
 Pushes to `main` run checks and upload SARIF. To ship a version, [create a GitHub release](https://github.com/tasercake/strato/releases/new).
 
-1. Target a commit on `main`. Create a unique descriptive tag such as `release-2027-01` for automatic versioning. To choose an exact version, use a newer three-part tag such as `v0.2.0`. Use an explicit tag for a major release.
+1. Target a commit on `main`. Create a unique descriptive tag such as `release-2027-01` for automatic versioning. To choose an exact version, use a newer three-part tag such as `v0.3.0`. An exact tag overrides the automatic rules.
 2. Leave the title and notes blank to generate both, or supply either one yourself. Click **Publish release**. Saving a draft, publishing a prerelease or pushing a tag alone skips distribution.
 3. Watch [Release](https://github.com/tasercake/strato/actions/workflows/release.yml) build and test the tagged commit. The workflow stamps the version into the build checkouts and fills a blank title with `Strato vX.Y.Z`. The Git tag and source manifests stay unchanged.
 
-A small Qwen model runs locally on the Actions runner without an API key. It uses merged PR titles and commit subjects since the previous stable release to suggest a minor bump for new functionality or a patch for fixes and maintenance. The starting version is the newer of the PyPI version and the previous release’s wheels. The model summarizes up to 40 changes. If inference fails, the workflow uses the original titles and defaults to a patch. Generated notes link to the changes and the full comparison. Review them on GitHub and edit as needed.
+For a descriptive tag, the workflow starts from the newer of the PyPI version and the previous stable release’s wheels. It reads the first-parent Git history since that release, so each merge appears once. The highest matching rule wins.
+
+| Change | Example | Version bump |
+| --- | --- | --- |
+| Breaking change | `feat(cli)!: remove an option`, or a line starting with `BREAKING CHANGE:` or `BREAKING-CHANGE:` in the commit body | Minor during `0.x`, major from `1.0.0` onward |
+| Feature | A subject starting with `feat:`, `feat(scope):`, `Add `, `Introduce ` or `Redesign ` | Minor |
+| Other changes | `Fix a crash` or `docs: clarify installation` | Patch |
+
+Generated notes use the original subjects and link to the full comparison. Standard GitHub merges use the PR title from the merge message. Squash commits ending in `(#123)` link to that PR. Other entries link to the commit. No model or API credits are required.
 
 After the checks pass, the workflow attaches Linux, macOS and Windows wheels, a hash-checked index and `overrides.json`. All three binaries must report identical library catalogs. [Publish to PyPI](https://github.com/tasercake/strato/actions/workflows/publish.yml) uses those same wheels and the `pypi` environment. Each PyPI version can be published once.
 

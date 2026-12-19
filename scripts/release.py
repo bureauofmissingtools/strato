@@ -2,11 +2,13 @@
 
 import argparse
 import hashlib
+import html
 import json
 import os
 import re
 import subprocess
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
@@ -49,7 +51,9 @@ def choose_version(tag, base, bump):
         if numbers(explicit) <= numbers(base):
             raise ValueError(f"{tag} must be newer than {base}")
         return explicit
-    if bump == "minor":
+    if bump == "major" and major:
+        return f"{major + 1}.0.0"
+    if bump in ("minor", "major"):
         return f"{major}.{minor + 1}.0"
     return f"{major}.{minor}.{patch + 1}"
 
@@ -97,49 +101,78 @@ def previous_release(releases, current):
     return max(earlier, key=lambda r: (r["published_at"], r["id"]), default=None)
 
 
+@dataclass(frozen=True)
+class Change:
+    sha: str
+    subject: str
+    body: str = ""
+    pr: str | None = None
+
+
 def changes_since(previous, sha):
+    """Read one entry per mainline change, including each merged PR only once."""
     start = f"refs/tags/{previous}..{sha}" if previous else sha
-    # Bound API calls, model time and the GitHub release body for large ranges.
-    history = command(
-        "git", "log", "--no-merges", "-201", "--format=%H %s", start, "--"
+    history = subprocess.check_output(
+        ["git", "log", "--first-parent", "-z", "--format=%H%x00%s%x00%b", start, "--"],
+        encoding="utf-8",
+        errors="replace",
     )
-    changes = {}
-    for index, line in enumerate(history.splitlines()):
-        commit, _, subject = line.partition(" ")
-        ref = f"commit/{commit}"
-        try:
-            pulls = github(f"commits/{commit}/pulls") if index < 80 else []
-            merged = next(
-                (p for p in pulls if p["merged_at"] and p["base"]["ref"] == "main"),
-                None,
-            )
-            if merged:
-                ref = f"pull/{merged['number']}"
-                subject = merged["title"]
-        except subprocess.CalledProcessError:
-            pass  # The local commit subject still gives a useful changelog.
-        changes[ref] = " ".join(subject.split())[:180] or "Update"
-    return list(changes.items())
+    fields = iter(history.split("\0")[:-1])
+    changes = []
+    for commit, subject, body in zip(fields, fields, fields, strict=True):
+        pr = None
+        if merge := re.match(r"Merge pull request #([1-9][0-9]*) from ", subject):
+            pr = merge[1]
+            subject = body.strip().partition("\n")[0] or subject
+        elif squash := re.search(r" \(#([1-9][0-9]*)\)$", subject):
+            pr = squash[1]
+            subject = subject[: squash.start()]
+        changes.append(Change(commit, subject, body, pr))
+    return changes
+
+
+def version_bump(changes):
+    """Use Pancake's commit conventions, with breaking changes taking priority."""
+    bump = "patch"
+    for change in changes:
+        if re.match(r"^[\w-]+(?:\([^)]*\))?!:", change.subject) or re.search(
+            r"(?m)^BREAKING[ -]CHANGE:", change.body
+        ):
+            return "major"
+        if re.match(
+            r"^(?:feat(?:\([^)]*\))?:|add |introduce |redesign )",
+            change.subject,
+            re.IGNORECASE,
+        ):
+            bump = "minor"
+    return bump
 
 
 def plain(text):
-    # Keep untrusted commit titles and model output out of Markdown links and mentions.
+    """Keep untrusted subjects out of Markdown links, HTML and mentions."""
     text = re.sub(r"https?://\S+|www\.\S+", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"[@#<>\[\]*`~\\]", "", text)
-    return " ".join(text.split())[:200]
+    text = html.escape(" ".join(text.split()), quote=False)
+    return re.sub(r"([\\`*_{}\[\]()#!|~])", r"\\\1", text).replace("@", "&#64;")
 
 
-def notes(changes, previous, sha, suggestions):
+def notes(changes, previous, sha):
     url = os.environ["GITHUB_SERVER_URL"] + "/" + os.environ["GITHUB_REPOSITORY"]
     lines = ["## What's changed", ""]
-    for i, (ref, subject) in enumerate(changes[:200]):
-        label = "#" + ref[5:] if ref.startswith("pull/") else ref[7:14]
-        summary = plain(suggestions.get(i, "")) or plain(subject) or "Update"
-        lines.append(f"- {summary} ([{label}]({url}/{ref}))")
+    # Leave room for the comparison link, even when the history is very long.
+    remaining = 60000
+    for change in changes:
+        if change.pr:
+            link = f"[#{change.pr}]({url}/pull/{change.pr})"
+        else:
+            link = f"[`{change.sha[:12]}`]({url}/commit/{change.sha})"
+        line = f"- {plain(change.subject) or 'Update'} ({link})"
+        remaining -= len(line.encode("utf-8")) + 1
+        if remaining < 0:
+            lines.append(f"\n[See all commits]({url}/commits/{sha})")
+            break
+        lines.append(line)
     if not changes:
         lines.append("No new commits since the previous release.")
-    if len(changes) > 200:
-        lines.append("\nShowing the most recent 200 changes.")
     if previous:
         previous = quote(previous, safe="")
         lines.extend(["", f"[Full comparison]({url}/compare/{previous}...{sha})"])
@@ -160,8 +193,6 @@ def validate(release, latest, sha):
 
 
 def plan(release, sha):
-    from release_notes import summarize
-
     latest = github(f"releases/{release['id']}")
     validate(release, latest, sha)
     release = latest
@@ -185,9 +216,9 @@ def plan(release, sha):
     blank = not (release["body"] or "").strip()
     if blank or not explicit:
         changes = changes_since(prior_tag, sha)
-        bump, summaries = summarize([subject for _, subject in changes])
+        bump = version_bump(changes)
         if blank:
-            body = notes(changes, prior_tag, sha, summaries)
+            body = notes(changes, prior_tag, sha)
     version = choose_version(tag, base, bump)
     Path("notes.md").write_text(body, encoding="utf-8")
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:

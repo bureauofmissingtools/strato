@@ -11,9 +11,6 @@ jobs:
     if: github.event.release.prerelease == false && github.event.release.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions:
-      contents: read
-      pull-requests: read
     outputs:
       version: ${{ steps.plan.outputs.version }}
     steps:
@@ -21,7 +18,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Choose a version and prepare missing release notes
+      - name: Choose a version and prepare missing notes from Git history
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}

@@ -3,6 +3,7 @@
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import release
-import release_notes
+from release import Change
 
 SHA = "a" * 40
 CURRENT = {
@@ -99,19 +100,86 @@ class ReleaseTests(unittest.TestCase):
                 package["version"] = "2.3.4"
         self.assertEqual(locked, original)
 
-    def test_prs_are_deduplicated_and_direct_commits_survive(self):
-        pr = {
-            "merged_at": "today",
-            "base": {"ref": "main"},
-            "title": "Fix parsing",
-            "number": 3,
-        }
-        with (
-            patch("release.command", return_value="a First\nb Second\nc Docs"),
-            patch("release.github", side_effect=[[pr], [pr], []]),
-        ):
-            changes = release.changes_since("autumn", SHA)
-        self.assertEqual(changes, [("pull/3", "Fix parsing"), ("commit/c", "Docs")])
+    def test_git_history_since_tag(self):
+        def git(*args):
+            return subprocess.check_output(["git", *args], text=True).strip()
+
+        git("init", "-q", "-b", "main")
+        git("config", "user.email", "test@example.org")
+        git("config", "user.name", "Release test")
+        git("config", "commit.gpgSign", "false")
+        git("commit", "--allow-empty", "-m", "feat!: previous release")
+        git("tag", "autumn")
+        self.assertEqual(release.changes_since("autumn", "HEAD"), [])
+        git("commit", "--allow-empty", "-m", "Fix docs")
+        direct = git("rev-parse", "HEAD")
+        git("commit", "--allow-empty", "-m", "Fix invalid input (#12)")
+        git("switch", "-q", "-c", "feature")
+        git("commit", "--allow-empty", "-m", "Internal implementation")
+        git("switch", "-q", "main")
+        git(
+            "merge",
+            "--no-ff",
+            "feature",
+            "-m",
+            "Merge pull request #13 from example/feature",
+            "-m",
+            "feat(cli): print details",
+        )
+        changes = release.changes_since("autumn", "HEAD")
+        self.assertEqual(
+            [(change.subject, change.pr) for change in changes],
+            [
+                ("feat(cli): print details", "13"),
+                ("Fix invalid input", "12"),
+                ("Fix docs", None),
+            ],
+        )
+        self.assertEqual(release.version_bump(changes), "minor")
+        body = release.notes(changes, "autumn", SHA)
+        self.assertIn("/pull/12", body)
+        self.assertIn("/pull/13", body)
+        self.assertIn("/commit/" + direct, body)
+        self.assertNotIn("Internal implementation", body)
+        self.assertNotIn("previous release", body)
+
+    def test_feature_and_maintenance_rules(self):
+        for title in [
+            "feat: lint",
+            "feat(cli): lint",
+            "Add a check",
+            "Introduce rules",
+            "Redesign output",
+        ]:
+            with self.subTest(title=title):
+                self.assertEqual(release.version_bump([Change(SHA, title)]), "minor")
+        for title in [
+            "Fix a bug",
+            "Address a typo",
+            "docs: Add details",
+            "refactor: move features",
+        ]:
+            with self.subTest(title=title):
+                self.assertEqual(release.version_bump([Change(SHA, title)]), "patch")
+
+    def test_breaking_markers_take_priority(self):
+        for change in [
+            Change(SHA, "fix!: changed"),
+            Change(SHA, "feat(cli)!: remove option"),
+            Change(SHA, "Change command", "Details\n\nBREAKING CHANGE: removed"),
+            Change(SHA, "Change command", "BREAKING-CHANGE: removed"),
+        ]:
+            with self.subTest(change=change):
+                bump = release.version_bump([Change(SHA, "Add a feature"), change])
+                self.assertEqual(
+                    release.choose_version("winter", "0.3.2", bump), "0.4.0"
+                )
+                self.assertEqual(
+                    release.choose_version("winter", "1.3.2", bump), "2.0.0"
+                )
+                self.assertEqual(
+                    release.choose_version("v1.3.3", "1.3.2", bump), "1.3.3"
+                )
 
     def run_plan(self, current):
         with (
@@ -124,31 +192,31 @@ class ReleaseTests(unittest.TestCase):
             ),
             patch(
                 "release.changes_since",
-                return_value=[("pull/3", "Add support"), ("commit/" + SHA, "Docs")],
+                return_value=[Change(SHA, "Add support", pr="3"), Change(SHA, "Docs")],
             ) as changes,
-            patch(
-                "release_notes.summarize",
-                return_value=("minor", {0: "New checks are available."}),
-            ) as model,
         ):
             release.plan(current, SHA)
-            return changes, model
+            return changes
 
     def test_blank_release(self):
-        changes, model = self.run_plan(CURRENT)
+        changes = self.run_plan(CURRENT)
         changes.assert_called_once_with("autumn", SHA)
-        model.assert_called_once_with(["Add support", "Docs"])
         self.assertEqual(Path("output").read_text(), "version=0.4.0\n")
         body = Path("notes.md").read_text()
-        self.assertIn("New checks are available.", body)
+        self.assertIn("Add support", body)
         self.assertIn("/pull/3", body)
         self.assertIn("/commit/" + SHA, body)
         self.assertIn("/compare/autumn..." + SHA, body)
 
-    def test_exact_tag_and_notes_need_no_model(self):
-        _, model = self.run_plan(dict(CURRENT, tag_name="v0.5.0", body="Custom"))
-        model.assert_not_called()
+    def test_explicit_version_and_supplied_notes(self):
+        changes = self.run_plan(dict(CURRENT, tag_name="v0.5.0", body="Custom"))
+        changes.assert_not_called()
         self.assertEqual(Path("output").read_text(), "version=0.5.0\n")
+        self.assertEqual(Path("notes.md").read_text(), "")
+
+    def test_automatic_version_with_supplied_notes(self):
+        self.run_plan(dict(CURRENT, body="Custom"))
+        self.assertEqual(Path("output").read_text(), "version=0.4.0\n")
         self.assertEqual(Path("notes.md").read_text(), "")
 
     def test_finish_preserves_edits_and_uploads_index_last(self):
@@ -200,55 +268,19 @@ class ReleaseTests(unittest.TestCase):
         ):
             release.validate(CURRENT, CURRENT, SHA)
 
-    def test_offline_fallback(self):
-        with patch("release_notes.download", side_effect=OSError):
-            self.assertEqual(release_notes.summarize(["Docs"]), ("patch", {}))
+    def test_untrusted_titles_are_literal_text(self):
         body = release.notes(
-            [("commit/" + SHA, "Fix [docs](https://invalid.test) @all")], None, SHA, {}
+            [Change(SHA, "Fix [docs](https://invalid.test) @all <img>")], None, SHA
         )
-        self.assertIn("Fix docs", body)
+        self.assertIn(r"Fix \[docs\]", body)
         self.assertNotIn("@all", body)
+        self.assertNotIn("<img>", body)
         self.assertNotIn("invalid.test", body)
 
-    def test_one_summary_per_source_and_any_feature_bumps_minor(self):
-        with (
-            patch("release_notes.download"),
-            patch("release_notes.subprocess.run"),
-            patch(
-                "release_notes.infer",
-                side_effect=[
-                    ("minor", "Strato checks notebooks."),
-                    ValueError("Bad response"),
-                    ("patch", "Fix a crash."),
-                ],
-            ) as infer,
-        ):
-            titles = ["Add notebooks", "Docs", "Fix crash"]
-            bump, summaries = release_notes.summarize(titles)
-        self.assertEqual(bump, "minor")
-        self.assertEqual(summaries, {0: "Strato checks notebooks.", 2: "Fix a crash."})
-        self.assertEqual(
-            [invocation.args[1] for invocation in infer.call_args_list], titles
-        )
-
-    def test_parse_summary_without_passing_workflow_credentials(self):
-        with patch("release_notes.subprocess.run") as run:
-            run.return_value.stdout = (
-                "Feature\nStrato now checks notebooks. [end of text]\n"
-            )
-            self.assertEqual(
-                release_notes.infer(Path("."), "Add notebooks"),
-                ("minor", "Strato now checks notebooks."),
-            )
-            self.assertNotIn("GH_TOKEN", run.call_args.kwargs["env"])
-
-    def test_reject_incomplete_or_invalid_model_output(self):
-        with patch("release_notes.subprocess.run") as run:
-            for reply in (
-                "patch\nPartial response",
-                "major\nInvalid output [end of text]",
-                "patch [end of text]",
-            ):
-                run.return_value.stdout = reply
-                with self.assertRaises(ValueError):
-                    release_notes.infer(Path("."), "Docs")
+    def test_long_history_still_counts_early_features(self):
+        changes = [Change(SHA, "Fix " + "x" * 200)] * 300 + [Change(SHA, "Add support")]
+        self.assertEqual(release.version_bump(changes), "minor")
+        body = release.notes(changes, "autumn", SHA)
+        self.assertLess(len(body.encode()), 65536)
+        self.assertIn("See all commits", body)
+        self.assertIn("/compare/autumn...", body)
