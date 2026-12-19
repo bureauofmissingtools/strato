@@ -1,0 +1,61 @@
+project	expected	entry	terminal	method	evidence
+aiohttp	positive	aiohttp/worker.py:72	aiohttp/worker.py:228	source	With cfg.is_ssl enabled, _run invokes _create_ssl_context after runner setup. Loading the certificate and key files runs on the worker loop.
+aiohttp	positive	aiohttp/worker.py:72	aiohttp/worker.py:231	source	When TLS and cfg.ca_certs are both configured, the startup helper also reads the configured CA bundle before creating the sites.
+aiohttp	negative	aiohttp/web_fileresponse.py:263	aiohttp/web_fileresponse.py:235	source	prepare awaits _prepare, which submits _make_response to the executor at line 291. The successful response opens its file inside that callback.
+aiohttp	negative	aiohttp/web_fileresponse.py:112	aiohttp/web_fileresponse.py:110	source	The first fallback chunk is read by _seek_and_read, scheduled on the loop executor at lines 120–122.
+aiohttp	negative	aiohttp/web_fileresponse.py:112	aiohttp/web_fileresponse.py:128	source	For subsequent chunks the loop hands the bound fobj.read method and chunk size to run_in_executor without calling read first.
+aiohttp	negative	aiohttp/web_urldispatcher.py:630	aiohttp/web_urldispatcher.py:653	source	With the symlink sandbox enabled, resolving the relative path runs inside _resolve_path_to_response on the executor selected at 638.
+aiohttp	negative	aiohttp/web_urldispatcher.py:630	aiohttp/web_urldispatcher.py:688	source	The directory index is traversed by _directory_as_html inside the same offloaded response builder when _show_index is enabled.
+aiohttp	positive	examples/web_ws.py:16	examples/web_ws.py:20	source	A plain HTTP request that cannot upgrade takes the HTML fallback and opens WS_FILE directly in the request handler.
+aiohttp	positive	examples/web_ws.py:16	examples/web_ws.py:21	source	After opening the fallback page, wshandler reads all HTML bytes synchronously while constructing the response.
+aiohttp	positive	tests/test_client_functional.py:329	tests/test_client_functional.py:352	source	The keepalive test deliberately blocks with time.sleep(0.5) between GETs on the Python versions that run it.
+aiohttp	positive	tests/test_client_functional.py:603	tests/test_client_functional.py:613	source	The gzip upload test writes compressed bytes to body.gz before its first await.
+aiohttp	positive	tests/test_client_functional.py:603	tests/test_client_functional.py:614	source	The offset parameter takes values 0 and 1 as well as None, so computing the stream position can stat the gzip file inline.
+aiohttp	positive	tests/test_client_functional.py:2054	tests/test_client_functional.py:2055	source	The test reads the expected upload contents straight from the fname fixture before building the server.
+aiohttp	negative	tests/test_client_functional.py:2057	tests/test_client_functional.py:2061	source	The nested POST handler passes the uploaded file's read method to asyncio.to_thread to retrieve the comparison bytes.
+aiohttp	positive	tests/test_client_functional.py:5060	tests/test_client_functional.py:5076	source	The rejected upload test synchronously writes a one-megabyte text file after awaiting client setup.
+aiohttp	positive	tests/test_client_functional.py:5259	tests/test_client_functional.py:5292	source	The loop offloads open at 5285 but queries the file size inline on each iteration when composing the Content-Length header.
+aiohttp	negative	tests/test_client_functional.py:5259	tests/test_client_functional.py:5285	source	The executor receives open as a callable and opens the test file in its worker before the second POST.
+aiohttp	positive	tests/test_proxy_functional.py:767	tests/test_proxy_functional.py:776	source	The authenticated proxy test creates a real temporary netrc file before patching the environment and making the request.
+aiomysql	positive	tests/test_load_local.py:72	tests/test_load_local.py:77	source	The warnings test calls realpath on its own filename to find the malformed fixture before the SQL call.
+aiomysql	positive	tests/test_load_local.py:89	tests/test_load_local.py:105	source	Disabling local infile prevents the upload but the coroutine still resolves the local fixture path after entering the cursor context.
+channels	negative	channels/auth.py:178	channels/auth.py:45	source	AuthMiddleware awaits resolve_scope, which awaits get_user. The database_sync_to_async decorator at line 20 keeps the backend lookup on a worker.
+channels	negative	channels/db.py:22	channels/db.py:23	source	aclose_old_connections passes Django's cleanup callable to sync_to_async before invoking it.
+discord.py	positive	discord/asset.py:89	discord/asset.py:126	source	When the caller supplies a path, AssetMixin.save opens the output on the coroutine thread after downloading the asset.
+discord.py	positive	discord/asset.py:89	discord/asset.py:127	source	The path branch writes the downloaded asset bytes to the newly opened file without yielding or offloading.
+discord.py	negative	discord/asset.py:129	discord/file.py:97	source	AssetMixin.to_file creates a BytesIO at line 174. File.__init__ treats it as an IOBase stream at line 90 and skips opening a path.
+discord.py	positive	discord/player.py:522	discord/player.py:208	source	After awaiting probe, from_probe constructs FFmpegOpusAudio directly at 586. Its superclass at 518 calls _spawn_process at 183, launching FFmpeg inline.
+discord.py	negative	discord/player.py:589	discord/player.py:669	source	The native FFprobe invocation uses check_output inside probefunc, called by the executor lambda at line 643.
+discord.py	negative	discord/player.py:589	discord/player.py:686	source	On native probe failure the fallback waits for FFmpeg with communicate inside the executor lambda at 653.
+httpcore	positive	httpcore/_async/socks_proxy.py:216	httpcore/_ssl.py:8	source	After SOCKS negotiation an HTTPS origin without a configured SSL context reaches default_ssl_context at 250, synchronously loading certifi's CA bundle.
+httpx	negative	tests/client/test_async_client.py:55	httpx/_utils.py:104	source	The posted bytes take the early ByteStream return in encode_content at line 114, before the iterable size probe.
+httpx	negative	tests/client/test_async_client.py:63	httpx/_utils.py:104	source	The JSON-only POST takes the encode_json path at _content.py:216, bypassing file-length detection.
+httpx	negative	tests/client/test_async_client.py:93	httpx/_utils.py:104	source	The async generator implements async iteration only. encode_content builds an AsyncIteratorByteStream at line 131 without probing a file descriptor.
+httpx	negative	tests/client/test_async_client.py:104	httpx/_utils.py:104	source	The ordinary generator reaches peek_filelike_length but has no fileno. The AttributeError on line 102 bypasses os.fstat before the request fails.
+httpx	positive	tests/client/test_async_client.py:12	httpx/_config.py:40	source	The HTTP/2 test constructs AsyncClient on the loop. With no SSL_CERT_FILE or SSL_CERT_DIR override, its default transport builds a context synchronously from certifi's CA file.
+aiohttp	positive	examples/client_ws.py:12	examples/client_ws.py:13	audit	start_client asks for the user's name with blocking input before it starts the WebSocket receive task.
+aiohttp	positive	tests/test_web_sendfile_functional.py:789	tests/test_web_sendfile_functional.py:797	audit	The large sendfile fixture writes 20,480 one-kilobyte chunks in a plain loop inside the async test.
+aiohttp	positive	tests/test_urldispatch.py:1093	aiohttp/web_urldispatcher.py:519	audit	While setting up its 404 case, the test calls add_static at 1094. StaticResource resolves the directory strictly before matching a request.
+aiohttp	positive	tests/test_payload.py:1327	aiohttp/payload.py:553	audit	The UTF-8 stream is opened in a worker, but reading tiop.size at 1345 makes the TextIOBase branch query its descriptor inline.
+aiohttp	negative	tests/test_payload.py:1327	aiohttp/payload.py:561	audit	The text wrapper returns at 553 before the buffered or raw FileIO path can inspect a second descriptor.
+aiohttp	negative	tests/test_worker.py:237	aiohttp/worker.py:228	audit	The parent-change test sets worker.cfg.is_ssl to False on line 248 before awaiting _run. The ternary at worker.py:105 skips certificate setup.
+aiohttp	negative	tests/test_worker.py:256	aiohttp/worker.py:231	audit	The backlog test disables TLS at 266 and checks that SockSite gets ssl_context=None, excluding CA loading.
+aiomysql	positive	tests/test_load_local.py:57	tests/test_load_local.py:59	audit	The successful load test synchronously resolves __file__ to construct its fixture path before the first query.
+aiomysql	negative	aiomysql/connection.py:1398	aiomysql/connection.py:1370	audit	send_data awaits _open_file. Its nested opener runs on the default executor at line 1375.
+aiomysql	negative	aiomysql/connection.py:1398	aiomysql/connection.py:1382	audit	Each send_data chunk is requested through _file_read, which hands freader to the executor at 1395.
+channels	negative	channels/sessions.py:223	channels/sessions.py:231	audit	Django 5.1 and later use asave. Older versions pass the bound save method to DatabaseSyncToAsync, a SyncToAsync subclass in channels/db.py.
+discord.py	positive	discord/message.py:269	discord/message.py:316	audit	Attachment.save awaits the download, then opens the destination inline when fp is a filesystem path.
+discord.py	positive	discord/message.py:269	discord/message.py:317	audit	After the path destination is opened, the coroutine writes the attachment bytes synchronously before returning the byte count.
+discord.py	negative	discord/message.py:354	discord/file.py:97	audit	Attachment.to_file wraps the download in BytesIO at line 413. The seekable IOBase branch retains that stream instead of opening a disk file.
+discord.py	positive	examples/basic_voice.py:67	discord/player.py:208	audit	The local playback command constructs FFmpegPCMAudio at 70. The player spawns FFmpeg synchronously before ctx.voice_client.play.
+discord.py	positive	examples/basic_voice.py:86	discord/player.py:208	audit	The streaming command awaits from_url. Only metadata extraction is offloaded at 43, and FFmpegPCMAudio starts the process on the loop at 50.
+httpcore	positive	httpcore/_async/http_proxy.py:191	httpcore/_ssl.py:8	audit	For an HTTPS forward proxy without a proxy context, the initial AsyncHTTPConnection built at 180 enters _connect at connection.py:78 and loads the CA file at SSL setup.
+httpcore	positive	httpcore/_async/http_proxy.py:265	httpcore/_ssl.py:8	audit	A successful CONNECT on a new tunnel with no supplied remote SSL context calls default_ssl_context at line 303, loading the CA file inline.
+httpx	positive	httpx/_client.py:1543	httpx/_utils.py:104	audit	Entering stream builds the request at 1570. A binary file passed as content has a descriptor and triggers fstat before a synchronous body could be rejected on send.
+httpx	positive	httpx/_client.py:1838	httpx/_utils.py:104	audit	post forwards content to request at 1862. An iterable with a real fileno reaches the length probe in encode_content at 121 while building the request.
+httpx	positive	httpx/_client.py:1875	httpx/_utils.py:104	audit	put forwards a file body at 1899. Request.__init__ encodes content at _models.py:408 and probes file length before any transport work.
+httpx	positive	httpx/_client.py:1912	httpx/_utils.py:104	audit	patch passes content to request at 1936. With a descriptor-backed stream the body length is read synchronously before the call to send at 1540.
+httpx	negative	tests/client/test_async_client.py:169	httpx/_config.py:52	audit	The Expect request uses AsyncClient defaults. Boolean verify=True takes the default context branch, excluding the deprecated string path check.
+httpx	negative	tests/test_content.py:54	httpx/_utils.py:104	audit	BytesIO raises UnsupportedOperation at fileno on line 102. The OSError handler measures the in-memory stream via seek without calling fstat.
+httpx	negative	tests/test_timeouts.py:16	httpx/_utils.py:104	audit	The 100 MiB PUT payload is a bytes multiplication result. encode_content returns a ByteStream at 114, never inspecting a file.
+httpx	negative	tests/test_timeouts.py:37	httpx/_utils.py:104	audit	Both pool-timeout requests are empty GETs. No content, form, file or JSON argument triggers a file size probe.

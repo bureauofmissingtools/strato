@@ -28,6 +28,10 @@ jobs:
         run: python tests/test_runtime.py
       - name: Test the offline audit comparison harness
         run: python -m unittest discover -s experiments/audits
+      - name: Validate accuracy benchmark offline
+        run: |
+          python experiments/accuracy/benchmark.py --validate-only
+          python -m unittest discover -s experiments/accuracy
       - name: Check published examples against the CLI
         run: |
           cargo build --locked -p strato_cli
