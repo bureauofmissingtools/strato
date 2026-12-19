@@ -4,12 +4,12 @@ Audit the current repository for blocking calls that can stall Python’s asynci
 
 ## Inspect without changing the repository
 
-Read the repository instructions and identify the Python project roots. Do not edit files, install project dependencies, run application code, or write reports, caches, or baselines in the repository. Return the report in chat.
+Read the repository instructions and identify the Python project roots. Do not edit files, install project dependencies, run application code, or write reports or baselines in the repository. Return the report in chat.
 
 From the repository root, run the following command. If the repository contains independent Python projects with separate configurations, run it from each project root instead.
 
 ```bash
-uvx strato check . --no-cache --all-paths --output json
+uvx strato check . --all-paths --output json
 ```
 
 If uvx is unavailable, use an installed `strato` with the same arguments. If neither is available, report the blocker and link to the [quickstart](https://strato.penukonda.me/#quickstart).

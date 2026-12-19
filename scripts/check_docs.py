@@ -47,7 +47,7 @@ def check_impact(binary, root):
     (audit,) = blocks(BOOK / "audit.md", "bash")
     launcher, tool, command, path, *flags = audit.split()
     assert (launcher, tool, command, path) == ("uvx", "strato", "check", ".")
-    assert "--no-cache" in flags and "--all-paths" in flags
+    assert "--all-paths" in flags
     hits = json.loads(run(binary, project, 1, *flags))
     chains = [[link["function"] for link in d["chain"]] for d in hits["diagnostics"]]
     assert len(chains) == 3 and sum("article" in chain for chain in chains) == 2
