@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -106,8 +107,86 @@ def check_diff(binary, project):
     diff = json.loads(result)
     (new,) = diff["new_exposures"]
     assert new["entry"]["function"] == "handler_b" and new["existing_terminal"]
+    assert new["change"] == "new_intervention"
+    assert [link["function"] for link in new["chain"]][-1] == "time.sleep"
     assert diff["unchanged"] == 1 and not diff["no_longer_observed"]
     run(binary, project, 0, "head.json", path="head.json", command="diff")
+    if sys.platform.startswith("linux"):
+        check_comparison_action(binary, project, base, head)
+
+
+def check_comparison_action(binary, project, base, head):
+    earlier = shutil.copytree(project, project.parent / "earlier version")
+    (earlier / "main.py").write_text(base, encoding="utf-8")
+    env = dict(
+        os.environ,
+        PATH=str(binary.parent) + os.pathsep + os.environ["PATH"],
+        RUNNER_TEMP=str(project.parent),
+        BASE_PATH=str(earlier),
+        SCAN_PATH=str(project),
+        STRICT="false",
+    )
+
+    def compare(expected, fail="false"):
+        result = subprocess.run(
+            ["bash", ROOT / "scripts/compare-projects.sh"],
+            env=dict(env, FAIL_ON_COVERAGE_LOSS=fail),
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == expected, result
+        return result.stdout
+
+    assert "handler_b" in compare(1)
+    source = project / "main.py"
+    source.write_text(base + "\ndef call(f): f()\n", encoding="utf-8")
+    assert "unresolved_calls" in compare(0)
+    assert "unresolved_calls" in compare(1, "true")
+    source.write_text(head, encoding="utf-8")
+
+
+def check_responsiveness(binary, root):
+    for name in ("stress", "starvation"):
+        shutil.copytree(ROOT / "examples" / name, root / name)
+        assert (
+            f"{{{{#include ../../../examples/{name}/main.py}}}}"
+            in blocks(f"{name}.md")[0]
+        )
+    starvation = root / "starvation"
+    run(binary, starvation, 0)
+    result = run(binary, starvation, 1, "--output", "json", command="starvation")
+    (loop,) = json.loads(result)["diagnostics"]
+    assert (loop["code"], loop["line"], loop["iterations"]) == (
+        "STARVATION001",
+        3,
+        100_000,
+    )
+
+    # Only launch the trusted bundled example. Check the budget and the saved report.
+    project = root / "stress"
+    args = ["--filesystem-delay", "20ms", "--max-lag-ms", "5"]
+    result = subprocess.run(
+        [binary, "stress", *args, "--", sys.executable, "main.py"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 1, result
+    data = json.loads(
+        run(
+            binary,
+            project,
+            0,
+            "--output",
+            "json",
+            path="strato-stress.json",
+            command="report",
+        )
+    )
+    assert data["stress"]["injections"] == 1 and data["timer_lag"]["max_ms"] > 5
+    (site,) = data["sites"]
+    assert (site["file"], site["operation"]) == ("main.py", "builtins.open")
 
 
 def check_runtime(binary, root):
@@ -170,6 +249,7 @@ def check(binary, root):
         "impact.txt": check_impact(binary, root),
     }
     check_runtime(binary, root)
+    check_responsiveness(binary, root)
     (public,) = blocks("supporting-systems.md")
     library = project("library", {"app.py": public})
     run(binary, library, 0)

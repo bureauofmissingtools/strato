@@ -82,9 +82,17 @@ fn a_new_async_entry_sharing_an_existing_intervention_fails_the_gate() {
     assert_eq!(new[0]["entry"]["function"], "second");
     assert_eq!(new[0]["fingerprint"], base["diagnostics"][0]["fingerprint"]);
     assert_eq!(new[0]["existing_terminal"], true);
+    assert_eq!(new[0]["change"], "new_entry");
+    assert_eq!(new[0]["chain"][1]["function"], "shared");
+    assert_eq!(new[0]["chain"][1]["line"], 4);
     assert_eq!(new[0]["intervention_location"]["line"], 4);
     let text = run(root, DIFF, 1);
     assert!(text.contains("second -> time.sleep"), "{text}");
+    assert!(text.contains("second -> shared ->"), "{text}");
+    assert!(
+        text.contains("new caller at an existing boundary"),
+        "{text}"
+    );
     assert!(text.contains("existing blocking site main.py:3"), "{text}");
     assert!(text.contains("Async boundary at main.py:4"), "{text}");
 }
@@ -103,17 +111,67 @@ fn repeated_interventions_and_new_terminals_are_distinct_and_stable() {
     assert_eq!(delta["unchanged"], 1);
     let new = delta["new_exposures"].as_array().unwrap();
     assert_eq!(new.len(), 2);
-    assert_eq!(
+    assert!(
         new.iter()
-            .filter(|d| d["existing_terminal"] == true)
-            .count(),
-        1
+            .any(|d| d["existing_terminal"] == true && d["change"] == "new_intervention")
     );
+    assert!(
+        new.iter()
+            .any(|d| d["existing_terminal"] == false && d["change"] == "new_terminal")
+    );
+    let text = run(root, DIFF, 1);
+    assert!(
+        text.contains("new async boundary, existing blocking site"),
+        "{text}"
+    );
+    assert!(text.contains("new blocking site"), "{text}");
     scan["diagnostics"].as_array_mut().unwrap().reverse();
     fs::write(root.join("head.json"), scan.to_string()).unwrap();
     assert_eq!(diff(root, 1), delta);
     check(root, "head.json", &format!("\n\n{BASE}"), &["--cache"], 1);
     assert_eq!(diff(root, 0)["unchanged"], 1);
+}
+
+#[test]
+fn group_by_entry_site_and_change_showing_a_shortest_chain() {
+    let dir = project();
+    let root = dir.path();
+    check(root, "base.json", BASE, &[], 1);
+    let head = format!(
+        "{BASE}def indirectly(): block()
+async def second():
+    await shared()
+    indirectly()
+    block()
+async def third(): block()
+"
+    );
+    let mut scan = check(root, "head.json", &head, &[], 1);
+    let delta = diff(root, 1);
+    let rows = delta["new_exposures"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        let original = scan["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["fingerprint"] == row["fingerprint"] && d["chain"][0] == row["entry"])
+            .unwrap();
+        assert_eq!(row["chain"], original["chain"]);
+    }
+    let text = run(root, DIFF, 1);
+    assert!(text.starts_with("4 new exposures, 1 unchanged"), "{text}");
+    // Two changes in second, one in third. Only the two newly added
+    // boundaries in second collapse into a single group.
+    assert_eq!(text.matches("second -> time.sleep (").count(), 2, "{text}");
+    assert_eq!(text.matches("third -> time.sleep (").count(), 1, "{text}");
+    assert!(text.contains("2 paths"), "{text}");
+    assert!(text.contains("Async boundary at main.py:9:"), "{text}");
+    assert!(!text.contains("indirectly"), "{text}");
+    scan["diagnostics"].as_array_mut().unwrap().reverse();
+    fs::write(root.join("head.json"), scan.to_string()).unwrap();
+    assert_eq!(run(root, DIFF, 1), text);
+    assert_eq!(diff(root, 1), delta);
 }
 
 #[test]
@@ -136,6 +194,22 @@ fn coverage_losses_are_separate_from_exposure_changes() {
     assert!(text.contains("no longer observed"), "{text}");
     assert!(text.contains("Coverage losses"), "{text}");
     assert!(!text.contains("fixed"));
+    assert_eq!(delta["fail_on_coverage_loss"], false);
+    let gate = [DIFF, &["--fail-on-coverage-loss"]].concat();
+    let gated = run(root, &gate, 1);
+    assert!(gated.contains("Coverage losses (failed policy)"), "{gated}");
+    let gated = run(root, &[&gate[..], &["--output", "json"]].concat(), 1);
+    let gated: Value = serde_json::from_str(&gated).unwrap();
+    assert_eq!(gated["fail_on_coverage_loss"], true);
+    assert_eq!(gated["exit_code"], 1);
+    assert_eq!(gated["coverage_losses"], delta["coverage_losses"]);
+    assert_eq!(gated["no_longer_observed"], delta["no_longer_observed"]);
+    // Pre-existing gaps do not fail a no-change review.
+    run(
+        root,
+        &["diff", "head.json", "head.json", "--fail-on-coverage-loss"],
+        0,
+    );
     fs::remove_file(helper).unwrap();
     check(root, "head.json", "async def broken(:\n", &[], 3);
     assert!(run(root, DIFF, 2).contains("no usable analysis"));

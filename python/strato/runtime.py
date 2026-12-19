@@ -12,6 +12,49 @@ from pathlib import Path
 _DEFAULT = Path("strato-runtime.json")
 
 
+def _delay(value):
+    ms = float(value[:-2] if value.endswith("ms") else value)
+    if not 0 < ms <= 1000:
+        raise argparse.ArgumentTypeError("use a delay above 0 and at most 1000 ms")
+    return ms
+
+
+def _stress_summary(data):
+    stress = data["stress"]
+    lag = data["timer_lag"]
+    budget = stress["max_lag_ms"]
+    print(
+        f"strato stress: injected {stress['filesystem_delay_ms']:g} ms per "
+        f"filesystem call on the loop (count {stress['injections']}). "
+        f"Max timer lag {lag['max_ms']:.3f} ms (sample count {lag['ticks']}).",
+        file=sys.stderr,
+    )
+    if not data["profiled_runs"] or (
+        data["profiled_runs"] != data["loop_runs"] or stress["interrupted_runs"]
+    ):
+        print(
+            "strato stress: incomplete loop profiling. Check the asyncio loop "
+            "implementation and other profilers.",
+            file=sys.stderr,
+        )
+        return 2
+    if not stress["injections"]:
+        print(
+            "strato stress: no delays injected. Check --root, workload coverage "
+            "and whether the operations run in workers.",
+            file=sys.stderr,
+        )
+    if not lag["ticks"]:
+        print(
+            "strato stress: no timer samples. Run a longer workload.", file=sys.stderr
+        )
+        return 2 if budget is not None else 0
+    if budget is not None and lag["max_ms"] > budget:
+        print(f"strato stress: exceeded the {budget:g} ms lag budget.", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _record(args):
     output = args.output.absolute()
     root = args.root.resolve(strict=True)
@@ -21,6 +64,17 @@ def _record(args):
         raise ValueError("--output must name a file")
     if not math.isfinite(args.threshold_ms) or args.threshold_ms <= 0:
         raise ValueError("--threshold-ms must be finite and positive")
+    stress = None
+    if args.mode == "stress":
+        budget = args.max_lag_ms
+        if budget is not None and (not math.isfinite(budget) or budget <= 0):
+            raise ValueError("--max-lag-ms must be finite and positive")
+        stress = {
+            "filesystem_delay_ms": args.filesystem_delay,
+            "max_lag_ms": budget,
+            "injections": 0,
+            "interrupted_runs": 0,
+        }
 
     # The standalone binary embeds the probe. The Python package ships it
     # alongside this module. The target interpreter need not install Strato.
@@ -37,7 +91,7 @@ def _record(args):
         startup.write_text(
             probe
             + "\n_restore_startup()\n"
-            + f"_install({str(root)!a}, {str(result)!a}, {args.threshold_ms!r})\n",
+            + f"_install({str(root)!a}, {str(result)!a}, {args.threshold_ms!r}, {stress!r})\n",
             encoding="utf-8",
         )
         env = os.environ.copy()
@@ -52,12 +106,13 @@ def _record(args):
                     "no recording produced. Run a Python command with site startup "
                     "and PYTHONPATH enabled (without -I, -E or -S)"
                 )
-            _load(result, "1.0")
+            recording = _load(result, "1.0")
+            policy = _stress_summary(recording) if stress else 0
             result.replace(output)
         except (OSError, ValueError) as exc:
-            print(f"strato record: {exc}", file=sys.stderr)
+            print(f"strato {args.mode}: {exc}", file=sys.stderr)
             return status or 2
-        return status
+        return status or policy
 
 
 def _load(path, version):
@@ -127,13 +182,15 @@ def _sites(observations, check):
 
 def _text(data):
     lag = data["timer_lag"]
+    stress = data.get("stress")
+    interval = 1 if stress else 10
     lines = [
         (
             f"Profiled {data['profiled_runs']}/{data['loop_runs']} asyncio loop runs. "
             f"Dropped {data['dropped_calls']} calls."
         ),
         (
-            f"Timer lag (10 ms interval): {lag['ticks']} ticks, "
+            f"Timer lag ({interval} ms interval): {lag['ticks']} ticks, "
             f"{lag['over_threshold']} at least {data['threshold_ms']:g} ms, "
             f"max {lag['max_ms']:.3f} ms."
         ),
@@ -142,6 +199,12 @@ def _text(data):
         "",
         "Site | Static callers | Observed calls | Total ms | Max ms | At threshold or above",
     ]
+    if stress:
+        lines.insert(
+            0,
+            f"Stress test. Timings include injected delays "
+            f"({stress['injections']} × {stress['filesystem_delay_ms']:g} ms).",
+        )
     for row in data["sites"]:
         location = f"{row['file']}:{row['line']}" if row["file"] else "<unknown>"
         if row["column"]:
@@ -168,7 +231,7 @@ def _report(args):
 
 def main():
     parser = argparse.ArgumentParser(prog="strato")
-    commands = parser.add_subparsers(required=True)
+    commands = parser.add_subparsers(dest="mode", required=True)
     record = commands.add_parser(
         "record", help="Observe a Python asyncio workload locally"
     )
@@ -179,6 +242,15 @@ def main():
     )
     record.add_argument("command", nargs=argparse.REMAINDER, help="-- python ...")
     record.set_defaults(run=_record)
+    stress = commands.add_parser(
+        "stress", help="Delay project filesystem operations on the asyncio loop"
+    )
+    stress.add_argument("--output", type=Path, default=Path("strato-stress.json"))
+    stress.add_argument("--root", type=Path, default=Path.cwd())
+    stress.add_argument("--filesystem-delay", required=True, type=_delay, metavar="MS")
+    stress.add_argument("--max-lag-ms", type=float, help="Maximum timer lag in ms")
+    stress.add_argument("command", nargs=argparse.REMAINDER, help="-- python ...")
+    stress.set_defaults(run=_record, threshold_ms=10)
     report = commands.add_parser("report", help="Summarize a local recording")
     report.add_argument("file", nargs="?", type=Path, default=_DEFAULT)
     report.add_argument("--check", type=Path, help="JSON from strato check --all-paths")

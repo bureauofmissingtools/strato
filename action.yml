@@ -1,11 +1,17 @@
 name: Strato
-description: Check an asyncio project with the installed Strato CLI and save SARIF
+description: Check an asyncio project and save SARIF, or compare two checked-out project roots
 inputs:
   path:
     description: Path to check within the checked-out repository
     default: '.'
   strict:
     description: Also reject warnings and unresolved calls
+    default: 'false'
+  base-path:
+    description: Compare path against this checked-out base directory instead of producing SARIF
+    default: ''
+  fail-on-coverage-loss:
+    description: Fail a comparison if analysis loses coverage
     default: 'false'
 outputs:
   exit-code:
@@ -23,6 +29,8 @@ runs:
       env:
         SCAN_PATH: ${{ inputs.path }}
         STRICT: ${{ inputs.strict }}
+        BASE_PATH: ${{ inputs.base-path }}
+        FAIL_ON_COVERAGE_LOSS: ${{ inputs.fail-on-coverage-loss }}
       run: |
         args=()
         case "$STRICT" in
@@ -30,6 +38,15 @@ runs:
           false) ;;
           *) echo "strict must be true or false" >&2; exit 2 ;;
         esac
+        if [[ -n "$BASE_PATH" ]]; then
+          status=0
+          bash "$GITHUB_ACTION_PATH/scripts/compare-projects.sh" || status=$?
+          echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+          exit "$status"
+        elif [[ "$FAIL_ON_COVERAGE_LOSS" != false ]]; then
+          echo "fail-on-coverage-loss requires base-path" >&2
+          exit 2
+        fi
         report=$(mktemp "$RUNNER_TEMP/strato.XXXXXX")
         status=0
         strato check --all-paths --output sarif "${args[@]}" -- "$SCAN_PATH" >"$report" || status=$?

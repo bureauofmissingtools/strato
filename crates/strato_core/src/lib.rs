@@ -21,6 +21,7 @@ mod policy;
 pub mod propagator;
 pub mod reporter;
 pub mod semantics;
+pub mod starvation;
 pub mod types;
 
 pub use impact::analyze_impact;
@@ -305,11 +306,25 @@ struct AnalysisRun<'a> {
     limited: bool,
 }
 
-fn with_analysis<T>(
+// Keep the Ruff/ty query phase shared, while letting each analysis extract
+// its own run-local facts before releasing the facade.
+struct ProjectGraph {
+    manifest: types::FileManifest,
+    syntax_by_path: BTreeMap<Utf8PathBuf, FileSyntax>,
+    graph: graph::CallGraph,
+    warnings: Vec<AnalysisWarning>,
+    coverage: coverage::Coverage,
+}
+
+fn prepare_project<T>(
     paths: &[impl AsRef<std::path::Path>],
     options: &AnalysisOptions,
-    consume: impl FnOnce(AnalysisRun<'_>) -> Result<T, AnalysisError>,
-) -> Result<T, AnalysisError> {
+    collect: impl FnOnce(
+        &types::FileManifest,
+        &parser::ParsedProject,
+        &mut Vec<AnalysisWarning>,
+    ) -> Result<T, AnalysisError>,
+) -> Result<(ProjectGraph, T), AnalysisError> {
     let mut manifest = discovery::discover_paths(paths, options)?;
     apply_overrides(&mut manifest.config, options)?;
     if options.clear_cache {
@@ -333,7 +348,7 @@ fn with_analysis<T>(
     let semantics = semantics::analyze_semantics(&parsed)?;
     // The remaining stages use only Strato facts. Release Salsa before building
     // potentially large graph explanations and output.
-    let filter = policy::Filter::new(&manifest, &parsed, options, &mut warnings)?;
+    let extra = collect(&manifest, &parsed, &mut warnings)?;
     drop(parsed.facade);
     warnings.extend(parsed.warnings);
     warnings.extend(semantics.warnings.clone());
@@ -359,9 +374,38 @@ fn with_analysis<T>(
             &manifest.config.property_dispatch,
         )?;
     }
+    Ok((
+        ProjectGraph {
+            manifest,
+            syntax_by_path: parsed.syntax_by_path,
+            graph,
+            warnings,
+            coverage,
+        },
+        extra,
+    ))
+}
+
+fn with_analysis<T>(
+    paths: &[impl AsRef<std::path::Path>],
+    options: &AnalysisOptions,
+    consume: impl FnOnce(AnalysisRun<'_>) -> Result<T, AnalysisError>,
+) -> Result<T, AnalysisError> {
+    let (
+        ProjectGraph {
+            manifest,
+            syntax_by_path,
+            mut graph,
+            warnings,
+            coverage,
+        },
+        filter,
+    ) = prepare_project(paths, options, |manifest, parsed, warnings| {
+        policy::Filter::new(manifest, parsed, options, warnings)
+    })?;
     let propagation = propagator::propagate_for_project(
         &mut graph,
-        &parsed.syntax_by_path,
+        &syntax_by_path,
         &manifest.config.root,
         options.public_api,
     );
@@ -379,7 +423,7 @@ fn with_analysis<T>(
             project_root: &manifest.config.root,
             graph: &graph,
             propagation: &propagation,
-            syntax_by_path: &parsed.syntax_by_path,
+            syntax_by_path: &syntax_by_path,
             source_text_by_path: &source_text_by_path,
             blocking_database: &manifest.blocking_database,
             warnings: &warnings,

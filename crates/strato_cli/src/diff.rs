@@ -14,7 +14,12 @@ use strato_core::{STRATO_VERSION, ScanMetadata, reporter::REPORT_VERSION};
 
 use crate::{args::ImpactFormat, output::text::count};
 
-pub(crate) fn run(base: &Path, head: &Path, format: ImpactFormat) -> i32 {
+pub(crate) fn run(
+    base: &Path,
+    head: &Path,
+    format: ImpactFormat,
+    fail_on_coverage_loss: bool,
+) -> i32 {
     let (base, head) = match read(base).and_then(|a| read(head).map(|b| (a, b))) {
         Ok(pair) => pair,
         Err(error) => {
@@ -31,7 +36,7 @@ pub(crate) fn run(base: &Path, head: &Path, format: ImpactFormat) -> i32 {
         );
         return 2;
     }
-    let diff = compare(&base, &head);
+    let diff = compare(&base, &head, fail_on_coverage_loss);
     crate::write_output(diff.exit_code, |out| match format {
         ImpactFormat::Json => {
             serde_json::to_writer_pretty(&mut *out, &diff)?;
@@ -92,7 +97,7 @@ struct Warning {
     message: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
 struct Location {
     file: String,
     line: NonZeroUsize,
@@ -109,7 +114,7 @@ struct Diagnostic {
     additional_paths: Option<NonZeroUsize>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
 struct Link {
     function: String,
     file: Option<String>,
@@ -219,12 +224,24 @@ struct Diff<'a> {
     unchanged: usize,
     no_longer_observed: Vec<Exposure<'a>>,
     coverage_losses: Vec<Loss<'a>>,
+    fail_on_coverage_loss: bool,
     exit_code: i32,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+enum Change {
+    #[serde(rename = "new_entry")]
+    Entry,
+    #[serde(rename = "new_intervention")]
+    Intervention,
+    #[serde(rename = "new_terminal")]
+    Terminal,
 }
 
 #[derive(Serialize)]
 struct Exposure<'a> {
     entry: &'a Link,
+    chain: &'a [Link],
     fingerprint: &'a str,
     intervention_location: &'a Location,
     terminal_fingerprint: &'a str,
@@ -232,18 +249,22 @@ struct Exposure<'a> {
     target: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     existing_terminal: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<Change>,
 }
 
 impl<'a> From<&'a Diagnostic> for Exposure<'a> {
     fn from(d: &'a Diagnostic) -> Self {
         Self {
             entry: &d.chain[0],
+            chain: &d.chain,
             fingerprint: &d.fingerprint,
             intervention_location: &d.intervention_location,
             terminal_fingerprint: &d.terminal_fingerprint,
             terminal_location: &d.terminal_location,
             target: &d.chain[d.chain.len() - 1].function,
             existing_terminal: None,
+            change: None,
         }
     }
 }
@@ -274,8 +295,15 @@ fn exposures(check: &Check) -> BTreeMap<Identity<'_>, Exposure<'_>> {
     rows
 }
 
-fn compare<'a>(base: &'a Check, head: &'a Check) -> Diff<'a> {
+fn compare<'a>(base: &'a Check, head: &'a Check, fail_on_coverage_loss: bool) -> Diff<'a> {
     let mut previous = exposures(base);
+    // Compare against all base paths, including those matched to another
+    // caller earlier in this loop. One boundary can have many callers.
+    let interventions = base
+        .diagnostics
+        .iter()
+        .map(|d| d.fingerprint.as_str())
+        .collect::<BTreeSet<_>>();
     let terminals = base
         .diagnostics
         .iter()
@@ -284,17 +312,28 @@ fn compare<'a>(base: &'a Check, head: &'a Check) -> Diff<'a> {
     let mut new_exposures = Vec::new();
     for (key, mut row) in exposures(head) {
         if previous.remove(&key).is_none() {
-            row.existing_terminal = Some(terminals.contains(row.terminal_fingerprint));
+            let change = if !terminals.contains(row.terminal_fingerprint) {
+                Change::Terminal
+            } else if interventions.contains(row.fingerprint) {
+                Change::Entry
+            } else {
+                Change::Intervention
+            };
+            row.existing_terminal = Some(change != Change::Terminal);
+            row.change = Some(change);
             new_exposures.push(row);
         }
     }
+    let coverage_losses = losses(base, head);
+    let fail = !new_exposures.is_empty() || (fail_on_coverage_loss && !coverage_losses.is_empty());
     Diff {
         version: "1.0",
         unchanged: head.diagnostics.len() - new_exposures.len(),
-        exit_code: i32::from(!new_exposures.is_empty()),
+        exit_code: i32::from(fail),
         new_exposures,
         no_longer_observed: previous.into_values().collect(),
-        coverage_losses: losses(base, head),
+        coverage_losses,
+        fail_on_coverage_loss,
     }
 }
 
@@ -396,25 +435,48 @@ impl Diff<'_> {
             self.unchanged,
             self.no_longer_observed.len()
         )?;
+        // Only collapse the text view. Preserve all locations and paths in
+        // JSON, and keep distinct kinds of change visible at the same site.
+        let mut groups = BTreeMap::new();
         for row in &self.new_exposures {
+            let key = (
+                row.entry,
+                row.terminal_location,
+                row.terminal_fingerprint,
+                row.change.expect("classified addition"),
+            );
+            let (sample, paths) = groups.entry(key).or_insert((row, 0));
+            *paths += 1;
+            if (row.chain.len(), row.intervention_location)
+                < (sample.chain.len(), sample.intervention_location)
+            {
+                *sample = row;
+            }
+        }
+        for ((entry, terminal, _, change), (row, paths)) in groups {
             let site = row.intervention_location;
-            let terminal = row.terminal_location;
-            let status = if row.existing_terminal == Some(true) {
-                "existing"
-            } else {
-                "new"
+            let status = match change {
+                Change::Entry => "new caller at an existing boundary, existing blocking site",
+                Change::Intervention => "new async boundary, existing blocking site",
+                Change::Terminal => "new blocking site",
             };
             writeln!(
                 out,
-                "  + {}:{}  {} -> {} ({status} blocking site {}:{}:{})",
-                row.entry.file.as_deref().expect("validated entry"),
-                row.entry.line.expect("validated entry"),
-                row.entry.function,
+                "  + {}:{}  {} -> {} ({status} {}:{}:{})",
+                entry.file.as_deref().expect("validated entry"),
+                entry.line.expect("validated entry"),
+                entry.function,
                 row.target,
                 terminal.file,
                 terminal.line,
                 terminal.column
             )?;
+            let chain = row
+                .chain
+                .iter()
+                .map(|link| link.function.as_str())
+                .collect::<Vec<_>>();
+            writeln!(out, "    {} · {}", count(paths, "path"), chain.join(" -> "))?;
             writeln!(
                 out,
                 "    Async boundary at {}:{}:{}",
@@ -422,7 +484,12 @@ impl Diff<'_> {
             )?;
         }
         if !self.coverage_losses.is_empty() {
-            writeln!(out, "\nCoverage losses")?;
+            let status = if self.fail_on_coverage_loss {
+                " (failed policy)"
+            } else {
+                ""
+            };
+            writeln!(out, "\nCoverage losses{status}")?;
             for loss in &self.coverage_losses {
                 writeln!(
                     out,

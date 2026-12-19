@@ -43,24 +43,54 @@ if [ "$status" -gt 1 ]; then exit "$status"; fi
 strato diff base.json head.json
 ```
 
-Both `check` commands can exit 1 and still produce valid reports. The snippets let `diff` decide whether new exposures should fail the job. Enforce any required [coverage checks](#choose-a-policy) separately. A grouped report, partial scan, active baseline or waived finding can hide callers. Strato rejects these inputs and incompatible reports with exit 2.
+Both `check` commands can exit 1 and still produce valid reports. The snippets let `diff` decide whether the change should fail the job. A grouped report, partial scan, active baseline or waived finding can hide callers. Strato rejects these inputs and incompatible reports with exit 2.
 
-To reproduce, copy [A12](https://github.com/tasercake/strato/tree/main/tests/fixtures/a12_multiple_callers) into an empty directory. Remove `handler_b` for the base scan and restore it for the second scan. Expect **exit 1**, one unchanged exposure and one new exposure. Both handlers reach the same `time.sleep`. Repeating the comparison with identical reports exits 0.
+Add `--fail-on-coverage-loss` to the `diff` command to fail with exit 1 when the comparison detects a coverage loss, even if no new exposure appears. Existing gaps shared by both revisions do not trigger this option. Use the [check policies](#choose-a-policy) to reject existing gaps too.
+
+To reproduce, copy [A12](https://github.com/tasercake/strato/tree/main/tests/fixtures/a12_multiple_callers) into an empty directory. Remove `handler_b` for the base scan and restore it for the second scan. Expect **exit 1**, one unchanged exposure and one new exposure. Both handlers reach the same `time.sleep`. The call to `helper()` in `handler_b` is a new async boundary, so the change is `new_intervention`. Repeating the comparison with identical reports exits 0.
 
 ### Read a comparison
 
-Use `strato diff base.json head.json --output json` for a versioned report. Each exposure combines the entry's file and function name with the [intervention fingerprint](./appendix-c-output-format-specifications.md#fingerprints). Moving a function down a few lines preserves its identity. Renaming it can produce a removal and an addition.
+Text output groups new paths by async entry, blocking site and kind of change. Each group shows its path count, a shortest call chain, that chain's async boundary and the terminal operation. Use `strato diff base.json head.json --output json` to inspect every path. Each exposure combines the entry's file and function name with the [intervention fingerprint](./appendix-c-output-format-specifications.md#fingerprints). Moving a function down a few lines preserves its identity. Renaming it can produce a removal and an addition.
 
-- `new_exposures` lists entries, intervention and terminal locations, fingerprints and targets. `existing_terminal` is true when the base report already contained the blocking site.
-- `unchanged` counts matches. `no_longer_observed` lists paths missing from the second scan. Check why they disappeared before counting them as fixes.
-- `coverage_losses` flags missing sources or stubs, failed files, newly missing imports, omitted local definitions, extra unresolved calls and new warnings. A deliberately deleted file can appear here. Review unexpected changes with [`strato doctor`](./supporting-systems.md#doctor-options).
-- `exit_code` is 1 if there are new exposures and 0 otherwise. Coverage losses alone leave it at 0.
+| `change` in `new_exposures` | What to review |
+|---|---|
+| `new_entry` | A different async caller reaches an existing intervention. Check the caller even if a baseline already accepts that intervention. |
+| `new_intervention` | A different async boundary reaches an existing blocking site. Inspect the call at `intervention_location`. |
+| `new_terminal` | The base scan had no matching blocking site. Check `terminal_location` for a new operation or a change to its identity. |
+
+- `new_exposures` lists the entry, `chain`, intervention and terminal locations, fingerprints and target for each addition. `existing_terminal` is true when the base report already contained the blocking site.
+- `unchanged` counts matches. `no_longer_observed` lists missing paths with their original chains. Check why they disappeared before counting them as fixes.
+- `coverage_losses` flags missing sources or stubs, failed files, newly missing imports, omitted local definitions, extra unresolved calls and new warnings. A deliberately deleted file can appear here. Unresolved calls are compared by count per file, so one newly unresolved call can replace another undetected. Review unexpected changes with [`strato doctor`](./supporting-systems.md#doctor-options).
+- `exit_code` is 1 for new exposures or for coverage losses when `fail_on_coverage_loss` is true. Otherwise it is 0.
 
 ## GitHub Actions
 
 The [working scan job](https://github.com/tasercake/strato/blob/main/.github/workflows/ci.yml#L12) downloads the tested Linux wheel, installs it, checks a directory and uploads SARIF. It grants `contents: read`, `actions: read` and `security-events: write` on pushes to main.
 
 The [composite Action](https://github.com/tasercake/strato/blob/main/action.yml) expects `strato` on PATH. Pin the Action and binary together. It accepts `path` and `strict`, uses `--all-paths` and returns `exit-code` and, when available, `sarif`. Run the upload even on a policy rejection if the SARIF output exists. The scan step preserves failure status.
+
+### Compare pull request checkouts
+
+To gate new exposures, check out the base and proposed revisions side by side. With a matching [unstable CLI](./installation.md#unstable) already on PATH, add these steps to a `pull_request` job. This example uses the Action from the base checkout of Strato itself. In another repository, replace `./base` in the `uses` field with `tasercake/strato@<pinned-commit>`.
+
+```yaml
+- uses: actions/checkout@v7.0.1
+  with:
+    ref: ${{ github.event.pull_request.base.sha }}
+    path: base
+- uses: actions/checkout@v7.0.1
+  with:
+    ref: ${{ github.event.pull_request.head.sha }}
+    path: proposed
+- uses: ./base
+  with:
+    base-path: base
+    path: proposed
+    fail-on-coverage-loss: 'true'
+```
+
+Use the two project roots as the paths. With `base-path`, the Action runs two uncached full scans, prints the comparison and returns its status in `exit-code`. This mode produces no SARIF. Expect exit 0 for unchanged exposures and coverage, 1 for a new exposure or a coverage loss with the option above, and 2 for incompatible reports. Set `strict: 'true'` to also run `strato doctor . --strict` on the proposed revision if the comparison passes.
 
 ## Pre-commit
 

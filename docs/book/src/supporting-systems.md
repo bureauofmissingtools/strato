@@ -1,6 +1,6 @@
 # CLI and exit codes
 
-This page tracks [the unstable build](./installation.md#unstable). The 0.1.0 release lacks the new summary, `--public-api`, `--details`, `doctor`, `diff`, `record` and `report`.
+This page tracks [the unstable build](./installation.md#unstable). The 0.1.0 release lacks the new summary, `--public-api`, `--details`, `doctor`, `diff`, `record`, `report`, `stress` and `starvation`.
 
 ## CLI interface
 
@@ -106,10 +106,26 @@ The command shares project selection, `--config`, Python version, cache options,
 ## Diff options
 
 ```text
-strato diff BASE.json HEAD.json [--output text|json]
+strato diff BASE.json HEAD.json [--fail-on-coverage-loss] [--output text|json]
 ```
 
-Compare two full, expanded `check` reports in base-to-head order. The default text output lists new exposures and coverage losses. Use `--output json` to also inspect individual paths that disappeared. See [how to generate compatible reports](./ci.md#compare-two-revisions).
+Compare two full, expanded `check` reports in base-to-head order. Text groups new exposures by caller, terminal and change type. Use `--output json` to inspect every chain, including paths that disappeared. Add `--fail-on-coverage-loss` to reject [reported coverage losses](./ci.md#read-a-comparison) even when no new path appears. See [how to generate compatible reports](./ci.md#compare-two-revisions).
+
+## Starvation options
+
+```text
+strato starvation [PATHS...] [--output text|json] [OPTIONS]
+```
+
+Run this [experimental static check](./starvation.md) separately to look for loops that can keep the event loop busy without suspending. Use the same project selection and Python target as `check`. Use `--output json` for structured loop evidence. The ordinary blocking scan remains unchanged.
+
+## Stress options
+
+```text
+strato stress --filesystem-delay MS [--max-lag-ms MS] [--root DIR] [--output FILE] -- python ...
+```
+
+**This executes the supplied command and deliberately delays supported filesystem calls.** Use [a trusted test workload](./stress.md). Specify a positive delay up to 1000 ms per call, such as `5` or `5ms`. The default root is the current directory. Use `--max-lag-ms` to fail if the maximum measured timer lag exceeds a positive budget. Read the saved recording with `strato report strato-stress.json` or pass the path you chose with `--output`.
 
 ## Record and report options
 
@@ -125,13 +141,13 @@ strato report [FILE] [--check FILE] [--output text|json]
 | Code | Meaning |
 |------|---------|
 | 0 | Policy passed. Advisory findings and analysis warnings may still be present. |
-| 1 | A coverage check failed, `check` exceeded its finding budget or `diff` found new exposures. |
+| 1 | A coverage gate failed, `check` or `starvation` exceeded its finding budget, `diff` found new exposures or `stress` exceeded the lag budget. |
 | 2 | Invalid arguments, invalid configuration or fatal setup, I/O or reporting failure. |
 | 3 | No usable selected sources, including when all selected files fail to parse. |
 
 `impact` and `doctor` return 0 with findings when the coverage policy passes. Use `--strict` to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.
 
-`diff` exits 0 for coverage losses alone and 2 for incompatible reports. `report` exits 0 on success regardless of measured durations. `record` passes through the child command's status, which can fall outside this table. If the child succeeds but recording fails, `record` exits 2.
+`diff` exits 0 for coverage losses alone unless `--fail-on-coverage-loss` is set. Incompatible reports exit 2. `report` exits 0 on success regardless of measured durations. `record` and `stress` preserve a failing child command's status, which can fall outside this table. If the child succeeds but recording fails, both exit 2. Incomplete loop profiling or a requested budget without timer samples also makes `stress` exit 2.
 
 A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use `strato check -v` to inspect analysis coverage, particularly after changing import paths.
 

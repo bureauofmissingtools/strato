@@ -5,6 +5,7 @@ mod diff;
 mod doctor;
 mod output;
 mod runtime;
+mod starvation;
 
 use args::{Cli, Command};
 use clap::Parser;
@@ -20,6 +21,14 @@ fn main() {
 
 fn run(cli: Cli) -> i32 {
     match cli.command {
+        Command::Starvation { project, output } => starvation::run(project, output),
+        Command::Stress {
+            output,
+            root,
+            filesystem_delay,
+            max_lag_ms,
+            command,
+        } => runtime::stress(output, root, filesystem_delay, max_lag_ms, command),
         Command::Record {
             output,
             root,
@@ -32,7 +41,12 @@ fn run(cli: Cli) -> i32 {
             output,
         } => runtime::report(file, check, output),
         Command::Doctor { project, output } => doctor::run(project, output),
-        Command::Diff { base, head, output } => diff::run(&base, &head, output),
+        Command::Diff {
+            base,
+            head,
+            output,
+            fail_on_coverage_loss,
+        } => diff::run(&base, &head, output, fail_on_coverage_loss),
         Command::Overrides {
             distribution,
             profile,

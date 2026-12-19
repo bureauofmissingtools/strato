@@ -46,6 +46,12 @@ Run `strato impact .` to rank synchronous helpers by how many async entries woul
 
 [Try a migration with two routes to the same blocker](https://strato.penukonda.me/impact.html).
 
+## Test responsiveness on the unstable build
+
+- **Review a PR.** [Compare two expanded reports](https://strato.penukonda.me/ci.html#compare-two-revisions) with `strato diff base.json head.json --fail-on-coverage-loss`. See which new caller reaches a blocker, even if the operation itself is old.
+- **Simulate slow I/O.** Run `strato stress --filesystem-delay 5ms -- python -m pytest` only on a trusted test workload. Inspect the [injected delays and timer lag](https://strato.penukonda.me/stress.html) with `strato report strato-stress.json`.
+- **Find long loops.** Run the experimental [starvation analysis](https://strato.penukonda.me/starvation.html) with `strato starvation .` to review repeated work that may prevent other tasks from running.
+
 ## Documentation
 
 [Read the manual](https://strato.penukonda.me) or jump directly to a guide.

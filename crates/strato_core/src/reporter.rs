@@ -326,10 +326,13 @@ pub(crate) fn build_report_with_options(
 }
 
 pub(crate) fn report_warnings(input: &ReportInput<'_>) -> Vec<ReportWarning> {
-    let mut warnings = input
-        .warnings
+    sorted_warnings(input.warnings, input.project_root)
+}
+
+pub(crate) fn sorted_warnings(items: &[AnalysisWarning], root: &Utf8Path) -> Vec<ReportWarning> {
+    let mut warnings = items
         .iter()
-        .map(|warning| report_warning(warning, input.project_root))
+        .map(|warning| report_warning(warning, root))
         .collect::<Vec<_>>();
     warnings.sort_by(compare_warnings);
     warnings.dedup();

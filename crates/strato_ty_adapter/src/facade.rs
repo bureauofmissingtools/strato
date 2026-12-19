@@ -8,6 +8,7 @@ mod imports;
 pub(crate) mod objects;
 mod operations;
 mod sockets;
+pub mod starvation;
 mod syntax;
 use syntax::SyntaxCollector;
 

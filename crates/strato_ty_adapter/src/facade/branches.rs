@@ -19,6 +19,22 @@ pub(super) struct Arguments {
     pub(super) forwarded: Vec<(String, String)>,
 }
 
+/// `TYPE_CHECKING` is false at runtime, while ty computes reachability with it true.
+pub(super) fn type_checking(model: &SemanticModel<'_>, expr: &Expr) -> Option<bool> {
+    match expr {
+        Expr::UnaryOp(op) if op.op == UnaryOp::Not => type_checking(model, &op.operand).map(|x| !x),
+        Expr::Name(_) | Expr::Attribute(_)
+            if matches!(
+                super::imported_symbol(model, expr, false).as_deref(),
+                Some("typing.TYPE_CHECKING" | "typing_extensions.TYPE_CHECKING")
+            ) =>
+        {
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
 impl SemanticCollector<'_, '_> {
     fn predicate(&self, expr: &Expr) -> Option<(String, bool)> {
         let (name, suffix, expected) = match expr {
@@ -84,24 +100,6 @@ impl SemanticCollector<'_, '_> {
         }
     }
 
-    /// `TYPE_CHECKING` is false at runtime, while ty computes reachability with it true.
-    fn type_checking(&self, expr: &Expr) -> Option<bool> {
-        match expr {
-            Expr::UnaryOp(op) if op.op == UnaryOp::Not => {
-                self.type_checking(&op.operand).map(|x| !x)
-            }
-            Expr::Name(_) | Expr::Attribute(_)
-                if matches!(
-                    super::imported_symbol(self.model, expr, false).as_deref(),
-                    Some("typing.TYPE_CHECKING" | "typing_extensions.TYPE_CHECKING")
-                ) =>
-            {
-                Some(false)
-            }
-            _ => None,
-        }
-    }
-
     fn visit_arm(&mut self, body: &[ast::Stmt]) {
         // Changes on a path that cannot fall through do not invalidate
         // the bindings at the next sibling statement.
@@ -145,7 +143,7 @@ impl SemanticCollector<'_, '_> {
                 self.execution_scope = saved;
                 continue;
             }
-            if let Some(taken) = self.type_checking(test) {
+            if let Some(taken) = type_checking(self.model, test) {
                 self.unreachable = &[];
                 if taken {
                     self.visit_arm(body);

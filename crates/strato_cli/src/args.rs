@@ -21,64 +21,6 @@ pub(crate) struct Cli {
 /// Supported top-level commands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Run a trusted Python workload with opt-in local asyncio instrumentation.
-    Record {
-        /// Path for the recording. Replaces the file on success.
-        #[arg(long, default_value = "strato-runtime.json")]
-        output: PathBuf,
-        /// Project directory used for recording relative paths.
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        /// Threshold in milliseconds for slow operations and lag.
-        #[arg(long, default_value = "10")]
-        threshold_ms: f64,
-        /// Python command and arguments after -- (e.g. -- python -m myapp).
-        #[arg(last = true, required = true, num_args = 1..)]
-        command: Vec<std::ffi::OsString>,
-    },
-    /// Review an asyncio recording and optionally join it with static findings.
-    Report {
-        /// A local recording made with strato record.
-        #[arg(default_value = "strato-runtime.json")]
-        file: PathBuf,
-        /// JSON from strato check . --all-paths --output json.
-        #[arg(long)]
-        check: Option<PathBuf>,
-        /// Observation report format.
-        #[arg(long, value_enum, default_value = "text")]
-        output: ImpactFormat,
-    },
-    /// Inspect the project environment and explain gaps in analysis.
-    Doctor {
-        #[command(flatten)]
-        project: Project,
-        /// Diagnostic report format.
-        #[arg(long, value_enum, default_value = "text")]
-        output: ImpactFormat,
-    },
-    /// Compare two full, unsuppressed check reports produced with --all-paths --output json.
-    Diff {
-        /// Earlier JSON report.
-        base: PathBuf,
-        /// Current JSON report.
-        head: PathBuf,
-        /// Comparison format.
-        #[arg(long, value_enum, default_value = "text")]
-        output: ImpactFormat,
-    },
-    /// Print the bundled library catalog or check an installed version (JSON).
-    Overrides {
-        /// Python distribution name.
-        distribution: Option<String>,
-        /// Exact installed version.
-        version: Option<String>,
-        /// Print a conditional TOML recipe for an exact version instead of JSON.
-        #[arg(long, requires = "version")]
-        profile: Option<String>,
-        /// Python target for checking a version.
-        #[arg(long, default_value = "3.9")]
-        python_version: String,
-    },
     /// Analyze Python files under a path.
     Check {
         #[command(flatten)]
@@ -128,9 +70,106 @@ pub(crate) enum Command {
         #[arg(long, value_enum, default_value = "text")]
         output: ImpactFormat,
     },
+    /// Look for loops that may starve other asyncio tasks (experimental).
+    Starvation {
+        #[command(flatten)]
+        project: Project,
+        /// Loop report format.
+        #[arg(long, value_enum, default_value = "text")]
+        output: ImpactFormat,
+    },
+    /// Simulate slow filesystem calls on the asyncio loop in a trusted Python workload.
+    Stress {
+        /// Milliseconds added per supported call, e.g. 5 or 5ms (maximum 1000).
+        #[arg(long, value_parser = milliseconds, value_name = "MS")]
+        filesystem_delay: f64,
+        /// Exit 1 when the worst observed timer delay exceeds this many milliseconds.
+        #[arg(long, value_parser = milliseconds, value_name = "MS")]
+        max_lag_ms: Option<f64>,
+        /// Path for the recording. Replaces the file on success.
+        #[arg(long, default_value = "strato-stress.json")]
+        output: PathBuf,
+        /// Limit injection to supported calls in files under this directory.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Python command and arguments after -- (e.g. -- python -m pytest).
+        #[arg(last = true, required = true, num_args = 1..)]
+        command: Vec<std::ffi::OsString>,
+    },
+    /// Run a trusted Python workload with opt-in local asyncio instrumentation.
+    Record {
+        /// Path for the recording. Replaces the file on success.
+        #[arg(long, default_value = "strato-runtime.json")]
+        output: PathBuf,
+        /// Project directory used for recording relative paths.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Threshold in milliseconds for slow operations and lag.
+        #[arg(long, default_value = "10")]
+        threshold_ms: f64,
+        /// Python command and arguments after -- (e.g. -- python -m myapp).
+        #[arg(last = true, required = true, num_args = 1..)]
+        command: Vec<std::ffi::OsString>,
+    },
+    /// Review an asyncio recording and optionally join it with static findings.
+    Report {
+        /// A local recording made with strato record or strato stress.
+        #[arg(default_value = "strato-runtime.json")]
+        file: PathBuf,
+        /// JSON from strato check . --all-paths --output json.
+        #[arg(long)]
+        check: Option<PathBuf>,
+        /// Observation report format.
+        #[arg(long, value_enum, default_value = "text")]
+        output: ImpactFormat,
+    },
+    /// Inspect the project environment and explain gaps in analysis.
+    Doctor {
+        #[command(flatten)]
+        project: Project,
+        /// Diagnostic report format.
+        #[arg(long, value_enum, default_value = "text")]
+        output: ImpactFormat,
+    },
+    /// Compare two full, unsuppressed check reports produced with --all-paths --output json.
+    Diff {
+        /// Earlier JSON report.
+        base: PathBuf,
+        /// Current JSON report.
+        head: PathBuf,
+        /// Exit 1 for a coverage loss even if no new exposure was observed.
+        #[arg(long)]
+        fail_on_coverage_loss: bool,
+        /// Comparison format.
+        #[arg(long, value_enum, default_value = "text")]
+        output: ImpactFormat,
+    },
+    /// Print the bundled library catalog or check an installed version (JSON).
+    Overrides {
+        /// Python distribution name.
+        distribution: Option<String>,
+        /// Exact installed version.
+        version: Option<String>,
+        /// Print a conditional TOML recipe for an exact version instead of JSON.
+        #[arg(long, requires = "version")]
+        profile: Option<String>,
+        /// Python target for checking a version.
+        #[arg(long, default_value = "3.9")]
+        python_version: String,
+    },
 }
 
-/// Project scope, cache settings and coverage policy shared by both commands.
+fn milliseconds(value: &str) -> Result<f64, String> {
+    value
+        .strip_suffix("ms")
+        .unwrap_or(value)
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .ok_or_else(|| "expected a positive, finite duration in milliseconds".into())
+}
+
+/// Project scope, cache settings and coverage policy shared by analysis commands.
 #[derive(Debug, Args)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Project {
@@ -149,7 +188,7 @@ pub(crate) struct Project {
     /// Include Git-ignored Python files.
     #[arg(long)]
     no_gitignore: bool,
-    /// Report only interventions absent from this Strato baseline.
+    /// Report only interventions absent from this Strato baseline (unavailable for starvation).
     #[arg(long, value_name = "PATH")]
     baseline: Option<PathBuf>,
     /// Fail on analysis warnings, including missing imports.
