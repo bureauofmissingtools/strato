@@ -218,7 +218,7 @@ async def clean():
 }
 
 #[test]
-fn unannotated_member_needs_an_unambiguous_receiver() {
+fn unannotated_member_uses_each_callers_receiver() {
     assert_handlers(
         r"
 import time
@@ -229,11 +229,13 @@ class Safe:
 def run(worker): worker.work()
 def mixed(worker): worker.work()
 async def handler(): run(Worker())
-async def ambiguous():
+async def both():
     mixed(Safe())
     mixed(Worker())
+async def safe(): mixed(Safe())
+async def unknown(worker): mixed(worker)
 ",
-        &["handler"],
+        &["both", "handler"],
     );
 }
 

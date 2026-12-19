@@ -5,6 +5,7 @@ mod constructors;
 mod consumers;
 mod execution;
 mod imports;
+pub(crate) mod objects;
 mod operations;
 mod sockets;
 mod syntax;
@@ -165,6 +166,19 @@ impl StratoTyFacade {
         })
     }
 
+    /// Resolve calls across the complete set of successfully collected files.
+    /// The dispatch pass uses only owned, run-local facts.
+    pub fn project_semantics(&self) -> Vec<(FileInfo, FacadeResult<AdapterFileSemantics>)> {
+        let mut files =
+            self.map_files(|facade, file| (file.clone(), facade.semantic_facts_in_file(file.id())));
+        let mut sources = files
+            .iter_mut()
+            .filter_map(|(_, result)| result.as_mut().ok())
+            .collect::<Vec<_>>();
+        objects::resolve(&mut sources);
+        files
+    }
+
     /// Extracts normalized semantic facts for a file without exposing parser nodes.
     pub fn semantic_facts_in_file(&self, file: FileId) -> FacadeResult<AdapterFileSemantics> {
         let Some(project_file) = self.project.project_file(file) else {
@@ -184,6 +198,8 @@ impl StratoTyFacade {
                 is_stub: file_info.is_stub(),
                 scope: None,
                 execution_scope: Some("<module>@0".into()),
+                objects: objects::Locals::default(),
+                dispatch: objects::Dispatch::default(),
                 imports: imports::Imports::new(&model, parsed.suite()),
                 resuming: BTreeSet::new(),
                 unreachable: unreachable_ranges(db, program),
@@ -213,6 +229,7 @@ impl StratoTyFacade {
                 module_name: module_name(db, program),
                 path: file_info.path().to_path_buf(),
                 calls: collector.calls,
+                dispatch: collector.dispatch,
                 unresolved_calls: collector.unresolved_sites.len(),
                 unresolved_sites: collector.unresolved_sites,
                 unselected_definitions: collector.unselected_definitions,
@@ -610,6 +627,8 @@ struct SemanticCollector<'s, 'db> {
     is_stub: bool,
     scope: Option<String>,
     execution_scope: Option<String>,
+    objects: objects::Locals,
+    dispatch: objects::Dispatch,
     imports: imports::Imports,
     resuming: BTreeSet<ruff_text_size::TextSize>,
     unreachable: &'db [UnreachableRange],
@@ -715,7 +734,11 @@ impl SemanticCollector<'_, '_> {
 
     fn finish(&mut self) {
         for (index, key, member) in &self.deferred {
-            if let Some(Some(ty)) = self.bindings.get(key) {
+            // Explicit reads and calls are resolved per invocation by
+            // project_semantics. The local hint is only for implicit protocols.
+            if self.calls[*index].kind == AdapterCallKind::ImplicitDunder
+                && let Some(Some(ty)) = self.bindings.get(key)
+            {
                 self.calls[*index].target = self.facade.member(self.model, *ty, member);
             }
             let call = &self.calls[*index];
@@ -772,12 +795,14 @@ impl SemanticCollector<'_, '_> {
 
 impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
     fn visit_body(&mut self, body: &'a [Stmt]) {
+        self.objects.depth += 1;
         // A guard clause constrains subsequent statements in this suite only.
         let base = self.conditions.len();
         for stmt in body {
             self.visit_stmt(stmt);
         }
         self.conditions.truncate(base);
+        self.objects.depth -= 1;
     }
 
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
@@ -834,6 +859,7 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                         self.visit_expr(&a.target);
                         if let Some(value) = &a.value {
                             self.visit_expr(value);
+                            self.write_field(&a.target, Some(value));
                         }
                         return;
                     }
@@ -843,6 +869,20 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                     _ => {}
                 }
                 walk_stmt(self, stmt);
+                match stmt {
+                    Stmt::Assign(a) => {
+                        for target in &a.targets {
+                            self.write_field(target, Some(&a.value));
+                        }
+                    }
+                    Stmt::AugAssign(a) => self.write_field(&a.target, None),
+                    Stmt::Delete(d) => {
+                        for target in &d.targets {
+                            self.write_field(target, None);
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -891,6 +931,7 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                 return;
             }
             Expr::Attribute(attr) => {
+                let start_index = self.calls.len();
                 if let Some(target) = self.facade.property_accessor(self.model, attr) {
                     if !target.is_unknown() {
                         let expression = snippet(self.source, attr.range());
@@ -912,6 +953,9 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                         fact.kind = AdapterCallKind::AttributeRead;
                         fact.expression = snippet(self.source, attr.range());
                     }
+                }
+                if attr.ctx == ast::ExprContext::Load {
+                    self.member_site(attr, start_index, None);
                 }
             }
             _ => self.operation(expr),

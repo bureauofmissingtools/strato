@@ -129,6 +129,33 @@ def write(fs):
 async def run():
     await {client}().copy()
 """
+# The same response class must select a different implementation per object.
+# Execute both the inherited file getter and an in-memory override.
+for body in ("Reader", "Buffer"):
+    RUNTIME[f"payload_{body}"] = f"""class Payload:
+    @property
+    def size(self): return 0
+    def read(self): pass
+class File(Payload):
+    @property
+    def size(self):
+        time.sleep(1)
+        return 1
+    def read(self): time.sleep(2)
+class Reader(File): pass
+class Buffer(File):
+    @property
+    def size(self): return 2
+    def read(self): pass
+class Response:
+    def __init__(self, body: Payload):
+        self.body = body
+    async def send(self):
+        self.body.read()
+        return self.body.size
+async def run():
+    return await Response({body}()).send()
+"""
 for name, expr in {
     "lazy": "rows()",
     "list": "list(rows())",
@@ -154,7 +181,8 @@ def run():
         check(
             name,
             sleep.called == ("time.sleep" in reported)
-            and (name != "contextmanager" or len(reported) == 2),
+            and (name != "contextmanager" or len(reported) == 2)
+            and (not name.startswith("payload_") or sleep.call_count == len(reported)),
             f"runtime sleep calls={sleep.call_count}, reported={reported}",
         )
     print(

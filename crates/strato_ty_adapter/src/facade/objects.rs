@@ -1,0 +1,339 @@
+//! Receiver evidence for a particular invocation. Keep only concrete
+//! construction and copies from proven parameters. A declared annotation
+//! never constitutes evidence that a particular override was selected.
+mod dispatch;
+
+use super::{
+    SemanticCollector,
+    branches::{Arguments, classes},
+};
+use crate::predicates::{self, MAX_FIELDS};
+pub(crate) use dispatch::Dispatch;
+pub(super) use dispatch::resolve;
+use ruff_python_ast::{self as ast, Expr, Stmt};
+use ruff_text_size::{Ranged, TextSize};
+use std::collections::BTreeMap;
+use ty_python_core::definition::{Definition, DefinitionKind};
+use ty_python_semantic::SemanticModel;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Source {
+    Exact(Vec<String>),
+    Parameter(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Object {
+    source: Source,
+    // A parameter can inherit unmodified fields from the caller. Once it
+    // escapes, forward only its own type and later definite writes.
+    inherit: bool,
+    fields: BTreeMap<String, Object>,
+}
+
+impl Object {
+    fn new(source: Source) -> Self {
+        Self {
+            source,
+            inherit: true,
+            fields: BTreeMap::new(),
+        }
+    }
+
+    fn field(&self, name: &str) -> Option<Self> {
+        if let Some(value) = self.fields.get(name) {
+            return Some(value.clone());
+        }
+        if self.inherit
+            && let Source::Parameter(path) = &self.source
+            && path.matches('.').count() < MAX_FIELDS
+        {
+            return Some(Self::new(Source::Parameter(format!("{path}.{name}"))));
+        }
+        None
+    }
+
+    // Bound snapshots as well as propagation. Self-referential writes must
+    // not create an exponentially growing sequence of copied objects.
+    fn limit(&mut self, remaining: usize) {
+        if remaining == 0 {
+            self.invalidate();
+        } else {
+            for child in self.fields.values_mut() {
+                child.limit(remaining - 1);
+            }
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.inherit = false;
+        self.fields.clear();
+    }
+
+    pub(super) fn bind(&self, name: &str, out: &mut Arguments) {
+        if name.matches('.').count() > MAX_FIELDS {
+            return;
+        }
+        match &self.source {
+            Source::Exact(types) => {
+                out.known.push(predicates::concrete(name, types));
+                out.known.push((format!("{name} is None"), false));
+            }
+            Source::Parameter(path) => {
+                let source = if self.inherit {
+                    path.clone()
+                } else {
+                    format!("{path}!")
+                };
+                out.forwarded.push((name.to_owned(), source));
+            }
+        }
+        for (field, value) in &self.fields {
+            value.bind(&format!("{name}.{field}"), out);
+        }
+    }
+}
+
+// ty follows local copies back to one allocation or parameter. Mutations
+// through a second name must invalidate the same allocation.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Root {
+    Parameter(String),
+    Allocation(TextSize),
+}
+
+#[derive(Default, Clone)]
+pub(super) struct Locals {
+    values: BTreeMap<Root, Object>,
+    reads: BTreeMap<TextSize, Option<Object>>,
+    pub(super) depth: usize,
+}
+
+impl<'db> SemanticCollector<'_, 'db> {
+    fn root(&self, expr: &Expr) -> Option<Root> {
+        let module = self.facade.load_module(self.model.file());
+        match self.origin(&module, expr)? {
+            Expr::Name(name) => Some(Root::Parameter(name.id.to_string())),
+            Expr::Call(call) => Some(Root::Allocation(call.start())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn parameter_path(&self, expr: &Expr) -> Option<String> {
+        if let Source::Parameter(path) = self.object(expr)?.source {
+            Some(path)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn object(&self, expr: &Expr) -> Option<Object> {
+        self.object_at(expr, 0)
+    }
+
+    fn object_at(&self, expr: &Expr, depth: usize) -> Option<Object> {
+        if depth > MAX_FIELDS || self.objects.depth == 0 {
+            return None;
+        }
+        if !matches!(expr, Expr::Name(_) | Expr::Call(_) | Expr::Attribute(_)) {
+            return None;
+        }
+        let module = self.facade.load_module(self.model.file());
+        let origin = self.origin(&module, expr)?;
+        let root = match origin {
+            Expr::Name(name) => Root::Parameter(name.id.to_string()),
+            Expr::Call(call) => Root::Allocation(call.start()),
+            Expr::Attribute(attr) => {
+                if let Some(snapshot) = self.objects.reads.get(&attr.start()) {
+                    return snapshot.clone();
+                }
+                let owner = self.object_at(&attr.value, depth + 1)?;
+                return owner.field(attr.attr.as_str());
+            }
+            _ => return None,
+        };
+        if let Some(value) = self.objects.values.get(&root) {
+            return Some(value.clone());
+        }
+        match origin {
+            Expr::Name(name) => Some(Object::new(Source::Parameter(name.id.to_string()))),
+            Expr::Call(call) => {
+                let types = classes::constructor(self.model, origin)?;
+                let mut result = Object::new(Source::Exact(types));
+                if depth < MAX_FIELDS
+                    && let Some(def) = classes::definition(self.model, &call.func)
+                {
+                    self.initial_fields(&mut result, def, call, depth);
+                }
+                Some(result)
+            }
+            _ => None,
+        }
+    }
+
+    fn initial_argument(
+        &self,
+        model: &SemanticModel<'_>,
+        init: &ast::StmtFunctionDef,
+        call: &ast::ExprCall,
+        name: &str,
+        depth: usize,
+    ) -> Option<Object> {
+        let (i, param) = init
+            .parameters
+            .iter_non_variadic_params()
+            .enumerate()
+            .skip(1)
+            .find(|(_, p)| p.name().as_str() == name)?;
+        if let Some(kw) = call.arguments.find_keyword(name) {
+            return self.object_at(&kw.value, depth + 1);
+        }
+        let positional = init.parameters.posonlyargs.len() + init.parameters.args.len();
+        if i < positional
+            && let Some(arg) = call.arguments.find_positional(i - 1)
+        {
+            return self.object_at(arg, depth + 1);
+        }
+        if call.arguments.args.iter().any(Expr::is_starred_expr)
+            || call.arguments.keywords.iter().any(|kw| kw.arg.is_none())
+        {
+            return None;
+        }
+        classes::constructor(model, param.default()?).map(|v| Object::new(Source::Exact(v)))
+    }
+
+    // Inspect only plain instance stores in a statically selected __init__.
+    // Conditional writes, custom setters or an escaping self cancel evidence.
+    fn initial_fields(
+        &self,
+        result: &mut Object,
+        mut def: Definition<'db>,
+        call: &ast::ExprCall,
+        depth: usize,
+    ) {
+        let db = self.model.db();
+        for _ in 0..32 {
+            let DefinitionKind::Class(c) = def.kind(db) else {
+                return;
+            };
+            if !self.facade.project.contains_raw_file(def.file(db)) {
+                return;
+            }
+            let module = self.facade.load_module(def.file(db));
+            let class = c.node(&module);
+            let model = SemanticModel::new(db, def.program_file(db));
+            let mut methods = class.body.iter().filter_map(Stmt::as_function_def_stmt);
+            if methods
+                .clone()
+                .any(|f| matches!(f.name.as_str(), "__setattr__" | "__getattr__"))
+            {
+                return;
+            }
+            let Some(init) = methods.find(|f| f.name.as_str() == "__init__") else {
+                if let [base] = class.bases()
+                    && let Some(parent) = classes::definition(&model, base)
+                {
+                    def = parent;
+                    continue;
+                }
+                return;
+            };
+            if !init.decorator_list.is_empty() {
+                return;
+            }
+            let Some(receiver) = init.parameters.iter_non_variadic_params().next() else {
+                return;
+            };
+            let mut fields = BTreeMap::new();
+            for stmt in &init.body {
+                let (target, value) = match stmt {
+                    Stmt::Expr(e) if e.value.is_string_literal_expr() => continue,
+                    Stmt::Pass(_) => continue,
+                    Stmt::Assign(a) if a.targets.len() == 1 => (&a.targets[0], a.value.as_ref()),
+                    Stmt::AnnAssign(a) => {
+                        let Some(value) = a.value.as_deref() else {
+                            continue;
+                        };
+                        (a.target.as_ref(), value)
+                    }
+                    _ => return,
+                };
+                let Some(attr) = target.as_attribute_expr() else {
+                    return;
+                };
+                if attr
+                    .value
+                    .as_name_expr()
+                    .is_none_or(|n| n.id.as_str() != receiver.name().as_str())
+                    || self.facade.property_accessor(&model, attr).is_some()
+                {
+                    return;
+                }
+                let field = attr.attr.to_string();
+                fields.remove(&field);
+                let object = match value {
+                    Expr::Name(name) => {
+                        if name.id.as_str() == receiver.name().as_str() {
+                            return;
+                        }
+                        self.initial_argument(&model, init, call, name.id.as_str(), depth)
+                    }
+                    Expr::Call(c) if c.arguments.is_empty() => {
+                        classes::constructor(&model, value).map(|v| Object::new(Source::Exact(v)))
+                    }
+                    _ if value.is_literal_expr() => None,
+                    _ => return,
+                };
+                if let Some(object) = object {
+                    fields.insert(field, object);
+                }
+            }
+            result.fields = fields;
+            return;
+        }
+    }
+
+    pub(super) fn write_field(&mut self, target: &Expr, rhs: Option<&Expr>) {
+        // A local copy observes the field now, not when that copy is read.
+        if target.is_name_expr()
+            && let Some(source @ Expr::Attribute(_)) = rhs
+        {
+            let snapshot = self.object(source);
+            self.objects.reads.insert(source.start(), snapshot);
+        }
+        let Some(attr) = target.as_attribute_expr() else {
+            return;
+        };
+        let Some(root) = self.root(&attr.value) else {
+            if let Expr::Attribute(parent) = attr.value.as_ref() {
+                self.escape(&parent.value);
+            }
+            return;
+        };
+        let Some(mut owner) = self.object(&attr.value) else {
+            return;
+        };
+        if self.objects.depth != 1 || self.facade.property_accessor(self.model, attr).is_some() {
+            owner.invalidate();
+        } else {
+            owner.inherit = false;
+            owner.fields.remove(attr.attr.as_str());
+            if let Some(mut value) = rhs.and_then(|rhs| self.object(rhs)) {
+                value.limit(MAX_FIELDS - 1);
+                owner.fields.insert(attr.attr.to_string(), value);
+            }
+        }
+        self.objects.values.insert(root, owner);
+    }
+
+    pub(super) fn escape(&mut self, expr: &Expr) {
+        if !expr.is_name_expr() {
+            return;
+        }
+        let Some(root) = self.root(expr) else { return };
+        if let Some(mut obj) = self.object(expr) {
+            obj.invalidate();
+            self.objects.values.insert(root, obj);
+        }
+    }
+}

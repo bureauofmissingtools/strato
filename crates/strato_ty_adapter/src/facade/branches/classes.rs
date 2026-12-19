@@ -14,7 +14,10 @@ use ty_python_semantic::{
 use super::{super::module_name, SemanticCollector};
 use crate::predicates;
 
-fn definition<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Option<Definition<'db>> {
+pub(in crate::facade) fn definition<'db>(
+    model: &SemanticModel<'db>,
+    expr: &Expr,
+) -> Option<Definition<'db>> {
     let ty @ Type::ClassLiteral(_) = expr.inferred_type(model)? else {
         return None;
     };
@@ -34,7 +37,7 @@ fn standard(name: &str, result: &mut Vec<String>) -> Option<()> {
         "builtins.int" | "builtins.float" | "builtins.complex" | "builtins.str"
         | "builtins.bytes" | "builtins.bytearray" | "builtins.list" | "builtins.tuple"
         | "builtins.dict" | "builtins.set" | "builtins.frozenset" | "builtins.object"
-        | "io.IOBase" => {}
+        | "io.IOBase" | "abc.ABC" => {}
         "_io.BytesIO" | "_io.BufferedReader" | "_io.BufferedWriter" | "_io.BufferedRandom"
         | "_io.BufferedRWPair" => {
             result.extend(["io.BufferedIOBase".into(), "io.IOBase".into()]);
@@ -97,14 +100,7 @@ fn ancestry<'db>(model: &SemanticModel<'db>, root: Definition<'db>) -> Option<Ve
         {
             return None;
         }
-        // Escape delimiters used by predicates, even in unusual project paths.
-        let path = file
-            .path(db)
-            .to_string()
-            .replace('%', "%25")
-            .replace('|', "%7C")
-            .replace(' ', "%20");
-        classes.push(format!("class:{path}@{}", u32::from(class.name.start())));
+        classes.push(class_key(file.path(db).as_ref(), class));
         let owner = SemanticModel::new(db, def.program_file(db));
         for base in class.bases() {
             work.push(definition(&owner, base)?);
@@ -128,16 +124,23 @@ fn builtin_check(model: &SemanticModel<'_>, func: &Expr) -> Option<()> {
         .then_some(())
 }
 
+pub(in crate::facade) fn class_key(path: &str, class: &ruff_python_ast::StmtClassDef) -> String {
+    let path = path
+        .replace('%', "%25")
+        .replace('|', "%7C")
+        .replace(' ', "%20");
+    format!("class:{path}@{}", u32::from(class.name.start()))
+}
+
 /// Record the condition on the outgoing edge. An annotation on the first
 /// operand is deliberately insufficient to decide the condition.
 pub(super) fn predicate(collector: &SemanticCollector<'_, '_>, call: &ExprCall) -> Option<String> {
-    let [operand @ Expr::Name(_), check] = call.arguments.args.as_ref() else {
+    let [operand, check] = call.arguments.args.as_ref() else {
         return None;
     };
     let model = collector.model;
     builtin_check(model, &call.func)?;
-    let module = collector.facade.load_module(model.file());
-    let name = collector.origin(&module, operand)?.as_name_expr()?;
+    let name = collector.parameter_path(operand)?;
     let cases = if let Expr::Tuple(tuple) = check {
         tuple.elts.as_slice()
     } else {
@@ -146,12 +149,18 @@ pub(super) fn predicate(collector: &SemanticCollector<'_, '_>, call: &ExprCall) 
     let mut ids = Vec::new();
     for case in cases {
         let classes = ancestry(model, definition(model, case)?)?;
-        ids.push(classes.into_iter().next()?);
+        // A virtual subclass may satisfy an ABC without inheriting it.
+        let virtual_base = classes.iter().any(|c| c == "abc.ABC");
+        let id = classes.into_iter().next()?;
+        ids.push(if virtual_base { format!("?{id}") } else { id });
     }
-    (!ids.is_empty()).then(|| predicates::type_test(name.id.as_str(), &ids))
+    (!ids.is_empty()).then(|| predicates::type_test(&name, &ids))
 }
 
-pub(super) fn constructor(model: &SemanticModel<'_>, expr: &Expr) -> Option<Vec<String>> {
+pub(in crate::facade) fn constructor(
+    model: &SemanticModel<'_>,
+    expr: &Expr,
+) -> Option<Vec<String>> {
     let Expr::Call(call) = expr else {
         return None;
     };

@@ -1,0 +1,384 @@
+//! Each route must use only the receiver that actually reached the read.
+use std::fs;
+use strato_core::{AnalysisOptions, analyze_impact, analyze_path_with_options};
+use tempfile::TempDir;
+
+const PAYLOAD: &str = r"
+import os, time
+class Payload:
+    @property
+    def size(self): return 0
+    def read(self): return None
+class File(Payload):
+    @property
+    def size(self): return os.fstat(1).st_size
+    def read(self): time.sleep(1)
+class Reader(File): pass
+class Buffer(File):
+    @property
+    def size(self): return 10
+    def read(self): return None
+";
+
+fn project(source: &str) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("pyproject.toml"), "[tool.strato]\n").unwrap();
+    fs::write(dir.path().join("payload.py"), PAYLOAD).unwrap();
+    fs::write(dir.path().join("main.py"), source).unwrap();
+    dir
+}
+
+fn options() -> AnalysisOptions {
+    AnalysisOptions {
+        group_by_site: false,
+        ..AnalysisOptions::defaults()
+    }
+}
+
+fn paths(dir: &TempDir) -> Vec<String> {
+    let output = analyze_path_with_options(dir.path(), &options()).unwrap();
+    assert!(
+        output.report.warnings.is_empty(),
+        "{:?}",
+        output.report.warnings
+    );
+    let mut paths = output
+        .report
+        .diagnostics
+        .into_iter()
+        .map(|d| {
+            let entry = &d.chain[0].function;
+            let terminal = &d.chain.last().unwrap().function;
+            format!("{entry} {terminal}")
+        })
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn routes_per_instance_across_modules_aliases_awaits_and_overrides() {
+    let dir = project(
+        r"
+from payload import Payload, Reader as Disk, Buffer
+class Response:
+    def __init__(self, body: Payload):
+        self.body = body
+    def inspect(self):
+        saved = self.body
+        saved.read()
+        return saved.size
+    async def send(self):
+        return self.inspect()
+async def relay(value):
+    response = Response(body=value)
+    alias = response
+    return await alias.send()
+async def file(): return await relay(Disk())
+async def memory(): return await relay(Buffer())
+async def unknown(value: Payload): return await relay(value)
+async def inline(): return await Response(Disk()).send()
+async def direct(): return Response(Disk()).body.size
+",
+    );
+    assert_eq!(
+        paths(&dir),
+        [
+            "direct os.fstat",
+            "file os.fstat",
+            "file time.sleep",
+            "inline os.fstat",
+            "inline time.sleep"
+        ]
+    );
+    let impact = analyze_impact(
+        &[dir.path()],
+        &options(),
+        &["payload.py:9".into(), "payload.py:10".into()],
+    )
+    .unwrap();
+    assert_eq!(impact.summary.entries, 3);
+    assert_eq!(impact.summary.findings, 5);
+    assert_eq!(impact.plan[0].remaining, 2);
+    assert_eq!(impact.plan[1].cleared, 3);
+}
+
+#[test]
+fn mutations_invalidate_the_allocation_through_other_names() {
+    let dir = project(
+        r"
+from payload import File, Buffer, Payload
+class Response:
+    def __init__(self, body: Payload):
+        self.body = body
+    async def send(self): return self.body.size
+async def changed():
+    r = Response(Buffer())
+    other = r
+    other.body = File()
+    await r.send()
+async def reset():
+    r = Response(File())
+    r.body = Buffer()
+    await r.send()
+async def conditional(flag):
+    r = Response(File())
+    if flag: r.body = Buffer()
+    await r.send()
+async def replaced(value):
+    r = Response(File())
+    r.body = value
+    await r.send()
+async def deleted():
+    r = Response(File())
+    del r.body
+    await r.send()
+async def escaped(fn):
+    r = Response(File())
+    fn(r)
+    await r.send()
+async def separate():
+    first = Response(File())
+    second = Response(Buffer())
+    second.body = Buffer()
+    await first.send()
+",
+    );
+    assert_eq!(paths(&dir), ["changed os.fstat", "separate os.fstat"]);
+}
+
+#[test]
+fn preserves_declared_target_only_when_no_override_is_proven() {
+    let dir = project(
+        r"
+from payload import File, Buffer
+def inspect(x: File):
+    x.read()
+    return x.size
+async def fallback(x: File): return inspect(x)
+async def actual(): return inspect(File())
+async def safe(): return inspect(Buffer())
+",
+    );
+    assert_eq!(
+        paths(&dir),
+        [
+            "actual os.fstat",
+            "actual time.sleep",
+            "fallback os.fstat",
+            "fallback time.sleep"
+        ]
+    );
+}
+
+#[test]
+fn follows_untagged_fields_through_helpers_and_respects_call_mode() {
+    let dir = project(
+        r"
+from payload import File, Buffer
+import asyncio, time
+class Reader(File):
+    async def slow(self): time.sleep(2)
+class Box:
+    def __init__(self, value):
+        self.value = value
+    async def send(self):
+        self.value.slow()
+        await self.value.slow()
+        return inspect(self.value)
+def inspect(x):
+    return x.size
+async def file(): return await Box(Reader()).send()
+async def unknown(x): return await Box(x).send()
+async def protected(): return await asyncio.to_thread(inspect,Reader())
+",
+    );
+    assert_eq!(paths(&dir), ["file os.fstat", "file time.sleep"]);
+}
+
+#[test]
+fn does_not_invent_a_registry_mapping_or_follow_an_unrelated_class() {
+    let dir = project(
+        r"
+from payload import File, Buffer, Payload
+class Box:
+    def __init__(self, value: Payload): self.item=value
+    async def send(self): return self.item.size
+async def concrete(): await Box(File()).send()
+async def registry(mapping, x): await Box(mapping.get(x)).send()
+async def opaque(value: Payload): await Box(value).send()
+async def buffered(): await Box(Buffer()).send()
+",
+    );
+    assert_eq!(paths(&dir), ["concrete os.fstat"]);
+}
+
+#[test]
+fn nested_and_recursive_forwarding_terminates() {
+    let dir = project(
+        r"
+from payload import File, Buffer
+class Box:
+    def __init__(self, value): self.value=value
+def outer(box, flag):
+    if flag: return outer(Box(box), flag)
+    return box.value.value.size
+async def file(flag): return outer(Box(Box(File())),flag)
+async def memory(flag): return outer(Box(Box(Buffer())),flag)
+",
+    );
+    assert_eq!(paths(&dir), ["file os.fstat"]);
+}
+
+#[test]
+fn a_local_call_cannot_lend_its_receiver_to_an_unknown_caller_in_another_module() {
+    let dir = project(
+        r"
+from lib import measure
+async def elsewhere(unknown): return measure(unknown)
+",
+    );
+    fs::write(
+        dir.path().join("lib.py"),
+        r"
+from payload import File
+def measure(x):
+    x.read()
+    return x.size
+async def known(): return measure(File())
+",
+    )
+    .unwrap();
+    assert_eq!(paths(&dir), ["known os.fstat", "known time.sleep"]);
+}
+
+#[test]
+fn guard_on_an_abstract_field_checks_the_actual_argument() {
+    let dir = project(
+        r"
+from abc import ABC, abstractmethod
+import time
+class Part(ABC):
+    @property
+    @abstractmethod
+    def size(self): ...
+class Disk(Part):
+    @property
+    def size(self): time.sleep(1)
+class Buffer(Part):
+    @property
+    def size(self): return 0
+class Holder:
+    def __init__(self, *, body: Part):
+        self.body: Part = body
+    def check(self):
+        if not isinstance(self.body, Buffer):
+            time.sleep(2)
+        return self.body.size
+async def slow(): Holder(body=Disk()).check()
+async def fast(): Holder(body=Buffer()).check()
+",
+    );
+    assert_eq!(paths(&dir), ["slow time.sleep", "slow time.sleep"]);
+}
+
+#[test]
+fn a_local_copy_keeps_the_value_from_the_time_of_the_read() {
+    let dir = project(
+        r"
+from payload import File, Buffer, Payload
+class Holder:
+    def __init__(self,x: Payload): self.body=x
+async def old_file():
+    r=Holder(File())
+    saved=r.body
+    r.body=Buffer()
+    return saved.size
+async def old_buffer():
+    r=Holder(Buffer())
+    saved=r.body
+    r.body=File()
+    return saved.size
+",
+    );
+    assert_eq!(paths(&dir), ["old_file os.fstat"]);
+}
+
+#[test]
+fn overridden_methods_forward_their_own_parameter_names_and_guards() {
+    let dir = project(
+        r"
+from payload import File, Payload, Buffer
+import time
+class Sender:
+    def send(self, item): pass
+class Stream(Sender):
+    def send(this, data):
+        if isinstance(data, Buffer): return
+        time.sleep(1)
+def write(sender: Sender, value: Payload):
+    sender.send(value)
+async def file(): write(Stream(), File())
+async def memory(): write(Stream(), Buffer())
+async def unknown_sender(sender: Sender): write(sender, File())
+",
+    );
+    assert_eq!(paths(&dir), ["file time.sleep"]);
+}
+
+#[test]
+fn a_getter_can_forward_its_own_instance_fields() {
+    let dir = project(
+        r"
+from payload import File, Buffer, Payload
+class Response:
+    def __init__(self, body: Payload):
+        self.body=body
+    @property
+    def length(self): return self.body.size
+def inspect(response: Response): return response.length
+async def file(): return inspect(Response(File()))
+async def buffer(): return inspect(Response(Buffer()))
+",
+    );
+    assert_eq!(paths(&dir), ["file os.fstat"]);
+}
+
+#[test]
+fn coverage_distinguishes_a_fully_resolved_method_from_a_partial_resolution() {
+    let source = r"
+from payload import File, Buffer
+def run(value): value.read()
+async def disk(): run(File())
+async def memory(): run(Buffer())
+";
+    for (suffix, expected) in [("", 0), ("async def unknown(value): run(value)", 1)] {
+        let dir = project(&format!("{source}{suffix}\n"));
+        let result = analyze_path_with_options(dir.path(), &options()).unwrap();
+        assert_eq!(result.unresolved_calls, expected);
+        assert_eq!(paths(&dir), ["disk time.sleep"]);
+    }
+}
+
+#[test]
+fn overriding_methods_choose_their_own_defaults_and_execution_mode() {
+    let dir = project(
+        r"
+import time
+class Worker:
+    def read(self): time.sleep(1)
+class Later(Worker):
+    async def read(self): pass
+class Optional(Worker):
+    def read(self, blocking=False):
+        if blocking: time.sleep(2)
+def invoke(x: Worker): x.read()
+def request(x: Worker): x.read(blocking=True)
+async def active(): invoke(Worker())
+async def deferred(): invoke(Later())
+async def disabled(): invoke(Optional())
+async def enabled(): request(Optional())
+",
+    );
+    assert_eq!(paths(&dir), ["active time.sleep", "enabled time.sleep"]);
+}

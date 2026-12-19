@@ -65,6 +65,16 @@ Strato follows supported literals, constructor results and unmodified arguments 
 
 An annotation or the class containing a method does not establish the exact runtime type. Subclasses, ambiguous assignments, custom constructors and dynamic class behavior can prevent a decision. For the supported I/O abstract base classes, an absent base alone cannot disprove membership because Python allows virtual subclasses. See the [guard regression cases](https://github.com/tasercake/strato/blob/main/crates/strato_core/tests/type_guards.rs).
 
+## Instance fields and overrides
+
+Consider two calls to the same async method, `Response(file).send()` and `Response(buffer).send()`. The initializer stores its argument in `self.body`. When `send` reads `self.body.size` or calls `self.body.read()`, Python selects an implementation based on the object stored there. A file may inherit a getter that calls `os.fstat`, while a buffer overrides it to return a stored length.
+
+Strato follows concrete construction through plain initializer stores, local copies, direct field assignments and forwarded arguments. Each call carries its own evidence. For an ordinary method or `@property` getter on a supported project class, the search follows the matching implementation, including an inherited one. A safe override can therefore rule out a blocking base implementation for that caller. With no concrete evidence, the original statically resolved target still applies. Strato skips unknown targets.
+
+A direct write replaces earlier evidence for that object, including through a local alias. A conditional write, deletion or passing the object to code that could mutate it can lose field information. An earlier local copy of the field still refers to its original value. The analysis tracks up to three nested field names to bound recursive forwarding. It handles straight-line initializers and single inheritance. Complex initializers, arbitrary decorators, custom attribute hooks and indirect mutation can leave gaps.
+
+See the [receiver regression cases](https://github.com/tasercake/strato/blob/main/crates/strato_core/tests/object_dispatch.rs) and the [aiohttp validation](./validation.md#reviewed-asyncio-examples). A factory or registry can hide the concrete type. For a verified runtime mapping, use [property dispatch](./appendix-d-configuration-schema.md#runtime-property-dispatch).
+
 ## External symbols
 
 ### Creating phantom nodes

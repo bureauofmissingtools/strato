@@ -254,6 +254,7 @@ pub struct AdapterCallSiteSyntax {
 /// Semantic facts for one file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterFileSemantics {
+    pub(crate) dispatch: crate::facade::objects::Dispatch,
     /// Paths of source modules resolved outside the selected set.
     pub unselected_definitions: BTreeSet<PathBuf>,
     /// Locations of explicit calls without a resolved target.

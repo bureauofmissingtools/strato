@@ -228,6 +228,55 @@ def review(binary, source, name, repeats, model=None):
     return not (misses - known_misses or false_positives or unreviewed)
 
 
+def check_payload_dispatch(binary, source):
+    """Supply concrete callers beside the pinned, unmodified aiohttp sources."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        snapshot(source, root / "aiohttp", CORPUS["aiohttp"][0])
+        (root / "pyproject.toml").write_text("[tool.strato]\n", encoding="utf-8")
+        (root / "entry.py").write_text(
+            """from aiohttp.payload import BufferedReaderPayload, BytesIOPayload, Payload, PAYLOAD_REGISTRY
+
+class Response:
+    def __init__(self, body: Payload):
+        self.body = body
+
+    async def send(self):
+        return self.body.size
+
+async def disk(file):
+    return await Response(BufferedReaderPayload(file)).send()
+
+async def buffer(stream):
+    return await Response(BytesIOPayload(stream)).send()
+
+async def unknown(body: Payload):
+    return await Response(body).send()
+
+async def registry(value):
+    return await Response(PAYLOAD_REGISTRY.get(value)).send()
+""",
+            encoding="utf-8",
+        )
+        _, report = analyze(binary, root)
+    paths = [
+        (d["code"], [link["function"] for link in d["chain"]])
+        for d in report["diagnostics"]
+        if d["primary_location"]["file"] == "entry.py"
+    ]
+    expected = [
+        (
+            "STRATO003",
+            ["disk", "Response.send", "aiohttp.payload.IOBasePayload.size", "os.fstat"],
+        )
+    ]
+    if paths != expected:
+        raise RuntimeError(f"Unexpected aiohttp receiver dispatch: {paths}")
+    print(
+        "aiohttp concrete callers: file getter detected, buffer and unknown inputs clear"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -262,6 +311,7 @@ def main():
         review(binary, source, name, args.repeats) for name, source in sources.items()
     ]
     if "aiohttp" in sources:
+        check_payload_dispatch(binary, sources["aiohttp"])
         # The subtype isn't statically recoverable from the dynamic registry.
         # Require the full path when the deployment supplies the missing fact.
         results.append(

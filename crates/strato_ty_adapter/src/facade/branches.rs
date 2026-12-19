@@ -1,6 +1,6 @@
 //! Record proven predicates on call edges. These are per invocation, so two
 //! callers supplying different values never change each other's graph.
-mod classes;
+pub(super) mod classes;
 
 use super::{ParsedModuleRef, SemanticCollector};
 use crate::predicates;
@@ -11,7 +11,7 @@ use ruff_text_size::Ranged;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_semantic::{HasType, SemanticModel, types::Type};
 
-#[derive(Default)]
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub(super) struct Arguments {
     pub(super) known: Vec<(String, bool)>,
     pub(super) forwarded: Vec<(String, String)>,
@@ -129,6 +129,20 @@ impl SemanticCollector<'_, '_> {
         }
     }
 
+    fn visit_arm(&mut self, body: &[ast::Stmt]) {
+        // Changes on a path that cannot fall through do not invalidate
+        // the bindings at the next sibling statement.
+        let saved = matches!(
+            body.last(),
+            Some(ast::Stmt::Return(_) | ast::Stmt::Raise(_))
+        )
+        .then(|| self.objects.clone());
+        self.visit_body(body);
+        if let Some(previous) = saved {
+            self.objects = previous;
+        }
+    }
+
     pub(super) fn branch(&mut self, branch: &ast::StmtIf) {
         let base = self.conditions.len();
         let old = self.unreachable;
@@ -139,7 +153,7 @@ impl SemanticCollector<'_, '_> {
                 .map(|item| (item.test.as_ref(), &item.body)),
         ) {
             let Some(test) = test else {
-                self.visit_body(body);
+                self.visit_arm(body);
                 break;
             };
             // The synthetic module node models an import, never direct
@@ -152,14 +166,14 @@ impl SemanticCollector<'_, '_> {
                 && text.value.to_str() == "__main__"
             {
                 let saved = self.execution_scope.take();
-                self.visit_body(body);
+                self.visit_arm(body);
                 self.execution_scope = saved;
                 continue;
             }
             if let Some(taken) = self.type_checking(test) {
                 self.unreachable = &[];
                 if taken {
-                    self.visit_body(body);
+                    self.visit_arm(body);
                     break;
                 }
                 continue;
@@ -177,15 +191,15 @@ impl SemanticCollector<'_, '_> {
                         self.conditions.push(pred);
                     }
                 }
-                self.visit_body(body);
+                self.visit_arm(body);
                 self.conditions.truncate(len);
             } else if let Some((key, expected)) = self.predicate(test) {
                 self.conditions.push((key.clone(), expected));
-                self.visit_body(body);
+                self.visit_arm(body);
                 self.conditions.pop();
                 self.conditions.push((key, !expected));
             } else {
-                self.visit_body(body);
+                self.visit_arm(body);
             }
         }
         self.conditions.truncate(base);
@@ -211,7 +225,11 @@ impl SemanticCollector<'_, '_> {
     /// Resolve a chain of direct local copies back to a parameter or value.
     /// A unique reaching definition is required at each hop. Reject closures,
     /// unpacking, type mutation and cycles instead of guessing a binding.
-    fn origin<'a>(&self, module: &'a ParsedModuleRef, arg: &'a Expr) -> Option<&'a Expr> {
+    pub(super) fn origin<'a>(
+        &self,
+        module: &'a ParsedModuleRef,
+        arg: &'a Expr,
+    ) -> Option<&'a Expr> {
         let db = self.model.db();
         let scope = self.model.scope(arg.into())?;
         let mut expr = arg;
@@ -245,7 +263,11 @@ impl SemanticCollector<'_, '_> {
         None
     }
 
-    fn argument_facts(&self, name: &str, arg: &Expr, out: &mut Arguments) {
+    pub(super) fn argument_facts(&self, name: &str, arg: &Expr, out: &mut Arguments) {
+        if let Some(value) = self.object(arg) {
+            value.bind(name, out);
+            return;
+        }
         if !arg.is_name_expr() {
             self.value_facts(name, arg, out);
             return;
@@ -258,7 +280,7 @@ impl SemanticCollector<'_, '_> {
         }
     }
 
-    fn value_facts(&self, name: &str, arg: &Expr, out: &mut Arguments) {
+    pub(super) fn value_facts(&self, name: &str, arg: &Expr, out: &mut Arguments) {
         if let Some(classes) =
             classes::literal(arg).or_else(|| classes::constructor(self.model, arg))
         {

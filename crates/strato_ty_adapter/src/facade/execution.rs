@@ -165,8 +165,12 @@ impl<'db> SemanticCollector<'_, 'db> {
                 self.emit_member(&attr.value, attr.attr.as_str(), call.range(), target);
                 if let Some(fact) = self.calls.get_mut(index) {
                     fact.kind = kind;
+                    self.member_site(attr, index, Some((call, usage)));
                     return;
                 }
+            }
+            if let Expr::Attribute(attr) = &*call.func {
+                self.member_site(attr, self.calls.len(), Some((call, usage)));
             }
             self.unresolved_sites
                 .push(crate::targets::SourceLocation::from_range(call.range()));
@@ -196,6 +200,7 @@ impl<'db> SemanticCollector<'_, 'db> {
             _ => self.nonblocking.contains(&call.start())
                 && (name.starts_with("socket.socket.") || name.starts_with("_socket.socket.")),
         }));
+        let index = self.calls.len();
         let fact = self.push(call.range(), target);
         fact.nonblocking_socket = nonblocking_socket;
         fact.poll_arguments = crate::nonblocking::poll_arguments(call);
@@ -204,6 +209,11 @@ impl<'db> SemanticCollector<'_, 'db> {
         fact.kind = kind;
         fact.arguments = args;
         fact.invoked = invoked;
+        if kind == Kind::MethodCall
+            && let Expr::Attribute(attr) = &*call.func
+        {
+            self.member_site(attr, index, Some((call, usage)));
+        }
     }
 
     pub(super) fn call(&mut self, call: &ast::ExprCall, usage: Use) {
@@ -239,6 +249,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         } else {
             Use::Value
         };
+        let type_check = matches!(&target,ResolvedTarget::ExternalQualifiedNames(names) if names.contains("builtins.isinstance") || names.contains("builtins.type"));
         let all_args = matches!(&target, ResolvedTarget::ExternalQualifiedNames(names) if names.contains("asyncio.gather"));
         let next = matches!(&target, ResolvedTarget::ExternalQualifiedNames(names) if names.contains("builtins.next"));
         let lazy = match &target {
@@ -266,6 +277,18 @@ impl<'db> SemanticCollector<'_, 'db> {
             self.visit_expr(&attr.value);
         } else {
             self.visit_expr(&call.func);
+        }
+        if let Expr::Attribute(attr) = &*call.func {
+            self.escape(&attr.value);
+        }
+        if type_check {
+            return;
+        }
+        for arg in &call.arguments.args {
+            self.escape(arg);
+        }
+        for kw in &call.arguments.keywords {
+            self.escape(&kw.value);
         }
     }
 
@@ -369,7 +392,9 @@ impl<'db> SemanticCollector<'_, 'db> {
             if run_original {
                 let frame = super::imports::ImportFrame::new(&function.body);
                 let previous = std::mem::replace(&mut self.imports.frame, frame);
+                let objects = std::mem::take(&mut self.objects);
                 self.visit_body(&function.body);
+                self.objects = objects;
                 self.imports.frame = previous;
             }
         }
@@ -379,6 +404,7 @@ impl<'db> SemanticCollector<'_, 'db> {
     }
 
     pub(super) fn class(&mut self, class: &ast::StmtClassDef) {
+        self.index_class(class);
         self.apply_decorators(&class.decorator_list);
         if let Some(args) = &class.arguments {
             self.visit_arguments(args);

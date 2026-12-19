@@ -39,10 +39,7 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
     let mut calls_by_path = BTreeMap::new();
     let mut warnings = Vec::new();
 
-    for (file, facts) in parsed
-        .facade
-        .map_files(|facade, file| (file.clone(), facade.semantic_facts_in_file(file.id())))
-    {
+    for (file, facts) in parsed.facade.project_semantics() {
         let path = utf8_path(file.path());
         match facts {
             Ok(semantics) => {

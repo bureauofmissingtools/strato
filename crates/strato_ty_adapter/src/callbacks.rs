@@ -22,7 +22,7 @@ use ty_python_semantic::{
 
 /// How the value of an expression is used. Calling an async or generator
 /// function produces a suspended object, whose body runs on consumption.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Use {
     Value,
     Await,
