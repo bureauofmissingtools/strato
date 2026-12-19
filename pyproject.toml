@@ -14,8 +14,8 @@ authors = [{ name = "Krishna Penukonda", email = "krishna@penukonda.me" }]
 
 [project.urls]
 Documentation = "https://strato.penukonda.me"
-Repository = "https://github.com/tasercake/strato"
-Issues = "https://github.com/tasercake/strato/issues"
+Repository = "https://github.com/bureauofmissingtools/strato"
+Issues = "https://github.com/bureauofmissingtools/strato/issues"
 
 [tool.maturin]
 manifest-path = "crates/strato_cli/Cargo.toml"

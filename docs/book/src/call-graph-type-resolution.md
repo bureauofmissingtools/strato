@@ -63,7 +63,7 @@ A helper may accept either a file path or an open stream. If the helper calls `o
 
 Strato follows supported literals, constructor results and unmodified arguments through aliases and forwarding calls. It uses resolved class identities and known base classes for the built-in `isinstance`, including tests against a tuple of classes. A guard that exits with `return` or `raise` can constrain the following statements in the same block. A concrete receiver can also pass through a method as `self`.
 
-An annotation or the class containing a method does not establish the exact runtime type. Subclasses, ambiguous assignments, custom constructors and dynamic class behavior can prevent a decision. For the supported I/O abstract base classes, an absent base alone cannot disprove membership because Python allows virtual subclasses. See the [guard regression cases](https://github.com/tasercake/strato/blob/main/crates/strato_core/tests/type_guards.rs).
+An annotation or the class containing a method does not establish the exact runtime type. Subclasses, ambiguous assignments, custom constructors and dynamic class behavior can prevent a decision. For the supported I/O abstract base classes, an absent base alone cannot disprove membership because Python allows virtual subclasses. See the [guard regression cases](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/tests/type_guards.rs).
 
 ## Instance fields and overrides
 
@@ -73,7 +73,7 @@ Strato follows concrete construction through plain initializer stores, local cop
 
 A direct write replaces earlier evidence for that object, including through a local alias. A conditional write, deletion or passing the object to code that could mutate it can lose field information. An earlier local copy of the field still refers to its original value. The analysis tracks up to three nested field names to bound recursive forwarding. It handles straight-line initializers and single inheritance. Complex initializers, arbitrary decorators, custom attribute hooks and indirect mutation can leave gaps.
 
-See the [receiver regression cases](https://github.com/tasercake/strato/blob/main/crates/strato_core/tests/object_dispatch.rs) and the [aiohttp validation](./validation.md#reviewed-asyncio-examples). A factory or registry can hide the concrete type. For a verified runtime mapping, use [property dispatch](./appendix-d-configuration-schema.md#runtime-property-dispatch).
+See the [receiver regression cases](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/tests/object_dispatch.rs) and the [aiohttp validation](./validation.md#reviewed-asyncio-examples). A factory or registry can hide the concrete type. For a verified runtime mapping, use [property dispatch](./appendix-d-configuration-schema.md#runtime-property-dispatch).
 
 ## External symbols
 

@@ -46,7 +46,7 @@ class ReleaseTests(unittest.TestCase):
             patch.dict(
                 os.environ,
                 GITHUB_SERVER_URL="https://github.com",
-                GITHUB_REPOSITORY="tasercake/strato",
+                GITHUB_REPOSITORY="bureauofmissingtools/strato",
                 GITHUB_OUTPUT="output",
             )
         )

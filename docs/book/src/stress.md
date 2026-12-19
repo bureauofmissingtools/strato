@@ -6,7 +6,7 @@ Use `strato stress` to find out whether slow filesystem calls on the asyncio thr
 
 ## Reproduce a stall
 
-Work in [examples/stress](https://github.com/tasercake/strato/tree/main/examples/stress) or save this as `main.py` in an empty directory. Use the standard asyncio event loop.
+Work in [examples/stress](https://github.com/bureauofmissingtools/strato/tree/main/examples/stress) or save this as `main.py` in an empty directory. Use the standard asyncio event loop.
 
 ```python
 {{#include ../../../examples/stress/main.py}}

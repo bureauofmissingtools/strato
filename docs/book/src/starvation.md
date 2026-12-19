@@ -4,7 +4,7 @@ A coroutine can keep the event-loop thread busy even when it never calls a block
 
 ## Check a loop
 
-Save this as `main.py` in an empty directory or use [the example](https://github.com/tasercake/strato/tree/main/examples/starvation) in a Strato checkout.
+Save this as `main.py` in an empty directory or use [the example](https://github.com/bureauofmissingtools/strato/tree/main/examples/starvation) in a Strato checkout.
 
 ```python
 {{#include ../../../examples/starvation/main.py}}

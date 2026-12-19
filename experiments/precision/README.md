@@ -1,6 +1,6 @@
 # Experiment A · Can better branch information prevent incorrect warnings?
 
-> Historical experiment. Current Strato infers [some of these facts automatically](../../docs/book/src/call-graph-type-resolution.md#guards-on-helper-arguments) and [tracks module initialization](../../docs/book/src/blocking-propagation.md#first-and-repeated-imports). To reproduce the original measurements, use the analyzer and scripts at [`63c95f0`](https://github.com/tasercake/strato/tree/63c95f0).
+> Historical experiment. Current Strato infers [some of these facts automatically](../../docs/book/src/call-graph-type-resolution.md#guards-on-helper-arguments) and [tracks module initialization](../../docs/book/src/blocking-propagation.md#first-and-repeated-imports). To reproduce the original measurements, use the analyzer and scripts at [`63c95f0`](https://github.com/bureauofmissingtools/strato/tree/63c95f0).
 
 **Yes, in specific cases.** We supplied facts about which branches can run in three real libraries. Strato stopped reporting 36 of 180 reviewed paths. Only four rows disappeared from the default grouped reports. Most of the improvement was in *who gets blamed* for a real blocking operation.
 

@@ -1,6 +1,6 @@
 # CLI and exit codes
 
-[Strato 0.2.0](https://github.com/tasercake/strato/releases/tag/v0.2.0) includes ranked summaries, `--public-api`, `--details`, `doctor`, `diff`, `record` and `report`. This manual follows `main`. Use the [unstable build](./installation.md#unstable) for path confidence, grouping by shared helper, extended runtime recording, `--fail-on-coverage-loss`, `stress` and `starvation`.
+[Strato 0.2.0](https://github.com/bureauofmissingtools/strato/releases/tag/v0.2.0) includes ranked summaries, `--public-api`, `--details`, `doctor`, `diff`, `record` and `report`. This manual follows `main`. Use the [unstable build](./installation.md#unstable) for path confidence, grouping by shared helper, extended runtime recording, `--fail-on-coverage-loss`, `stress` and `starvation`.
 
 ## CLI interface
 

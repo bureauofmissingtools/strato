@@ -60,7 +60,7 @@ When changing a pin, recheck every affected source location and its evidence. Ru
 
 ## First comparison on 19 December 2026
 
-The Linux 0.2.0 release wheel and the optimized [updated analyzer](https://github.com/tasercake/strato/commit/96f6de1) completed all 37 scans. Each analyzed 13,767 files. All shortlisted application examples were reviewed. Sixteen held-out projects supplied at least one such example.
+The Linux 0.2.0 release wheel and the optimized [updated analyzer](https://github.com/bureauofmissingtools/strato/commit/96f6de1) completed all 37 scans. Each analyzed 13,767 files. All shortlisted application examples were reviewed. Sixteen held-out projects supplied at least one such example.
 
 | Measure | 0.2.0 | Updated analyzer |
 |---|---:|---:|

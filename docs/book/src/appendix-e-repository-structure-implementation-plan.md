@@ -2,7 +2,7 @@
 
 ## Report a problem
 
-[Open a report](https://github.com/tasercake/strato/issues/new?template=analysis.yml) for a false positive, missed blocker or confusing diagnostic. Include `strato --version`, target Python, the command, a minimal reproduction with relevant project settings, expected behavior and sanitized output. Remove private paths, credentials and proprietary source. For a documentation issue, [include the page and what you tried](https://github.com/tasercake/strato/issues/new).
+[Open a report](https://github.com/bureauofmissingtools/strato/issues/new?template=analysis.yml) for a false positive, missed blocker or confusing diagnostic. Include `strato --version`, target Python, the command, a minimal reproduction with relevant project settings, expected behavior and sanitized output. Remove private paths, credentials and proprietary source. For a documentation issue, [include the page and what you tried](https://github.com/bureauofmissingtools/strato/issues/new).
 
 ## Build and test
 
@@ -23,20 +23,20 @@ For performance work, [measure the release binary](./validation.md).
 
 ## Update library rules
 
-1. Open [the catalog directory](https://github.com/tasercake/strato/tree/main/crates/strato_core/library-overrides). Edit the normalized distribution's TOML file, or add one. Cargo includes every TOML file in that directory. Set `module` to the import root. Keep only version-independent behavior under `base`.
+1. Open [the catalog directory](https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_core/library-overrides). Edit the normalized distribution's TOML file, or add one. Cargo includes every TOML file in that directory. Set `module` to the import root. Keep only version-independent behavior under `base`.
 2. Check the installed source and record the relevant function and reason in `evidence`. Add the exact version to an existing `versions` list only if every rule still holds. Otherwise add a new `[[release]]`. Optional `python` and `platforms` arrays restrict selection to specific minors and platform identifiers such as `3.12` and `linux`. An omitted or empty list covers all targets. Overlapping selectors fail validation.
-3. Follow the [HTTPX example](https://github.com/tasercake/strato/blob/main/crates/strato_core/library-overrides/httpx.toml) for `rules.blocking` and `rules.aliases`. Use `rules.remove` for general entries that no longer apply. Set `rules.self_returning_context_managers` to replace the list of classes whose `__enter__` returns the same instance. An empty list clears that assumption. Keep deployment-dependent getter mappings in explicit `profiles` with their preconditions.
-4. Test the affected call, a safe case and a neighboring unsupported version in the [CLI regression tests](https://github.com/tasercake/strato/blob/main/crates/strato_cli/tests/overrides.rs). Run the workspace checks above and inspect the result with [`strato overrides`](./library-overrides.md#inspect-a-release). Update the [reviewed corpus](./validation.md#reviewed-asyncio-examples) if applicable.
+3. Follow the [HTTPX example](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/library-overrides/httpx.toml) for `rules.blocking` and `rules.aliases`. Use `rules.remove` for general entries that no longer apply. Set `rules.self_returning_context_managers` to replace the list of classes whose `__enter__` returns the same instance. An empty list clears that assumption. Keep deployment-dependent getter mappings in explicit `profiles` with their preconditions.
+4. Test the affected call, a safe case and a neighboring unsupported version in the [CLI regression tests](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_cli/tests/overrides.rs). Run the workspace checks above and inspect the result with [`strato overrides`](./library-overrides.md#inspect-a-release). Update the [reviewed corpus](./validation.md#reviewed-asyncio-examples) if applicable.
 
 ## Publishing wheels
 
 [Build and install the wheel](./installation.md#python-installation) in a clean environment. Run `python scripts/wheel_smoke.py` and, with uv installed, `python scripts/wheel_smoke.py --uvx`. The second command resolves the wheel from `dist` with public indexes disabled.
 
-Pushes to `main` run checks and upload SARIF. To ship a version, [create a GitHub release](https://github.com/tasercake/strato/releases/new).
+Pushes to `main` run checks and upload SARIF. To ship a version, [create a GitHub release](https://github.com/bureauofmissingtools/strato/releases/new).
 
 1. Target a commit on `main`. Create a unique descriptive tag such as `release-2027-01` for automatic versioning. To choose an exact version, use a newer three-part tag such as `v0.3.0`. An exact tag overrides the automatic rules.
 2. Leave the title and notes blank to generate both, or supply either one yourself. Click **Publish release**. Saving a draft, publishing a prerelease or pushing a tag alone skips distribution.
-3. Watch [Release](https://github.com/tasercake/strato/actions/workflows/release.yml) build and test the tagged commit. The workflow stamps the version into the build checkouts and fills a blank title with `Strato vX.Y.Z`. The Git tag and source manifests stay unchanged.
+3. Watch [Release](https://github.com/bureauofmissingtools/strato/actions/workflows/release.yml) build and test the tagged commit. The workflow stamps the version into the build checkouts and fills a blank title with `Strato vX.Y.Z`. The Git tag and source manifests stay unchanged.
 
 For a descriptive tag, the workflow starts from the newer of the PyPI version and the previous stable release’s wheels. It reads the first-parent Git history since that release, so each merge appears once. The highest matching rule wins.
 
@@ -48,7 +48,7 @@ For a descriptive tag, the workflow starts from the newer of the PyPI version an
 
 Generated notes use the original subjects and link to the full comparison. Standard GitHub merges use the PR title from the merge message. Squash commits ending in `(#123)` link to that PR. Other entries link to the commit. No model or API credits are required.
 
-After the checks pass, the workflow attaches Linux, macOS and Windows wheels, a hash-checked index and `overrides.json`. All three binaries must report identical library catalogs. [Publish to PyPI](https://github.com/tasercake/strato/actions/workflows/publish.yml) uses those same wheels and the `pypi` environment. Each PyPI version can be published once.
+After the checks pass, the workflow attaches Linux, macOS and Windows wheels, a hash-checked index and `overrides.json`. All three binaries must report identical library catalogs. [Publish to PyPI](https://github.com/bureauofmissingtools/strato/actions/workflows/publish.yml) uses those same wheels and the `pypi` environment. Each PyPI version can be published once.
 
 If an upload is interrupted, retry the original publishing run to keep the artifacts identical. If a released build is broken, pin a known working version, yank the affected release on PyPI and publish a new patch version.
 
@@ -77,8 +77,8 @@ Edit `docs/book/src` and register each page in `SUMMARY.md`. Use relative Markdo
 
 ## Find the implementation
 
-- [strato_cli](https://github.com/tasercake/strato/tree/main/crates/strato_cli) handles options, rendering, wheels and the [acceptance runner](./appendix-b-acceptance-test-cases.md).
-- [strato_core](https://github.com/tasercake/strato/tree/main/crates/strato_core) owns discovery, graph construction, blocking policy, propagation and reports.
-- [strato_cache](https://github.com/tasercake/strato/tree/main/crates/strato_cache) stores discovery and syntax artifacts.
-- [strato_ty_adapter](https://github.com/tasercake/strato/tree/main/crates/strato_ty_adapter) isolates Ruff and ty APIs. Review the [patch ledger](https://github.com/tasercake/strato/blob/main/vendor/ruff-strato-patches.md) on every pin change. Record any vendor edits there and keep blocking policy in Strato.
-- [python/strato](https://github.com/tasercake/strato/tree/main/python/strato) supplies the runtime decorators and typing marker.
+- [strato_cli](https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_cli) handles options, rendering, wheels and the [acceptance runner](./appendix-b-acceptance-test-cases.md).
+- [strato_core](https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_core) owns discovery, graph construction, blocking policy, propagation and reports.
+- [strato_cache](https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_cache) stores discovery and syntax artifacts.
+- [strato_ty_adapter](https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_ty_adapter) isolates Ruff and ty APIs. Review the [patch ledger](https://github.com/bureauofmissingtools/strato/blob/main/vendor/ruff-strato-patches.md) on every pin change. Record any vendor edits there and keep blocking policy in Strato.
+- [python/strato](https://github.com/bureauofmissingtools/strato/tree/main/python/strato) supplies the runtime decorators and typing marker.

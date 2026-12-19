@@ -26,7 +26,7 @@ The runner invokes `check . --all-paths --output json --no-cache` from each pinn
 
 ## Reference measurement
 
-On Linux with the analyzer at [5dd2928](https://github.com/tasercake/strato/tree/5dd2928), all 13 scans completed without failed files. Freqtrade skipped six Git-ignored paths. All warnings concerned imports. Dask Distributed supplied over half the reported paths. Looking at terminals and entry origins separately helps explain why large changes in path counts can result from a small set of shared helpers.
+On Linux with the analyzer at [5dd2928](https://github.com/bureauofmissingtools/strato/tree/5dd2928), all 13 scans completed without failed files. Freqtrade skipped six Git-ignored paths. All warnings concerned imports. Dask Distributed supplied over half the reported paths. Looking at terminals and entry origins separately helps explain why large changes in path counts can result from a small set of shared helpers.
 
 | Project | Files | Paths | Sites | Test starts | Example starts | Other starts | Import warnings | Unresolved calls |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

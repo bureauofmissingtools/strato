@@ -27,9 +27,9 @@ Compare `cached` against `unchanged_disabled` for the original, clean tree. Comp
 
 ## Whole-project comparisons
 
-The [accuracy benchmark](https://github.com/tasercake/strato/tree/main/experiments/accuracy) checks 540 source-reviewed entry and operation pairs across 37 repositories. It downloads each pinned commit into a temporary directory on demand and deletes the checkout after scoring. The 24 held-out projects measure how often the first three application recommendations are feasible and how many independently selected blocking paths Strato finds. These are separate questions. A short, accurate list can still miss a frequent stall. The benchmark measures neither runtime cost nor traffic.
+The [accuracy benchmark](https://github.com/bureauofmissingtools/strato/tree/main/experiments/accuracy) checks 540 source-reviewed entry and operation pairs across 37 repositories. It downloads each pinned commit into a temporary directory on demand and deletes the checkout after scoring. The 24 held-out projects measure how often the first three application recommendations are feasible and how many independently selected blocking paths Strato finds. These are separate questions. A short, accurate list can still miss a frequent stall. The benchmark measures neither runtime cost nor traffic.
 
-Use the [pinned audit experiment](https://github.com/tasercake/strato/tree/main/experiments/audits) to compare two binaries on 13 Python repositories. It scans applications, libraries, tests and examples without installing dependencies. Check the inventory and unresolved calls alongside changes in sites and paths. Its 25 manually reviewed entry and terminal pairs are regression cases. They cannot predict the false alarm rate on a new project.
+Use the [pinned audit experiment](https://github.com/bureauofmissingtools/strato/tree/main/experiments/audits) to compare two binaries on 13 Python repositories. It scans applications, libraries, tests and examples without installing dependencies. Check the inventory and unresolved calls alongside changes in sites and paths. Its 25 manually reviewed entry and terminal pairs are regression cases. They cannot predict the false alarm rate on a new project.
 
 ## Reviewed asyncio examples
 

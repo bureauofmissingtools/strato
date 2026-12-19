@@ -4,7 +4,7 @@ Use `strato impact .` at the project root to compare synchronous helpers. The co
 
 ## Compare helpers
 
-Run the examples from [`examples/impact`](https://github.com/tasercake/strato/tree/main/examples/impact) in a Strato checkout. Alternatively, save this as `main.py` in an empty directory with the default settings. The analyzer reads only the source. You do not need the HTML or counter files.
+Run the examples from [`examples/impact`](https://github.com/bureauofmissingtools/strato/tree/main/examples/impact) in a Strato checkout. Alternatively, save this as `main.py` in an empty directory with the default settings. The analyzer reads only the source. You do not need the HTML or counter files.
 
 ```python
 {{#include ../../../examples/impact/main.py}}

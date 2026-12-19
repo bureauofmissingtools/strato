@@ -47,7 +47,7 @@ Both `check` commands can exit 1 and still produce valid reports. The snippets l
 
 Add `--fail-on-coverage-loss` to the `diff` command to fail with exit 1 when the comparison detects a coverage loss, even if no new exposure appears. Existing gaps shared by both revisions do not trigger this option. Use the [check policies](#choose-a-policy) to reject existing gaps too.
 
-To reproduce, copy [A12](https://github.com/tasercake/strato/tree/main/tests/fixtures/a12_multiple_callers) into an empty directory. Remove `handler_b` for the base scan and restore it for the second scan. Expect **exit 1**, one unchanged exposure and one new exposure. Both handlers reach the same `time.sleep`. The call to `helper()` in `handler_b` is a new async boundary, so the change is `new_intervention`. Repeating the comparison with identical reports exits 0.
+To reproduce, copy [A12](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a12_multiple_callers) into an empty directory. Remove `handler_b` for the base scan and restore it for the second scan. Expect **exit 1**, one unchanged exposure and one new exposure. Both handlers reach the same `time.sleep`. The call to `helper()` in `handler_b` is a new async boundary, so the change is `new_intervention`. Repeating the comparison with identical reports exits 0.
 
 ### Read a comparison
 
@@ -66,13 +66,13 @@ Text output groups new paths by async entry, blocking site and kind of change. E
 
 ## GitHub Actions
 
-The [working scan job](https://github.com/tasercake/strato/blob/main/.github/workflows/ci.yml#L12) downloads the tested Linux wheel, installs it, checks a directory and uploads SARIF. It grants `contents: read`, `actions: read` and `security-events: write` on pushes to main.
+The [working scan job](https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/ci.yml#L12) downloads the tested Linux wheel, installs it, checks a directory and uploads SARIF. It grants `contents: read`, `actions: read` and `security-events: write` on pushes to main.
 
-The [composite Action](https://github.com/tasercake/strato/blob/main/action.yml) expects `strato` on PATH. Pin the Action and binary together. It accepts `path` and `strict`, uses `--all-paths` and returns `exit-code` and, when available, `sarif`. Run the upload even on a policy rejection if the SARIF output exists. The scan step preserves failure status.
+The [composite Action](https://github.com/bureauofmissingtools/strato/blob/main/action.yml) expects `strato` on PATH. Pin the Action and binary together. It accepts `path` and `strict`, uses `--all-paths` and returns `exit-code` and, when available, `sarif`. Run the upload even on a policy rejection if the SARIF output exists. The scan step preserves failure status.
 
 ### Compare pull request checkouts
 
-To gate new exposures, check out the base and proposed revisions side by side. With a matching [unstable CLI](./installation.md#unstable) already on PATH, add these steps to a `pull_request` job. This example uses the Action from the base checkout of Strato itself. In another repository, replace `./base` in the `uses` field with `tasercake/strato@<pinned-commit>`.
+To gate new exposures, check out the base and proposed revisions side by side. With a matching [unstable CLI](./installation.md#unstable) already on PATH, add these steps to a `pull_request` job. This example uses the Action from the base checkout of Strato itself. In another repository, replace `./base` in the `uses` field with `bureauofmissingtools/strato@<pinned-commit>`.
 
 ```yaml
 - uses: actions/checkout@v7.0.1
@@ -94,4 +94,4 @@ Use the two project roots as the paths. With `base-path`, the Action runs two un
 
 ## Pre-commit
 
-The [hook](https://github.com/tasercake/strato/blob/main/.pre-commit-hooks.yaml) runs `strato check .` using the installed binary when Python, stub or TOML files trigger it. It checks the whole project so changes in a helper can affect callers elsewhere. Pin its revision with the CLI.
+The [hook](https://github.com/bureauofmissingtools/strato/blob/main/.pre-commit-hooks.yaml) runs `strato check .` using the installed binary when Python, stub or TOML files trigger it. It checks the whole project so changes in a helper can affect callers elsewhere. Pin its revision with the CLI.

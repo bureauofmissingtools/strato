@@ -17,7 +17,7 @@ flowchart TD
     I --> J[Report, coverage and exit code]
 ```
 
-The [core entry point](https://github.com/tasercake/strato/blob/main/crates/strato_core/src/lib.rs) releases the facade before building the graph. The graph builder consumes Strato-owned declarations and normalized facts. It applies annotations while registering nodes. The cache supplies syntax only.
+The [core entry point](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/lib.rs) releases the facade before building the graph. The graph builder consumes Strato-owned declarations and normalized facts. It applies annotations while registering nodes. The cache supplies syntax only.
 
 ## Public API contract (`strato_core`)
 
@@ -32,4 +32,4 @@ Call `analyze_path_with_options` for one path or `analyze_paths_with_options` to
 
 For [migration planning](./impact.md), call `analyze_impact(&paths, &options, &fixes)` with project paths, `AnalysisOptions` and an ordered slice of `String` selectors such as `"main.py:16"`. An empty slice requests only the ranking. The returned `impact::ImpactOutput` serializes to the [impact JSON format](./appendix-c-output-format-specifications.md#impact-json).
 
-See the [report type](https://github.com/tasercake/strato/blob/main/crates/strato_core/src/reporter.rs) and [CLI serializer](https://github.com/tasercake/strato/blob/main/crates/strato_cli/src/output/json.rs).
+See the [report type](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/reporter.rs) and [CLI serializer](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_cli/src/output/json.rs).

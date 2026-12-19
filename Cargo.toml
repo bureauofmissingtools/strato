@@ -15,7 +15,7 @@ rust-version = "1.100"
 authors = ["Krishna Penukonda <krishna@penukonda.me>"]
 documentation = "https://strato.penukonda.me"
 license = "MIT"
-repository = "https://github.com/tasercake/strato"
+repository = "https://github.com/bureauofmissingtools/strato"
 
 [workspace.dependencies]
 assert_cmd = "2.2.2"

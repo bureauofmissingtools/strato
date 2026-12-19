@@ -1,6 +1,6 @@
 # Library overrides
 
-Strato ships a [catalog of library rules](https://github.com/tasercake/strato/tree/main/crates/strato_core/library-overrides) in each binary. For example, aiohttp 3.14.5 opens files synchronously in `CookieJar.save` and `CookieJar.load`. HTTPX 0.28.1 reads a file when constructing `NetRCAuth`. Strato follows these calls through helpers in both `check` and `impact`.
+Strato ships a [catalog of library rules](https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_core/library-overrides) in each binary. For example, aiohttp 3.14.5 opens files synchronously in `CookieJar.save` and `CookieJar.load`. HTTPX 0.28.1 reads a file when constructing `NetRCAuth`. Strato follows these calls through helpers in both `check` and `impact`.
 
 ## Inspect a release
 

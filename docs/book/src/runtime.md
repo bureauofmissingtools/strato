@@ -6,7 +6,7 @@ Use `strato check` to find paths that could block. Use `strato record` to see ho
 
 ## Record one blocking call
 
-Save this as `main.py` in an empty directory or work in [`examples/runtime`](https://github.com/tasercake/strato/tree/main/examples/runtime) in a Strato checkout. Both runtime commands require `python3` or `python` on PATH. Use the default asyncio event loop. The second sleep yields to the loop so a delayed timer has a chance to fire.
+Save this as `main.py` in an empty directory or work in [`examples/runtime`](https://github.com/bureauofmissingtools/strato/tree/main/examples/runtime) in a Strato checkout. Both runtime commands require `python3` or `python` on PATH. Use the default asyncio event loop. The second sleep yields to the loop so a delayed timer has a chance to fire.
 
 ```python
 {{#include ../../../examples/runtime/main.py}}

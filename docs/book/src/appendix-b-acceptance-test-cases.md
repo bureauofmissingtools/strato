@@ -8,7 +8,7 @@ Each row links to the actual inputs, `pyproject.toml`, `fixture.toml` and `expec
 
 ## What the runner does
 
-The [acceptance harness](https://github.com/tasercake/strato/blob/main/crates/strato_cli/tests/acceptance.rs) copies `source_files`, `config_files` and `extra_files` into a temporary directory. These fields describe fixture inputs. Ordinary CLI discovery, flags and project settings determine which files are analyzed. A Python file in `extra_files` can enter the graph.
+The [acceptance harness](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_cli/tests/acceptance.rs) copies `source_files`, `config_files` and `extra_files` into a temporary directory. These fields describe fixture inputs. Ordinary CLI discovery, flags and project settings determine which files are analyzed. A Python file in `extra_files` can enter the graph.
 
 The runner checks the exit status and any expected error. For reports it compares complete JSON or a declared subset, preserving array length and order. Repeated runs and `--no-cache` must agree. Run `cargo test --locked -p strato_cli --test acceptance` to exercise the suite.
 

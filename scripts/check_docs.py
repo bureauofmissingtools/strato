@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BOOK = ROOT / "docs/book"
 FIXTURES = ROOT / "tests/fixtures"
-REPO = "https://github.com/tasercake/strato/tree/main/tests/fixtures"
+REPO = "https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures"
 
 
 def blocks(chapter, language="python"):

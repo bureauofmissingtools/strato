@@ -14,7 +14,7 @@ def helper():
 
 Strato reports `STRATO002` at line 7 and traces `handler -> helper -> time.sleep`. For a delay, use `await asyncio.sleep(1)` in the coroutine. For a synchronous I/O helper you need to keep, pass the function to `await asyncio.to_thread(helper)` on Python 3.9+.
 
-**Early alpha, asyncio first.** A clean run can miss dynamic dispatch, even in strict mode. [See a reproducible miss](https://strato.penukonda.me/known-limitations-scope-boundaries.html) or [report a problem](https://github.com/tasercake/strato/issues/new?template=analysis.yml).
+**Early alpha, asyncio first.** A clean run can miss dynamic dispatch, even in strict mode. [See a reproducible miss](https://strato.penukonda.me/known-limitations-scope-boundaries.html) or [report a problem](https://github.com/bureauofmissingtools/strato/issues/new?template=analysis.yml).
 
 ## Quickstart with uvx
 
@@ -33,14 +33,14 @@ To try the example above, save it as `main.py` in an empty directory and run the
 To try the latest commit on `main` before the next release, use the command below. It fetches the source and builds the CLI locally. Install Git, rustup and a native linker first.
 
 ```bash
-uvx --refresh --from "git+https://github.com/tasercake/strato.git@main" strato check .
+uvx --refresh --from "git+https://github.com/bureauofmissingtools/strato.git@main" strato check .
 ```
 
 See [supported platforms and version pinning](https://strato.penukonda.me/installation.html), [source builds](https://strato.penukonda.me/installation.html#build-from-source) and [Python decorators](https://strato.penukonda.me/installation.html#python-installation).
 
 ## Choose what to fix first
 
-[Strato 0.2.0](https://github.com/tasercake/strato/releases/tag/v0.2.0) groups blocking sites by function and operation type, separates tests and examples, and shows up to three candidates. Run `strato check . --details` for all groups. Use [doctor](https://strato.penukonda.me/supporting-systems.html#doctor-options) to investigate missing coverage, [diff](https://strato.penukonda.me/ci.html#compare-two-revisions) to catch new callers in CI, and [record and report](https://strato.penukonda.me/runtime.html) to measure a trusted asyncio workload.
+[Strato 0.2.0](https://github.com/bureauofmissingtools/strato/releases/tag/v0.2.0) groups blocking sites by function and operation type, separates tests and examples, and shows up to three candidates. Run `strato check . --details` for all groups. Use [doctor](https://strato.penukonda.me/supporting-systems.html#doctor-options) to investigate missing coverage, [diff](https://strato.penukonda.me/ci.html#compare-two-revisions) to catch new callers in CI, and [record and report](https://strato.penukonda.me/runtime.html) to measure a trusted asyncio workload.
 
 Run `strato impact .` to rank synchronous helpers by how many async entries would lose their last finding. Use `--fix FILE:LINE` at a helper definition to simulate offloading it. Repeat the flag to check how several fixes work together. The command leaves source unchanged. After making a change, verify it with `strato check .`.
 

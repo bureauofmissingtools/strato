@@ -6,7 +6,7 @@ If a synchronous helper calls a blocking root, a caller can reach that root thro
 
 For Boolean reachability, a node can become blocking only once. Repeated full scans therefore terminate even on a cycle, but an unfortunate ordering can require a pass per node. A reverse worklist with adjacency lists and constant-time marks could also solve reachability deterministically in O(V + E).
 
-Strato uses Tarjan's algorithm because it also needs groups of mutually recursive functions for reporting. Sink-first component order lets the analysis decide each group once, with its callees already classified. A direct finding inside a recursive group stays visible. The [implementation](https://github.com/tasercake/strato/blob/main/crates/strato_core/src/propagator.rs) keeps propagation separate from explanation selection.
+Strato uses Tarjan's algorithm because it also needs groups of mutually recursive functions for reporting. Sink-first component order lets the analysis decide each group once, with its callees already classified. A direct finding inside a recursive group stays visible. The [implementation](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/propagator.rs) keeps propagation separate from explanation selection.
 
 ## SCC-based algorithm
 
