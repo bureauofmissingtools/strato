@@ -89,6 +89,24 @@ impl StratoTyFacade {
         self.self_returning.extend(classes.iter().cloned());
     }
 
+    /// Enroll a resolver-selected dependency in this run's frozen database.
+    pub fn include_dependency(
+        &mut self,
+        path: &camino::Utf8Path,
+    ) -> FacadeResult<(FileId, String)> {
+        recover(|| {
+            let id = self.project.include(path)?;
+            let file = self
+                .project
+                .project_file(id)
+                .ok_or(FacadeError::UnknownFile(id))?;
+            Ok((
+                id,
+                source_text(self.project.db(), file.raw).as_str().to_owned(),
+            ))
+        })?
+    }
+
     /// Returns the project handle currently owned by this facade.
     #[must_use]
     pub const fn project(&self) -> &StratoProject {
@@ -701,6 +719,8 @@ impl SemanticCollector<'_, '_> {
             forwarded: vec![],
             nonblocking_socket: false,
             poll_arguments: vec![],
+            definition_path: None,
+            reason: None,
             enclosing_qualified_name: self.execution_scope.clone(),
             expression,
             target,

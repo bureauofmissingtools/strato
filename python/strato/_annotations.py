@@ -5,9 +5,22 @@ from typing import Callable, Optional, TypeVar, Union, overload
 F = TypeVar("F", bound=Callable[..., object])
 
 
-def blocking(func: F) -> F:
-    """Mark a function as blocking."""
-    return func
+@overload
+def blocking(func: F) -> F: ...
+
+
+@overload
+def blocking(*, reason: str) -> Callable[[F], F]: ...
+
+
+def blocking(
+    func: Optional[F] = None, *, reason: Optional[str] = None
+) -> Union[F, Callable[[F], F]]:
+    """Declare a blocking operation with an optional static explanation."""
+    def identity(wrapped: F) -> F:
+        return wrapped
+
+    return identity if func is None else func
 
 
 def non_blocking(func: F) -> F:

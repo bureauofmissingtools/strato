@@ -8,6 +8,17 @@ const TYPES: &str = " types ";
 const TEST: &str = " isinstance ";
 const EXACT: &str = " type is ";
 const OPAQUE: &str = " opaque";
+const ANY: &str = " any ";
+
+// A disjunction is local to this branch. The separator cannot appear in
+// identifiers or the escaped representation of a scalar literal.
+pub(crate) fn any(terms: &[(String, bool)]) -> (String, bool) {
+    let terms = terms
+        .iter()
+        .map(|(key, positive)| format!("{}{key}", if *positive { '+' } else { '-' }))
+        .collect::<Vec<_>>();
+    (format!("{ANY}{}", terms.join("\u{1f}")), true)
+}
 
 // A guard can be feasible without being proven. This marker has no parameter
 // prefix, cannot be forwarded and affects confidence only. It is a semantic
@@ -134,6 +145,16 @@ pub fn entails(facts: &[(String, bool)], conditions: &[(String, bool)]) -> bool 
 }
 
 fn contradicts_one(facts: &[(String, bool)], key: &str, expected: bool) -> bool {
+    if let Some(group) = key.strip_prefix(ANY) {
+        let mut alternatives = group
+            .split('\u{1f}')
+            .filter_map(|term| term.split_at_checked(1));
+        return if expected {
+            alternatives.all(|(sign, inner)| contradicts_one(facts, inner, sign == "+"))
+        } else {
+            alternatives.any(|(sign, inner)| contradicts_one(facts, inner, sign != "+"))
+        };
+    }
     if key == OPAQUE {
         return false;
     }
@@ -147,6 +168,15 @@ fn contradicts_one(facts: &[(String, bool)], key: &str, expected: bool) -> bool 
                     name.strip_suffix(" truth") == Some(param) && *value != expected
                 })
         });
+    }
+    if let Some((path, value)) = key.split_once(" equals ")
+        && let Some((_, actual)) = facts
+            .iter()
+            .filter(|(_, yes)| *yes)
+            .filter_map(|(name, _)| name.split_once(" equals "))
+            .find(|(p, _)| *p == path)
+    {
+        return (actual == value) != expected;
     }
     let literal = key.strip_prefix(" literal ");
     let key = literal.unwrap_or(key);

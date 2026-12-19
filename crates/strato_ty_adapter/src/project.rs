@@ -160,6 +160,17 @@ impl StratoProject {
         })
     }
 
+    pub(crate) fn include(&mut self, path: &camino::Utf8Path) -> FacadeResult<FileId> {
+        let raw = system_path_to_file(&self.db, ruff_db::system::SystemPath::new(path.as_str()))
+            .map_err(|err| FacadeError::FileLoad(format!("{path}: {err}")))?;
+        let id = FileId::new(self.files.len());
+        let mut files = self.files.to_vec();
+        files.push(ProjectFile { id, raw });
+        self.files = files.into();
+        Arc::make_mut(&mut self.raw_files).insert(raw);
+        Ok(id)
+    }
+
     /// Configured Python target.
     #[must_use]
     pub fn python_version(&self) -> &str {

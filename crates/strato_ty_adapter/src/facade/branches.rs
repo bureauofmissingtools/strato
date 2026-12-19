@@ -41,12 +41,25 @@ impl SemanticCollector<'_, '_> {
             Expr::Name(_) | Expr::Attribute(_) => (expr, "", true),
             Expr::Call(call) => return Some((classes::predicate(self, call)?, true)),
             Expr::Compare(test) => {
-                let [op @ (CmpOp::Is | CmpOp::IsNot)] = test.ops.as_ref() else {
+                let [op @ (CmpOp::Is | CmpOp::IsNot | CmpOp::Eq | CmpOp::NotEq)] =
+                    test.ops.as_ref()
+                else {
                     return None;
                 };
                 let [name, literal] = test.operands.as_ref() else {
                     return None;
                 };
+                if matches!(op, CmpOp::Eq | CmpOp::NotEq) {
+                    let (name, value) = if let Some(val) = scalar(literal) {
+                        (name, val)
+                    } else {
+                        (literal, scalar(name)?)
+                    };
+                    return Some((
+                        format!("{} equals {value}", self.parameter_path(name)?),
+                        *op == CmpOp::Eq,
+                    ));
+                }
                 if let Expr::Call(call) = name {
                     let key = classes::exact_test(self, call, literal)?;
                     return Some((key, *op == CmpOp::Is));
@@ -67,7 +80,7 @@ impl SemanticCollector<'_, '_> {
     }
 
     // A true conjunction or a false disjunction constrains every operand.
-    // Neither the false conjunction nor the true disjunction does.
+    // The opposite side needs a disjunction of the operand conditions.
     fn branch_facts(
         &self,
         test: &Expr,
@@ -81,14 +94,25 @@ impl SemanticCollector<'_, '_> {
                 self.branch_facts(&op.operand, negative, positive);
             }
             Expr::BoolOp(op) => {
+                let and = op.op == ast::BoolOp::And;
+                let mut simple = true;
                 for operand in &op.values {
+                    let (p, n) = (positive.len(), negative.len());
                     self.branch_facts(operand, positive, negative);
+                    simple &= if and {
+                        negative.len() == n + 1
+                    } else {
+                        positive.len() == p + 1
+                    };
                 }
-                if op.op == ast::BoolOp::And {
-                    negative.truncate(neg);
+                let (terms, start) = if and {
+                    (&mut *negative, neg)
                 } else {
-                    positive.truncate(pos);
-                }
+                    (&mut *positive, pos)
+                };
+                let alternative = simple.then(|| predicates::any(&terms[start..]));
+                terms.truncate(start);
+                terms.extend(alternative);
             }
             Expr::Attribute(attr) if self.facade.property_accessor(self.model, attr).is_some() => {
                 if let Some(key) = properties::predicate(self, attr) {
@@ -105,7 +129,7 @@ impl SemanticCollector<'_, '_> {
                 }
             }
         }
-        // Missing facts include the disjunctive side of a compound condition.
+        // Complex disjunctions may still have no representable facts.
         // Keep these branches reachable without silently certifying them.
         if positive.len() == pos && literal_truth(test) != Some(true) {
             positive.push(predicates::opaque());
@@ -301,8 +325,21 @@ impl SemanticCollector<'_, '_> {
     }
 
     pub(super) fn argument_facts(&self, name: &str, arg: &Expr, out: &mut Arguments) {
+        if let Expr::UnaryOp(op) = arg
+            && op.op == UnaryOp::Not
+            && let Some(source) = self.parameter_path(&op.operand)
+        {
+            out.forwarded.push((name.to_owned(), format!("!{source}")));
+            return;
+        }
         if let Some(value) = self.object(arg) {
             value.bind(name, out);
+            if arg.is_name_expr() {
+                let module = self.facade.load_module(self.model.file());
+                if let Some(origin) = self.origin(&module, arg) {
+                    scalar_facts(name, origin, out);
+                }
+            }
             return;
         }
         if !arg.is_name_expr() {
@@ -318,6 +355,7 @@ impl SemanticCollector<'_, '_> {
     }
 
     pub(super) fn value_facts(&self, name: &str, arg: &Expr, out: &mut Arguments) {
+        scalar_facts(name, arg, out);
         let classes = classes::literal(arg).or_else(|| classes::constructor(self.model, arg));
         if let Some(classes) = &classes {
             out.known.push(predicates::concrete(name, classes));
@@ -410,6 +448,29 @@ impl SemanticCollector<'_, '_> {
             }
         }
         out
+    }
+}
+
+fn scalar(arg: &Expr) -> Option<String> {
+    match arg {
+        Expr::StringLiteral(s) => Some(format!("{:?}", s.value.to_str())),
+        Expr::BooleanLiteral(b) => Some(u8::from(b.value).to_string()),
+        Expr::NoneLiteral(_) => Some("None".into()),
+        Expr::NumberLiteral(n) => match &n.value {
+            ast::Number::Int(i) => Some(i.to_string()),
+            ast::Number::Float(v) => Some(v.to_string()),
+            ast::Number::Complex { .. } => None,
+        },
+        Expr::UnaryOp(op) if op.op == UnaryOp::USub && op.operand.is_number_literal_expr() => {
+            scalar(&op.operand).map(|v| if v == "0" { v } else { format!("-{v}") })
+        }
+        _ => None,
+    }
+}
+
+fn scalar_facts(name: &str, arg: &Expr, out: &mut Arguments) {
+    if let Some(value) = scalar(arg) {
+        out.known.push((format!("{name} equals {value}"), true));
     }
 }
 

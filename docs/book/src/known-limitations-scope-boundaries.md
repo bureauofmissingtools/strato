@@ -47,6 +47,6 @@ Use [the fixture index](./appendix-b-acceptance-test-cases.md) to reproduce A31 
 
 ## Scope
 
-Strato follows first-party code across packages within a project. It uses resolved names, stubs and configured rules for external dependencies. Analyze independent projects with their own settings. Built-in executor handling targets asyncio. Trio, AnyIO and Curio scheduling semantics are outside this scope.
+Strato follows first-party code across packages within a project. For dependencies it can follow [installed Python implementations](./conditional-blocking.md#installed-libraries) and use resolved names, stubs and configured rules. Analyze independent projects with their own settings. Built-in executor handling targets asyncio. Trio, AnyIO and Curio scheduling semantics are outside this scope.
 
 A reported path indicates a potentially blocking operation. Runtime guards, cached values and resource state can affect whether it runs. [Report a missed call or false positive](./appendix-e-repository-structure-implementation-plan.md#report-a-problem).

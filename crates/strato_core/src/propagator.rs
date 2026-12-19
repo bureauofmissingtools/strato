@@ -84,6 +84,8 @@ pub struct CondensedEdge {
 pub struct BlockingReason {
     /// Ultimate blocking node.
     pub root_cause: NodeId,
+    /// Unsettled argument or path budget behind a conditional finding.
+    pub uncertainty: Option<String>,
     /// Caller-to-callee chain from the propagated node to the root.
     pub chain_links: Vec<ChainLink>,
 }
@@ -320,7 +322,7 @@ fn entry_groups(
 ) -> Vec<Vec<NodeId>> {
     let is_async = |id: NodeId| {
         let node = &graph.nodes()[id.0];
-        node.is_async && node.location.is_some()
+        node.is_async && node.location.is_some() && !graph.dependencies.contains(&id)
     };
     let mut nested = vec![false; components.len()];
     for edge in outgoing.iter().flatten() {
@@ -355,6 +357,20 @@ type Facts<'g> = Cow<'g, [(String, bool)]>;
 fn callee_facts<'g>(edge: &'g CallEdge, incoming: &[(String, bool)]) -> Facts<'g> {
     let mut next = Cow::Borrowed(edge.bindings.as_slice());
     for (callee, caller) in &edge.forwarded {
+        if let Some(path) = caller.strip_prefix('!') {
+            let test = [(path.to_owned(), true)];
+            let facts = [incoming, &edge.conditions].concat();
+            if entails(&facts, &test) || contradicts(&facts, &test) {
+                let result = contradicts(&facts, &test);
+                next.to_mut().extend([
+                    (format!("{callee} truth"), result),
+                    (format!("{callee} equals {}", u8::from(result)), true),
+                    (format!("{callee} types builtins.bool"), true),
+                    (format!("{callee} is None"), false),
+                ]);
+            }
+            continue;
+        }
         for (name, value) in incoming.iter().chain(&edge.conditions) {
             if let Some(key) = forward(name, caller, callee) {
                 next.to_mut().push((key, *value));
@@ -374,6 +390,7 @@ fn callee_facts<'g>(edge: &'g CallEdge, incoming: &[(String, bool)]) -> Facts<'g
 struct Trace<'g> {
     node: NodeId,
     facts: Facts<'g>,
+    widened: bool,
     // A shorter path entirely outside the selection must not hide a
     // longer path through a selected file that reaches the same target.
     in_selection: bool,
@@ -475,6 +492,7 @@ fn trace_routes<'a>(
         let initialized = graph.initialized_before(group);
         let mut queue = Vec::new();
         let mut visited = BTreeSet::new();
+        let mut contexts = BTreeMap::<NodeId, usize>::new();
         let mut reported = BTreeSet::new();
         let mut pending: BTreeMap<(Option<Site>, usize), Vec<Trace<'_>>> = BTreeMap::new();
         for &node in group {
@@ -484,6 +502,7 @@ fn trace_routes<'a>(
             pending.entry((None, 0)).or_default().push(Trace {
                 node,
                 facts: Facts::default(),
+                widened: false,
                 in_selection: matches(node),
                 parent: None,
             });
@@ -498,14 +517,23 @@ fn trace_routes<'a>(
             if active != boundary {
                 queue.truncate(prefix_len);
                 visited.clear();
+                contexts.clear();
                 reported.clear();
                 active = boundary;
             }
-            for trace in batch {
+            for mut trace in batch {
                 let node = trace.node;
+                // Limit combinations within one intervention. Widen to an
+                // unknown input, never to a guessed dispatch target.
+                let count = contexts.entry(node).or_default();
+                if *count >= 128 {
+                    trace.facts = Facts::default();
+                    trace.widened = true;
+                }
                 if !visited.insert((node, trace.in_selection, trace.facts.clone())) {
                     continue;
                 }
+                *count += 1;
                 let cursor = queue.len();
                 queue.push(trace);
                 for &edge in &outgoing[node.0] {
@@ -542,6 +570,7 @@ fn trace_routes<'a>(
                             .push(Trace {
                                 node: edge.to,
                                 facts: callee_facts(edge, &queue[cursor].facts),
+                                widened: queue[cursor].widened,
                                 in_selection,
                                 parent: Some((cursor, edge)),
                             });
@@ -561,6 +590,15 @@ fn explain<'g>(
     queue: &[Trace<'g>],
     mut cursor: usize,
 ) -> (NodeId, BlockingReason) {
+    let uncertainty = if queue[cursor].widened {
+        Some("Argument analysis reached its per-call limit".to_owned())
+    } else {
+        terminal.conditions.iter().find_map(|(key, expected)| {
+            let (param, val) = key.split_once(" equals ")?;
+            (!*expected && !entails(&queue[cursor].facts, &[(key.clone(), false)]))
+                .then(|| format!("This operation may wait when {param} differs from {val}"))
+        })
+    };
     let mut chain_links = Vec::new();
     let mut edge = terminal;
     loop {
@@ -576,7 +614,8 @@ fn explain<'g>(
                 edge_kind: EdgeKind::DirectCall,
                 conditional: false,
                 is_async: forwarder.is_async,
-                is_first_party: forwarder.location.is_some(),
+                is_first_party: forwarder.location.is_some()
+                    && !graph.dependencies.contains(&forwarder.id),
             });
             forwarder
         } else {
@@ -588,9 +627,9 @@ fn explain<'g>(
             call_site_location: Some(edge.location),
             callee_name: callee.identity.clone(),
             edge_kind: edge.kind,
-            conditional: !entails(&queue[cursor].facts, &edge.conditions),
+            conditional: queue[cursor].widened || !entails(&queue[cursor].facts, &edge.conditions),
             is_async: source.is_async,
-            is_first_party: source.location.is_some(),
+            is_first_party: source.location.is_some() && !graph.dependencies.contains(&source.id),
         });
         let Some((index, previous)) = queue[cursor].parent else {
             break;
@@ -603,6 +642,7 @@ fn explain<'g>(
         edge.from,
         BlockingReason {
             root_cause: terminal.to,
+            uncertainty,
             chain_links,
         },
     )

@@ -17,6 +17,8 @@ pub struct AnnotationEffects {
     pub kinds: BTreeMap<String, CallableKind>,
     /// Blocking status overrides by first-party definition key.
     pub statuses: BTreeMap<String, BlockingStatus>,
+    /// Optional explanation supplied by the author.
+    pub reasons: BTreeMap<String, String>,
     /// First-party executor wrappers declared with `@unblocker`.
     pub executor_wrappers: BTreeMap<String, ExecutorWrapperConfig>,
     /// Decorated sync callables that run on a worker by default.
@@ -92,6 +94,11 @@ pub fn classify_annotations(
             };
             match annotation {
                 AnnotationKind::Blocking => {
+                    if let Some(reason) = &call.reason {
+                        effects
+                            .reasons
+                            .insert(enclosing_key.clone(), reason.clone());
+                    }
                     effects
                         .statuses
                         .entry(enclosing_key.clone())

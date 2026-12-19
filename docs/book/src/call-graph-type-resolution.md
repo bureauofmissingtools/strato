@@ -87,7 +87,7 @@ Aliases include public spellings and available implementation names. For example
 
 ### Unmodeled libraries
 
-Strato analyzes selected project bodies. For an external function with no known blocking effect, it has no blocking path to propagate. Use a stub, a configured entry or a module prefix to add knowledge about that library.
+Strato can follow [resolved installed implementations](./conditional-blocking.md#installed-libraries). If there is no readable implementation or known blocking effect, there is no blocking path to propagate. Use a stub, a configured entry or a module prefix to add knowledge about that library.
 
 ## Properties and dunder methods
 

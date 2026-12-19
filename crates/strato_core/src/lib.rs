@@ -11,6 +11,7 @@ pub mod annotator;
 pub mod context;
 pub mod coverage;
 pub mod database;
+mod dependencies;
 pub mod discovery;
 pub mod graph;
 pub mod graph_builder;
@@ -20,6 +21,7 @@ pub mod parser;
 mod policy;
 pub mod propagator;
 pub mod reporter;
+mod rules;
 pub mod semantics;
 pub mod starvation;
 pub mod types;
@@ -285,14 +287,10 @@ fn check(
     Ok(AnalysisOutput {
         scan: ScanMetadata::new(config, options, full_root),
         project_root: config.root.clone(),
+        source_files: coverage.source_files,
         coverage,
         output_format: config.output_format,
         exit_code,
-        source_files: input
-            .syntax_by_path
-            .values()
-            .filter(|s| s.kind == types::FileKind::Source)
-            .count(),
         unresolved_calls,
         report,
         excerpts,
@@ -348,10 +346,17 @@ fn prepare_project<T>(
         &mut warnings,
         &site_packages,
     )?;
-    let semantics = semantics::analyze_semantics(&parsed)?;
+    let mut semantics = semantics::analyze_semantics(&parsed)?;
     // The remaining stages use only Strato facts. Release Salsa before building
     // potentially large graph explanations and output.
     let extra = collect(&manifest, &parsed, &mut warnings)?;
+    let dependencies = dependencies::load(
+        &mut parsed,
+        &mut manifest,
+        &mut semantics,
+        site_packages.as_deref().unwrap_or_default(),
+        &mut warnings,
+    );
     drop(parsed.facade);
     warnings.extend(parsed.warnings);
     warnings.extend(semantics.warnings.clone());
@@ -361,6 +366,14 @@ fn prepare_project<T>(
         &manifest.config,
     ));
     let mut coverage = coverage::Coverage::collect(&manifest, &semantics, &mut warnings);
+    let dependency_paths = dependencies
+        .files
+        .iter()
+        .map(|f| f.path.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    coverage.dependency_files = dependencies.loaded;
+    coverage.skipped.extend(dependencies.skipped);
+    manifest.files.extend(dependencies.files);
     coverage.library_overrides = libraries;
     coverage.site_packages = site_packages.ok();
     let mut graph = graph_builder::build_call_graph(
@@ -369,6 +382,15 @@ fn prepare_project<T>(
         &manifest.blocking_database,
         &manifest.escape_hatch_config.executor_wrappers,
     );
+    for path in &dependency_paths {
+        if let Some(file) = parsed.syntax_by_path.get(path) {
+            for f in &file.functions {
+                if let Some(id) = graph.node_id(&types::definition_key(path, f)) {
+                    graph.dependencies.insert(id);
+                }
+            }
+        }
+    }
     if !manifest.config.property_dispatch.is_empty() {
         graph_builder::apply_property_dispatch(
             &mut graph,
@@ -412,10 +434,11 @@ fn with_analysis<T>(
         &manifest.config.root,
         options.public_api,
     );
-    let limited = manifest
-        .files
-        .iter()
-        .any(|f| f.kind == types::FileKind::Source && !manifest.selected_paths.contains(&f.path));
+    let limited = manifest.files.iter().any(|f| {
+        f.is_first_party
+            && f.kind == types::FileKind::Source
+            && !manifest.selected_paths.contains(&f.path)
+    });
     let source_text_by_path = manifest
         .files
         .into_iter()

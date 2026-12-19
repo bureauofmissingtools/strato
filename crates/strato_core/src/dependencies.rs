@@ -1,0 +1,354 @@
+//! Bounded, run-local analysis of Python files selected by the resolver.
+//! No directory-wide Python source discovery or execution of package code.
+use crate::{
+    overrides::{installed, normalize},
+    parser::{ParsedProject, convert_file_syntax},
+    rules::Library,
+    semantics::convert_call,
+    types::{
+        AnalysisWarning, FileEntry, FileKind, FileManifest, SemanticCall, SemanticCallKind,
+        SemanticFacts, SemanticTarget,
+    },
+};
+use camino::{Utf8Path, Utf8PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_FILES: usize = 48;
+const MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+#[derive(Default)]
+pub(crate) struct Dependencies {
+    pub files: Vec<FileEntry>,
+    pub loaded: BTreeSet<String>,
+    pub skipped: BTreeMap<String, String>,
+}
+
+fn candidate(
+    call: &SemanticCall,
+    roots: &[Utf8PathBuf],
+    manifest: &FileManifest,
+) -> Option<Utf8PathBuf> {
+    if call.kind == SemanticCallKind::Annotation {
+        return None;
+    }
+    let path = call.definition_path.as_ref()?;
+    if !roots.iter().any(|r| path.starts_with(r)) {
+        return None;
+    }
+    (!modeled_api(call, manifest)).then(|| path.clone())
+}
+
+// Preserve explicit removals across public aliases even if we also load the
+// implementation file to resolve a different helper in the same module.
+fn modeled_api(call: &SemanticCall, manifest: &FileManifest) -> bool {
+    let SemanticTarget::ExternalQualifiedNames(names) = &call.target else {
+        return false;
+    };
+    let db = &manifest.blocking_database;
+    names.iter().any(|name| {
+        (db.matches_blocking_target(name) && !db.rules.contains_key(name))
+            || manifest.config.blocking.remove.contains(name)
+            || name.starts_with("strato.")
+    })
+}
+
+fn package<'a>(roots: &[Utf8PathBuf], path: &'a Utf8Path) -> Option<(&'a str, &'a Utf8Path)> {
+    let relative = roots.iter().find_map(|root| path.strip_prefix(root).ok())?;
+    let first = relative.iter().next()?;
+    Some((
+        if relative.as_str() == first {
+            relative.file_stem()?
+        } else {
+            first
+        },
+        relative,
+    ))
+}
+
+fn warning(warnings: &mut Vec<AnalysisWarning>, message: String) {
+    warnings.push(AnalysisWarning::LibraryOverride { message });
+}
+
+fn load_rules(
+    module: &str,
+    root: &Utf8Path,
+    roots: &[Utf8PathBuf],
+    manifest: &mut FileManifest,
+    warnings: &mut Vec<AnalysisWarning>,
+) {
+    let file = root.join(module).join("_strato.toml");
+    let mut libraries = Vec::new();
+    if file.is_file() {
+        let result = std::fs::symlink_metadata(&file)
+            .ok()
+            .filter(|m| m.is_file() && m.len() <= 128 * 1024)
+            .and_then(|_| std::fs::read_to_string(&file).ok())
+            .ok_or_else(|| "unreadable, linked or oversized file".to_string())
+            .and_then(|s| Library::parse(&s, false));
+        match result {
+            Ok(lib) => libraries.push((lib, "_strato.toml")),
+            Err(e) => warning(warnings, format!("Ignored {module}/_strato.toml: {e}")),
+        }
+    }
+    let owns = |name: &str| name.split('.').next() == Some(module);
+    for lib in &manifest.config.blocking.libraries {
+        if lib.rules.iter().any(|r| owns(&r.entry.name)) {
+            libraries.push((lib.clone(), "project library file"));
+        }
+    }
+    for (library, origin) in libraries {
+        if library.rules.iter().any(|r| !owns(&r.entry.name)) {
+            warning(
+                warnings,
+                format!("Ignored {origin} with rules outside {module}"),
+            );
+            continue;
+        }
+        if let Some(dist) = library.distribution {
+            let name = normalize(&dist);
+            let mut records = BTreeSet::new();
+            let mut local = false;
+            let mut valid = true;
+            for dir in roots {
+                let mut found = BTreeMap::new();
+                if installed::scan_matching(dir.as_std_path(), &mut found, |d| d == name).is_err() {
+                    valid = false;
+                }
+                if let Some(record) = found.remove(&name) {
+                    local |= dir == root
+                        && (normalize(module) == name || record.modules.contains(module));
+                    valid &= !record.invalid;
+                    for version in record.versions {
+                        records.insert(version);
+                    }
+                }
+            }
+            if !local
+                || !valid
+                || records.len() != 1
+                || !library
+                    .version
+                    .and_then(|v| v.parse().ok())
+                    .is_some_and(|v: pep440_rs::Version| records.contains(&v))
+            {
+                warning(
+                    warnings,
+                    format!(
+                        "Ignored {origin} for {dist} due to missing or incompatible distribution metadata"
+                    ),
+                );
+                continue;
+            }
+        }
+        let db = &mut manifest.blocking_database;
+        for mut rule in library.rules {
+            let name = &rule.entry.name;
+            if db.matches_blocking_target(name) || manifest.config.blocking.remove.contains(name) {
+                if db.rules.contains_key(name) {
+                    warning(
+                        warnings,
+                        format!("Multiple rules for {name}. Keeping the higher priority rule."),
+                    );
+                }
+                continue;
+            }
+            rule.entry.help = format!("{} [{module} {origin}]", rule.entry.help);
+            db.configured_entries.insert(name.clone());
+            rule.install(db);
+        }
+    }
+}
+
+pub(crate) fn load(
+    parsed: &mut ParsedProject,
+    manifest: &mut FileManifest,
+    facts: &mut SemanticFacts,
+    roots: &[Utf8PathBuf],
+    warnings: &mut Vec<AnalysisWarning>,
+) -> Dependencies {
+    let mut deps = Dependencies::default();
+    if roots.is_empty() {
+        return deps;
+    }
+    let mut pending = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    let mut packages = BTreeSet::new();
+    let mut budget = MAX_BYTES;
+    for call in facts.calls_by_path.values().flatten() {
+        if let Some(path) = candidate(call, roots, manifest) {
+            pending.insert(path);
+        }
+    }
+    while let Some(path) = pending.pop_first() {
+        if !visited.insert(path.clone()) || parsed.syntax_by_path.contains_key(&path) {
+            continue;
+        }
+        let Some((module, relative)) = package(roots, &path) else {
+            continue;
+        };
+        let Some(root) = roots.iter().find(|r| path.starts_with(r)) else {
+            continue;
+        };
+        let label = relative.as_str().replace('\\', "/");
+        let skip = |deps: &mut Dependencies, why: &str| {
+            deps.skipped
+                .insert(format!("site-packages/{label}"), why.into());
+        };
+        if !path.canonicalize_utf8().is_ok_and(|p| p.starts_with(root)) {
+            skip(&mut deps, "Outside resolver root");
+            continue;
+        }
+        if packages.insert(module.to_owned()) {
+            load_rules(module, root, roots, manifest, warnings);
+        }
+        let stub = path.extension() == Some("pyi");
+        if stub {
+            let body = path.with_extension("py");
+            if body.is_file() {
+                pending.insert(body);
+            } else {
+                skip(&mut deps, "Stub without a Python implementation");
+            }
+        } else if path.extension() != Some("py") {
+            skip(&mut deps, "No Python source");
+            continue;
+        }
+        let Ok(metadata) = path.metadata() else {
+            skip(&mut deps, "Missing implementation");
+            continue;
+        };
+        if !metadata.is_file() || metadata.len() > budget || deps.files.len() >= MAX_FILES {
+            skip(&mut deps, "Dependency analysis budget reached");
+            continue;
+        }
+        budget -= metadata.len();
+        let result = parsed
+            .facade
+            .include_dependency(&path)
+            .and_then(|(id, source)| {
+                let syntax = convert_file_syntax(parsed.facade.syntax_in_file(id)?);
+                let errors = parsed.facade.syntax_errors_in_file(id)?;
+                let semantics = parsed.facade.semantic_facts_in_file(id)?;
+                Ok((source, syntax, errors, semantics))
+            });
+        let (source, syntax, errors, semantics) = match result {
+            Ok(data) => data,
+            Err(err) => {
+                warning(warnings, format!("Skipped {label}: {err}"));
+                skip(&mut deps, "Dependency analysis failed");
+                continue;
+            }
+        };
+        if !errors.is_empty() {
+            warning(
+                warnings,
+                format!("Skipped {label} due to Python syntax errors"),
+            );
+            skip(&mut deps, "Syntax errors");
+            continue;
+        }
+        for call in semantics.calls.into_iter().map(convert_call) {
+            if let Some(next) = candidate(&call, roots, manifest) {
+                pending.insert(next);
+            }
+        }
+        deps.loaded.insert(label);
+        deps.files.push(FileEntry {
+            path: path.clone(),
+            source: source.into(),
+            content_hash: String::new(),
+            kind: syntax.kind,
+            is_first_party: false,
+        });
+        parsed.syntax_by_path.insert(path, syntax);
+    }
+    if !deps.files.is_empty() {
+        finalize(&deps, parsed, facts, manifest, warnings);
+    }
+    deps
+}
+
+fn finalize(
+    deps: &Dependencies,
+    parsed: &ParsedProject,
+    facts: &mut SemanticFacts,
+    manifest: &FileManifest,
+    warnings: &mut Vec<AnalysisWarning>,
+) {
+    // Finalize identities and cross-file dispatch with the complete run-local
+    // set. Keep project coverage independent of dependency internals.
+    let paths = deps
+        .files
+        .iter()
+        .map(|file| file.path.clone())
+        .collect::<BTreeSet<_>>();
+    for (file, result) in parsed.facade.project_semantics() {
+        let path = crate::parser::utf8_path(file.path());
+        let Some(syntax) = parsed.syntax_by_path.get(&path) else {
+            continue;
+        };
+        let semantic = match result {
+            Ok(data) => data,
+            Err(error) => {
+                warnings.push(AnalysisWarning::Adapter {
+                    path: Some(path),
+                    error: error.to_string(),
+                });
+                continue;
+            }
+        };
+        if let Some(module) = semantic.module_name {
+            facts.module_names.insert(path.clone(), module);
+        }
+        let installed = paths.contains(&path);
+        // Enrolling a helper from an already modeled module must not
+        // replace the public API identity of another call in that module.
+        let modeled = facts
+            .calls_by_path
+            .get(&path)
+            .into_iter()
+            .flatten()
+            .filter(|call| modeled_api(call, manifest))
+            .map(|call| (call.location, call))
+            .collect::<BTreeMap<_, _>>();
+        let calls = semantic
+            .calls
+            .into_iter()
+            .map(convert_call)
+            .map(|call| {
+                if matches!(call.target, SemanticTarget::FirstPartyDefinition(_)) {
+                    modeled
+                        .get(&call.location)
+                        .map_or(call, |previous| (*previous).clone())
+                } else {
+                    call
+                }
+            })
+            .filter(|call| !installed || trusted_effect(call))
+            .collect();
+        if syntax.kind == FileKind::Stub {
+            facts.stub_annotations.insert(path, calls);
+        } else {
+            facts.calls_by_path.insert(path, calls);
+        }
+    }
+}
+
+// Only project-controlled annotations can silence analysis.
+fn trusted_effect(call: &SemanticCall) -> bool {
+    if call.kind != SemanticCallKind::Annotation {
+        return true;
+    }
+    let SemanticTarget::ExternalQualifiedNames(names) = &call.target else {
+        return true;
+    };
+    !names.iter().any(|name| {
+        matches!(
+            name.as_str(),
+            "strato.non_blocking"
+                | "strato._annotations.non_blocking"
+                | "strato.unblocker"
+                | "strato._annotations.unblocker"
+        )
+    })
+}

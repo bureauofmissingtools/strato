@@ -17,6 +17,7 @@
 - [Simulate slow filesystem calls](stress.md)
 - [Find loops that can starve other tasks](starvation.md)
 - [Configure a project](appendix-d-configuration-schema.md)
+- [Conditional blocking](conditional-blocking.md)
 - [Library overrides](library-overrides.md)
 - [Annotations and stubs](blocking-function-database-annotations.md)
 - [Executor wrappers](escape-hatches-executor-wrappers.md)

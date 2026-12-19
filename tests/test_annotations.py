@@ -13,6 +13,7 @@ class AnnotationsTest(unittest.TestCase):
 
         for decorate in (
             strato.blocking,
+            strato.blocking(reason="Uses native I/O"),
             strato.non_blocking,
             strato.unblocker,
             strato.unblocker(),

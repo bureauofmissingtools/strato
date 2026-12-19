@@ -1,6 +1,6 @@
 //! Bundled third-party behavior. Only reviewed, unambiguous versions can
 //! change the database. A project policy is always applied last.
-mod installed;
+pub(crate) mod installed;
 
 use crate::{
     AnalysisOptions, STRATO_VERSION,
@@ -105,7 +105,7 @@ struct Family {
     help: String,
 }
 
-fn normalize(name: &str) -> String {
+pub(crate) fn normalize(name: &str) -> String {
     name.split(['-', '.', '_'])
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()

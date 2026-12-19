@@ -13,7 +13,7 @@ For examples of how argument values and startup dependencies affect individual p
 
 ## Graph and reporting
 
-4. **Build.** Release the facade. Register definitions by source identity, bind matching stubs and add [call edges](./call-graph-type-resolution.md). Preserve ordinary setup when protecting a wrapper's callback.
+4. **Build.** Enroll [installed dependencies](./conditional-blocking.md#installed-libraries) selected by resolved calls and finalize dispatch before releasing the facade. Register definitions by source identity, bind matching stubs and add [call edges](./call-graph-type-resolution.md). Preserve ordinary setup when protecting a wrapper's callback.
 5. **Annotate.** This logical phase happens during graph construction. Apply [annotation precedence](./blocking-function-database-annotations.md#override-precedence) and match aliases against the effective database. Materialize external blocking roots on demand.
 6. **Propagate.** Compute [blocking reachability](./blocking-propagation.md) on the transmitting graph.
 7. **Report.** Trace explanations that touch the selection. Apply waivers and baseline matching before display grouping. Evaluate the policy with the full finding count and [coverage](./appendix-c-output-format-specifications.md#warnings-and-coverage). See how configuration, I/O and unusable input failures map to [exit codes](./supporting-systems.md#exit-codes).

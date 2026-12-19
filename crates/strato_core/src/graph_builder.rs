@@ -45,6 +45,7 @@ pub fn build_call_graph(
 /// A stub may describe a selected implementation, or merely an external library.
 /// Neither a stub signature nor its placeholder body is itself executable.
 struct Stub {
+    reason: Option<String>,
     status: BlockingStatus,
     implementation: Option<NodeId>,
     origin: Option<(Utf8PathBuf, crate::types::SourceLocation)>,
@@ -79,6 +80,7 @@ impl GraphBuilder<'_> {
                     effects.kinds.get(&key).copied(),
                 );
                 let stub = self.stubs.entry(name.clone()).or_insert(Stub {
+                    reason: None,
                     status: BlockingStatus::Unknown,
                     implementation: None,
                     origin: None,
@@ -86,6 +88,7 @@ impl GraphBuilder<'_> {
                 if let Some(&status) = effects.statuses.get(&key) {
                     stub.status = annotated_status(stub.status, status);
                     if stub.status == BlockingStatus::KnownBlocking {
+                        stub.reason = effects.reasons.get(&key).cloned();
                         stub.origin = Some((path.clone(), function.location));
                     }
                 }
@@ -139,13 +142,18 @@ impl GraphBuilder<'_> {
             );
             let status = if annotation != BlockingStatus::Unknown {
                 annotation
-            } else if configured.is_some() {
+            } else if configured.is_some_and(|n| !self.blocking_database.rules.contains_key(n)) {
                 BlockingStatus::KnownBlocking
             } else if !function.is_async && effects.offloaded.contains(&identity) {
                 BlockingStatus::KnownNonBlocking
             } else {
                 BlockingStatus::Unknown
             };
+            let reason = effects
+                .reasons
+                .get(&identity)
+                .or_else(|| stub.as_ref()?.reason.as_ref())
+                .cloned();
             let id = self.graph.add_node_with_identity(
                 identity,
                 function.qualified_name.clone(),
@@ -154,7 +162,10 @@ impl GraphBuilder<'_> {
                 Some(function.location),
                 status,
             );
-            if let Some(name) = configured {
+            if let Some(reason) = reason {
+                self.graph.reasons.insert(id, reason);
+            }
+            if let Some(name) = configured.filter(|_| annotation == BlockingStatus::Unknown) {
                 self.graph.set_database_name(id, name.clone());
             }
             if let Some(stub) = stub {
@@ -202,12 +213,16 @@ impl GraphBuilder<'_> {
             });
         }
 
+        let mut conditions = call.conditions.clone();
         if let SemanticTarget::ExternalQualifiedNames(names) = &call.target
-            && crate::database::is_nonblocking(names, call)
             && !names.iter().any(|name| {
                 self.blocking_database.matches_configured_target(name)
-                    || self.stubs.contains_key(name)
+                    || self
+                        .stubs
+                        .get(name)
+                        .is_some_and(|s| s.status != BlockingStatus::Unknown)
             })
+            && crate::database::is_nonblocking(&mut conditions, names, call)
         {
             return;
         }
@@ -247,8 +262,64 @@ impl GraphBuilder<'_> {
                 }
             }
         }
+        self.add_invocation(call, from, to, kind, conditions);
+    }
+
+    fn add_invocation(
+        &mut self,
+        call: &SemanticCall,
+        from: NodeId,
+        to: NodeId,
+        kind: EdgeKind,
+        mut conditions: crate::rules::Conditions,
+    ) {
+        let name = self.graph.database_name(to);
+        if let Some(rule) = self
+            .blocking_database
+            .canonical_name(name)
+            .and_then(|n| self.blocking_database.rules.get(n))
+            && self
+                .stubs
+                .get(name)
+                .is_none_or(|s| s.status == BlockingStatus::Unknown)
+        {
+            let mut guard = conditions.clone();
+            let active = rule.unless.as_ref().is_none_or(|(key, value)| {
+                if matches!(call.target, SemanticTarget::ExternalQualifiedNames(_))
+                    && call.definition_path.is_none()
+                {
+                    guard.push((" opaque".into(), true));
+                    return true;
+                }
+                crate::rules::require_difference(call, key, value, &mut guard)
+            });
+            if self.graph.nodes()[to.0].location.is_none() {
+                if !active {
+                    return;
+                }
+                conditions = guard;
+            } else if active && self.graph.nodes()[to.0].blocking_status == BlockingStatus::Unknown
+            {
+                // A declaration adds a separate possible wait. Preserve the body even on a poll.
+                let root =
+                    self.ensure_external_node(&rule.entry.name, BlockingStatus::KnownBlocking);
+                self.graph.add_edge(CallEdge {
+                    conditions: guard,
+                    bindings: vec![],
+                    forwarded: vec![],
+                    from,
+                    to: root,
+                    kind,
+                    location: call.location,
+                    in_executor: false,
+                    via: None,
+                    via_location: None,
+                    protected: false,
+                });
+            }
+        }
         self.graph.add_edge(CallEdge {
-            conditions: call.conditions.clone(),
+            conditions,
             bindings: call.bindings.clone(),
             forwarded: call.forwarded.clone(),
             from,
@@ -350,6 +421,9 @@ impl GraphBuilder<'_> {
                     .find(|name| self.blocking_database.matches_blocking_target(name))
             })?;
         let id = self.ensure_external_node(alias, BlockingStatus::KnownBlocking);
+        if let Some(reason) = self.stubs.get(alias).and_then(|stub| stub.reason.clone()) {
+            self.graph.reasons.insert(id, reason);
+        }
         if let Some(origin) = self.stubs.get(alias).and_then(|stub| stub.origin.as_ref()) {
             self.graph.record_stub_origin(id, origin.clone());
         }

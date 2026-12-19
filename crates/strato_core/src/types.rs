@@ -129,6 +129,12 @@ pub struct PropertyDispatch {
 pub struct BlockingConfig {
     /// Custom blocking entries to add.
     pub add: Vec<BlockingEntry>,
+    /// Additional per-call rules for this project.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub rules: BTreeMap<String, crate::rules::Rule>,
+    /// Explicit distribution- and release-specific rule sets.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub libraries: Vec<crate::rules::Library>,
     /// Qualified names to remove.
     pub remove: BTreeSet<String>,
     /// Module prefixes that are always blocking.
@@ -140,6 +146,8 @@ pub struct BlockingConfig {
 pub struct BlockingDatabase {
     /// User-supplied rules may also match first-party definitions.
     pub configured_entries: BTreeSet<String>,
+    /// Rules evaluated independently for each invocation.
+    pub rules: BTreeMap<String, crate::rules::Rule>,
     /// Implementation prefixes mapped to public names by the library catalog.
     pub aliases: BTreeMap<String, String>,
     /// Blocking entries by qualified name.
@@ -446,6 +454,10 @@ pub struct SemanticCall {
     pub poll_arguments: Vec<CallableParam>,
     /// A socket receiver known to be nonblocking at this call.
     pub nonblocking_socket: bool,
+    /// Filesystem definition selected by ty for a resolved external call.
+    pub definition_path: Option<Utf8PathBuf>,
+    /// Literal explanation on a Strato annotation.
+    pub reason: Option<String>,
     /// Operation determined by the Python AST.
     pub kind: SemanticCallKind,
     /// Enclosing declaration qualified path, if any.

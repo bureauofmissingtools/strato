@@ -112,6 +112,74 @@ impl<'db> SemanticCollector<'_, 'db> {
         }
     }
 
+    // Decorators can obscure the callable type. Retain a unique definition
+    // selected by ty even when its return type is opaque.
+    fn call_signature(&self, expr: &Expr) -> Option<Definition<'db>> {
+        if let Some(def) = callbacks::callable(self.model, expr) {
+            return Some(def);
+        }
+        let defs = match expr {
+            Expr::Name(n) => super::definitions_for_name(
+                self.model,
+                n.id.as_str(),
+                n.into(),
+                super::ImportAliasResolution::ResolveAliases,
+            ),
+            Expr::Attribute(attr) => super::definitions_for_attribute(self.model, attr),
+            _ => return None,
+        };
+        let [super::ResolvedDefinition::Definition(def)] = defs.as_slice() else {
+            return None;
+        };
+        def.kind(self.model.db()).is_function_def().then_some(*def)
+    }
+
+    fn call_inputs(
+        &self,
+        call: &ast::ExprCall,
+        target: &ResolvedTarget,
+        def: Option<Definition<'_>>,
+    ) -> (Option<std::path::PathBuf>, super::branches::Arguments) {
+        let external = matches!(target, ResolvedTarget::ExternalQualifiedNames(_));
+        let signature = def.or_else(|| self.call_signature(&call.func));
+        let definition_path = signature.filter(|_| external).map(|d| {
+            std::path::PathBuf::from(d.file(self.model.db()).path(self.model.db()).to_string())
+        });
+        let mut bindings = self.argument_bindings(call, signature);
+        if external {
+            if let Expr::Attribute(attr) = call.func.as_ref()
+                && matches!(
+                    super::HasType::inferred_type(&*attr.value, self.model),
+                    Some(super::Type::ClassLiteral(_))
+                )
+                && let Some(def) = signature
+                && let DefinitionKind::Function(function) = def.kind(self.model.db())
+                && function
+                    .node(&self.facade.load_module(def.file(self.model.db())))
+                    .parameters
+                    .iter_non_variadic_params()
+                    .next()
+                    .is_some_and(|p| p.name().as_str() == "self")
+            {
+                bindings.known.push((" unbound".into(), true));
+            }
+            // Some native APIs have incomplete or overloaded signatures. Preserve
+            // explicit positions for the reviewed polling selectors in core.
+            for (index, arg) in call.arguments.args.iter().enumerate() {
+                if arg.is_starred_expr() {
+                    break;
+                }
+                self.argument_facts(&format!("#{index}"), arg, &mut bindings);
+            }
+            if call.arguments.args.iter().any(Expr::is_starred_expr)
+                || call.arguments.keywords.iter().any(|kw| kw.arg.is_none())
+            {
+                bindings.known.push((" spread".into(), true));
+            }
+        }
+        (definition_path, bindings)
+    }
+
     pub(super) fn emit_call(
         &mut self,
         call: &ast::ExprCall,
@@ -188,11 +256,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         } else {
             Vec::new()
         };
-        let bindings = if target.definition().is_some() {
-            self.argument_bindings(call, def)
-        } else {
-            super::branches::Arguments::default()
-        };
+        let (definition_path, bindings) = self.call_inputs(call, &target, def);
         let nonblocking_socket = matches!(&target, ResolvedTarget::ExternalQualifiedNames(names)
         if names.iter().any(|name| match name.as_str() {
             "socket.getaddrinfo" | "_socket.getaddrinfo" =>
@@ -202,6 +266,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         }));
         let index = self.calls.len();
         let fact = self.push(call.range(), target);
+        fact.definition_path = definition_path;
         fact.nonblocking_socket = nonblocking_socket;
         fact.poll_arguments = crate::nonblocking::poll_arguments(call);
         fact.bindings = bindings.known;
@@ -366,6 +431,25 @@ impl<'db> SemanticCollector<'_, 'db> {
         let old = self.scope.replace(name.clone());
         let outer = self.execution_scope.replace(name);
         let conditions = std::mem::take(&mut self.conditions);
+        let prefix = &self.source[..usize::from(function.start())];
+        if let Some((previous, indent)) = prefix.rsplit_once('\n')
+            && let Some(comment) = previous
+                .lines()
+                .next_back()
+                .and_then(|line| line.strip_prefix(indent))
+            && let Some(tail) = comment.strip_prefix("# strato: blocking")
+            && (tail.trim().is_empty() || tail.trim_start().starts_with("--"))
+        {
+            let fact = self.push(
+                function.name.range(),
+                super::external("strato.blocking".into()),
+            );
+            fact.kind = Kind::Annotation;
+            fact.reason = tail
+                .trim_start()
+                .strip_prefix("--")
+                .map(|s| s.trim().to_owned());
+        }
         for decorator in &function.decorator_list {
             let expr = &decorator.expression;
             let (func, selector) = match expr {
@@ -375,6 +459,12 @@ impl<'db> SemanticCollector<'_, 'db> {
             let fact = self.push(expr.range(), self.target(func));
             fact.kind = Kind::Annotation;
             fact.callable_param = selector;
+            if let Expr::Call(call) = expr
+                && let Some(keyword) = call.arguments.find_keyword("reason")
+                && let Expr::StringLiteral(reason) = &keyword.value
+            {
+                fact.reason = Some(reason.value.to_str().to_owned());
+            }
         }
         if !self.is_stub {
             let mut run_original = true;

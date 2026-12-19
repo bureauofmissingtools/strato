@@ -2,6 +2,8 @@
 
 If a synchronous helper calls a blocking root, a caller can reach that root through the helper. Mutual recursion makes this a graph reachability problem. A cycle without a path to a blocking root contributes no blocking effect. A cycle with such a path can transmit the effect to every member.
 
+Structural reachability is an upper bound. During explanation search Strato carries argument facts per intervention, checking [conditional waits](./conditional-blocking.md) before choosing a path. After 128 distinct contexts for one callable in an intervention, further combinations share an unknown input. Findings reached through this fallback are conditional.
+
 ## Why components?
 
 For Boolean reachability, a node can become blocking only once. Repeated full scans therefore terminate even on a cycle, but an unfortunate ordering can require a pass per node. A reverse worklist with adjacency lists and constant-time marks could also solve reachability deterministically in O(V + E).

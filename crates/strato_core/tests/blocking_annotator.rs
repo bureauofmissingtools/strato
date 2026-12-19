@@ -78,6 +78,8 @@ fn call(
         bindings: vec![],
         forwarded: vec![],
         poll_arguments: vec![],
+        definition_path: None,
+        reason: None,
         nonblocking_socket: false,
         enclosing_qualified_name: Some(enclosing.to_string()),
         expression: expression.to_string(),
@@ -144,6 +146,7 @@ fn blocking_config_add_remove_and_modules_merge_deterministically() {
         }],
         remove: BTreeSet::from(["time.sleep".to_string()]),
         blocking_modules: BTreeSet::from(["legacy.mod".to_string()]),
+        ..Default::default()
     };
 
     let database = effective_database(&config);

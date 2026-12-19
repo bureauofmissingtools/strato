@@ -47,6 +47,9 @@ pub struct Coverage {
     pub failed_files: BTreeSet<String>,
     /// Resolved stub paths.
     pub stub_files: BTreeSet<String>,
+    /// External implementations and stubs consulted for this run.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub dependency_files: BTreeSet<String>,
     /// Files and subtrees outside the graph, with reasons.
     pub skipped: BTreeMap<String, String>,
     /// Total source files attempted, including those with parse errors.

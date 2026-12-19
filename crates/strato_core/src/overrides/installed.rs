@@ -10,9 +10,10 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct Installed {
+pub(crate) struct Installed {
     pub versions: BTreeSet<Version>,
     pub invalid: bool,
+    pub modules: BTreeSet<String>,
 }
 
 fn headers(path: &Path, expected: &str) -> Option<Version> {
@@ -51,6 +52,16 @@ fn headers(path: &Path, expected: &str) -> Option<Version> {
 }
 
 pub(super) fn scan(dir: &Path, found: &mut BTreeMap<String, Installed>) -> io::Result<()> {
+    scan_matching(dir, found, |name| {
+        CATALOG.get(name).is_some_and(|lib| !lib.release.is_empty())
+    })
+}
+
+pub(crate) fn scan_matching(
+    dir: &Path,
+    found: &mut BTreeMap<String, Installed>,
+    select: impl Fn(&str) -> bool,
+) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let filename = entry.file_name();
@@ -69,10 +80,7 @@ pub(super) fn scan(dir: &Path, found: &mut BTreeMap<String, Installed>) -> io::R
             .split_once('-')
             .map_or((stem, None), |(n, v)| (n, Some(v)));
         let name = normalize(raw);
-        if CATALOG
-            .get(name.as_str())
-            .is_none_or(|lib| lib.release.is_empty())
-        {
+        if !select(&name) {
             continue;
         }
         let mut path = entry.path();
@@ -89,6 +97,21 @@ pub(super) fn scan(dir: &Path, found: &mut BTreeMap<String, Installed>) -> io::R
                     }) =>
             {
                 record.versions.insert(v);
+                if metadata == "METADATA" && !CATALOG.contains_key(name.as_str()) {
+                    let owned = path.with_file_name("RECORD");
+                    if owned.is_file()
+                        && let Ok(file) = fs::File::open(owned)
+                    {
+                        for line in BufReader::new(file.take(1024 * 1024))
+                            .lines()
+                            .map_while(Result::ok)
+                        {
+                            if let Some((module, _)) = line.split_once('/') {
+                                record.modules.insert(module.to_owned());
+                            }
+                        }
+                    }
+                }
             }
             _ => record.invalid = true,
         }

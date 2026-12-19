@@ -305,6 +305,10 @@ pub struct AdapterCallSemantic {
     pub poll_arguments: Vec<CallableParam>,
     /// Receiver is known to have been put into nonblocking mode.
     pub nonblocking_socket: bool,
+    /// Filesystem definition selected by ty for a resolved external call.
+    pub definition_path: Option<std::path::PathBuf>,
+    /// Literal explanation on a Strato annotation.
+    pub reason: Option<String>,
     /// Syntactic operation, independent of display text.
     pub kind: AdapterCallKind,
     /// Enclosing declaration qualified name, if any.

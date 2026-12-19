@@ -15,6 +15,10 @@ pub(crate) fn apply_config(database: &mut BlockingDatabase, config: &BlockingCon
     for removed in &config.remove {
         database.entries.remove(removed);
     }
+    for (name, rule) in &config.rules {
+        database.configured_entries.insert(name.clone());
+        rule.install(database);
+    }
     for entry in &config.add {
         database.configured_entries.insert(entry.name.clone());
         database.entries.insert(entry.name.clone(), entry.clone());
@@ -391,6 +395,7 @@ pub(crate) fn uses_only_in_memory_ca_data(
 /// Narrow polling operations using argument selectors extracted from the AST.
 /// Override rules and stub contracts take precedence over this built-in policy.
 pub(crate) fn is_nonblocking(
+    conditions: &mut crate::rules::Conditions,
     names: &std::collections::BTreeSet<String>,
     call: &crate::types::SemanticCall,
 ) -> bool {
@@ -398,14 +403,27 @@ pub(crate) fn is_nonblocking(
     if call.nonblocking_socket || uses_only_in_memory_ca_data(names, &call.arguments) {
         return true;
     }
-    if call.poll_arguments.is_empty() {
-        return false;
-    }
-    let zero = |position, name: &str| {
-        call.poll_arguments.iter().any(|param| match param {
+    let offset = u64::from(call.bindings.iter().any(|(key, _)| key == " unbound"));
+    let mut zero = |position: u64, name: &str| {
+        let position = position + offset;
+        let matches = |param: &crate::types::CallableParam| match param {
             Position(index) => *index == position,
             Keyword(key) => key == name,
-        })
+        };
+        if call.poll_arguments.iter().any(matches) {
+            return true;
+        }
+        if let Some((selector, _)) = call.arguments.iter().find(|(sel, _)| matches(sel)) {
+            let param = match selector {
+                Position(pos) => format!("#{pos}"),
+                Keyword(key) => key.clone(),
+            };
+            return !crate::rules::require_difference(call, &param, "0", conditions);
+        }
+        if call.bindings.iter().any(|(k, _)| k == " spread") {
+            conditions.push((" opaque".into(), true));
+        }
+        false
     };
     names.iter().any(|name| match name.as_str() {
         "queue.Queue.get"

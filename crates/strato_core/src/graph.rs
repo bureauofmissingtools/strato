@@ -124,6 +124,8 @@ pub struct CallGraph {
     stub_origins: BTreeMap<NodeId, (camino::Utf8PathBuf, SourceLocation)>,
     edges: Vec<CallEdge>,
     database_names: BTreeMap<NodeId, String>,
+    pub(crate) reasons: BTreeMap<NodeId, String>,
+    pub(crate) dependencies: std::collections::BTreeSet<NodeId>,
 }
 
 impl CallGraph {

@@ -130,7 +130,10 @@ fn definitions(graph: &CallGraph, context: &ReportContext) -> BTreeMap<NodeId, H
     let mut helpers = BTreeMap::new();
     let mut locations = BTreeMap::<String, usize>::new();
     for node in graph.nodes() {
-        if node.is_async || node.qualified_name == "<module>" {
+        if graph.dependencies.contains(&node.id)
+            || node.is_async
+            || node.qualified_name == "<module>"
+        {
             continue;
         }
         let Some((name, site)) = context.definition(&node.identity) else {

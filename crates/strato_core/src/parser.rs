@@ -197,7 +197,7 @@ impl<'a> SyntaxCache<'a> {
     }
 }
 
-fn convert_file_syntax(syntax: adapter::AdapterFileSyntax) -> FileSyntax {
+pub(crate) fn convert_file_syntax(syntax: adapter::AdapterFileSyntax) -> FileSyntax {
     FileSyntax {
         path: utf8_path(&syntax.path),
         context: Box::new(ContextSyntax {

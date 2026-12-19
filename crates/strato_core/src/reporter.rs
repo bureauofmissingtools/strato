@@ -406,6 +406,7 @@ pub(crate) struct ReportContext {
     execution: ContextIndex,
     occurrences: BTreeMap<(SourceLocation, NodeId), usize>,
     definitions: BTreeMap<String, DefinitionLocation>,
+    dependencies: BTreeSet<String>,
     stub_origins: BTreeMap<String, ReportLocation>,
     line_starts: BTreeMap<Utf8PathBuf, Vec<usize>>,
 }
@@ -496,6 +497,12 @@ impl ReportContext {
         Self {
             execution: ContextIndex::new(input.project_root, input.syntax_by_path),
             occurrences,
+            dependencies: input
+                .graph
+                .dependencies
+                .iter()
+                .map(|id| input.graph.nodes()[id.0].identity.clone())
+                .collect(),
             definitions,
             stub_origins,
             line_starts,
@@ -621,12 +628,18 @@ pub(crate) fn diagnostic_for_reason(
     let message_subject = special_subject(chain, code).unwrap_or(root_name);
     let diagnostic_chain = report_chain(chain, root_name, context);
     let related_locations = related_locations(chain, code, root_name, context, input);
-    let help = help_text(
+    let mut help = help_text(
         code,
         input.graph.database_name(reason.root_cause),
         input.blocking_database,
     );
 
+    if let Some(note) = &reason.uncertainty {
+        help = format!("{note}. {help}");
+    }
+    if let Some(note) = input.graph.reasons.get(&reason.root_cause) {
+        help = format!("{note}. {help}");
+    }
     let terminal = chain.last()?;
     let intervention = select_async_boundary(chain)?;
     let sink = input
@@ -767,7 +780,11 @@ fn select_primary_link(
 fn select_async_boundary(chain: &[ChainLink]) -> Option<&ChainLink> {
     chain
         .windows(2)
-        .find_map(|window| (window[0].is_async && !window[1].is_async).then_some(&window[0]))
+        .find_map(|window| {
+            (window[0].is_first_party
+                && (!window[1].is_first_party || (window[0].is_async && !window[1].is_async)))
+                .then_some(&window[0])
+        })
         .or_else(|| chain.last())
 }
 
@@ -820,7 +837,7 @@ fn chain_entry(
             file: Some(definition.location.file.clone()),
             line: Some(definition.location.line),
             is_async: definition.is_async,
-            is_first_party: true,
+            is_first_party: !context.dependencies.contains(function_name),
         };
     }
     ReportChainLink {
@@ -1091,6 +1108,14 @@ fn first_party_display_name(
         return display_name(qualified_name);
     }
     let relative = path.strip_prefix(project_root).unwrap_or(path);
+    let relative = relative
+        .iter()
+        .enumerate()
+        .find(|(_, v)| matches!(*v, "site-packages" | "dist-packages"))
+        .map_or_else(
+            || relative.to_owned(),
+            |(i, _)| relative.iter().skip(i + 1).collect::<Utf8PathBuf>(),
+        );
     let stem_path = relative.with_extension("");
     let module = stem_path.as_str().replace('\\', "/").replace('/', ".");
     let module = module.strip_suffix(".__init__").unwrap_or(&module);
@@ -1251,6 +1276,7 @@ mod tests {
     fn database() -> BlockingDatabase {
         BlockingDatabase {
             aliases: BTreeMap::new(),
+            rules: BTreeMap::new(),
             entries: BTreeMap::from([(
                 "time.sleep".to_string(),
                 BlockingEntry {

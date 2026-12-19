@@ -324,7 +324,8 @@ fn config_from_table(
         config.cache_dir = root.join(required_string(cache_dir, "cache_dir")?);
     }
     if let Some(blocking) = strato.get("blocking") {
-        config.blocking = parse_blocking(required_table(blocking, "blocking")?)?;
+        let table = required_table(blocking, "blocking")?;
+        config.blocking = parse_blocking(table, &root)?;
     }
     if let Some(rules) = strato.get("property-dispatch") {
         config.property_dispatch = parse_dispatch(rules)?;
@@ -538,17 +539,49 @@ fn parse_string_list(value: &Value, field: &str) -> Result<Vec<String>, Discover
         .collect()
 }
 
-fn parse_blocking(table: &toml::Table) -> Result<BlockingConfig, DiscoverError> {
-    reject_unknown_keys(
-        table,
-        "tool.strato.blocking",
-        &["add", "remove", "blocking_modules"],
-    )?;
-    let mut config = BlockingConfig::default();
+fn library_files(
+    table: &toml::Table,
+    root: &Utf8Path,
+) -> Result<Vec<crate::rules::Library>, DiscoverError> {
+    let mut libraries = Vec::new();
+    if let Some(files) = table.get("library_files") {
+        for path in parse_path_list(files, root, "blocking.library_files")? {
+            let contents = std::fs::read_to_string(&path).map_err(|e| DiscoverError::Config {
+                message: format!("{path}: {e}"),
+            })?;
+            let library = crate::rules::Library::parse(&contents, true).map_err(|message| {
+                DiscoverError::Config {
+                    message: format!("{path}: {message}"),
+                }
+            })?;
+            libraries.push(library);
+        }
+    }
+
+    Ok(libraries)
+}
+
+fn parse_additions(table: &toml::Table, config: &mut BlockingConfig) -> Result<(), DiscoverError> {
     if let Some(add) = table.get("add") {
         for entry in add.as_array().ok_or_else(|| DiscoverError::Config {
             message: "blocking.add must be a list".to_string(),
         })? {
+            if let Some(name) = entry.as_str() {
+                if !dotted_name(name)
+                    || !name.contains('.')
+                    || config.add.iter().any(|e| e.name == name)
+                {
+                    return config_error(&format!(
+                        "Invalid or duplicate blocking.add entry '{name}'"
+                    ));
+                }
+                config.add.push(BlockingEntry {
+                    name: name.into(),
+                    category: BlockingCategory::Other,
+                    help: "Use an async alternative (project rule)".into(),
+                });
+                continue;
+            }
             let entry = entry.as_table().ok_or_else(|| DiscoverError::Config {
                 message: "blocking.add entries must be tables".to_string(),
             })?;
@@ -574,6 +607,42 @@ fn parse_blocking(table: &toml::Table) -> Result<BlockingConfig, DiscoverError> 
                 help,
                 category,
             });
+        }
+    }
+    Ok(())
+}
+
+fn parse_blocking(
+    table: &toml::Table,
+    root: &camino::Utf8Path,
+) -> Result<BlockingConfig, DiscoverError> {
+    reject_unknown_keys(
+        table,
+        "tool.strato.blocking",
+        &[
+            "add",
+            "remove",
+            "blocking_modules",
+            "rules",
+            "library_files",
+        ],
+    )?;
+    let mut config = BlockingConfig {
+        libraries: library_files(table, root)?,
+        ..Default::default()
+    };
+    parse_additions(table, &mut config)?;
+    if let Some(value) = table.get("rules") {
+        let rules = crate::rules::parse_rules(value.clone())
+            .map_err(|message| DiscoverError::Config { message })?;
+        for mut rule in rules {
+            rule.entry.help.push_str(" [project rule]");
+            let name = rule.entry.name.clone();
+            if config.add.iter().any(|e| e.name == name)
+                || config.rules.insert(name.clone(), rule).is_some()
+            {
+                return config_error(&format!("Duplicate blocking rule '{name}'"));
+            }
         }
     }
     if let Some(remove) = table.get("remove") {

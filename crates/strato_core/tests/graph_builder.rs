@@ -67,6 +67,8 @@ fn call(
         bindings: vec![],
         forwarded: vec![],
         poll_arguments: vec![],
+        definition_path: None,
+        reason: None,
         nonblocking_socket: false,
         enclosing_qualified_name: Some(enclosing.to_string()),
         expression: expression.to_string(),
@@ -95,6 +97,7 @@ fn externals(names: &[&str]) -> SemanticTarget {
 fn database() -> BlockingDatabase {
     BlockingDatabase {
         aliases: BTreeMap::new(),
+        rules: BTreeMap::new(),
         configured_entries: BTreeSet::new(),
         entries: BTreeMap::from([(
             "time.sleep".to_string(),

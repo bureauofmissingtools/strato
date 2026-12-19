@@ -88,9 +88,17 @@ Directory for those artifacts.
 
 Put these keys in `[tool.strato.blocking]`.
 
-**`add`** (`list[object]`, default `[]`)
+**`add`** (list, default `[]`)
 
-Custom blocking functions with `name`, `help` and `category` fields.
+Supply qualified name strings or tables with `name`, `help` and `category`.
+
+**`rules`** (list of tables, default `[]`)
+
+Declare a qualified `name` with optional `unless`, `reason`, `help` and `category`. See [conditional rules](./conditional-blocking.md#project-rules).
+
+**`library_files`** (list of paths, default `[]`)
+
+Select [version-specific rule files](./conditional-blocking.md#optional-library-metadata) relative to the project configuration.
 
 **`remove`** (`list[str]`, default `[]`)
 
@@ -100,7 +108,7 @@ Remove built-in entries by qualified name. [Version-specific rules](./library-ov
 
 Mark all resolved call targets under these module prefixes as blocking using module-boundary prefix matching.
 
-Each `add` entry requires a fully qualified `name`, a remediation suggestion in `help` and a `category` selected from `sleep`, `network-io`, `file-io`, `subprocess`, `database-io`, `user-input` or `other`. Custom entries can explicitly target local functions. Built-in rules apply to external library symbols.
+Each table in `add` requires a fully qualified `name`, a remediation suggestion in `help` and a `category` selected from `sleep`, `network-io`, `file-io`, `subprocess`, `database-io`, `user-input` or `other`. Custom entries can explicitly target local functions. Built-in rules apply to external library symbols.
 
 Use the [public name](./appendix-a-blocking-function-database.md) to remove a built-in. A prefix such as `legacy` covers `legacy.db` but leaves `legacy_extra` alone. See [the add and remove controls](./appendix-b-acceptance-test-cases.md#rule-controls).
 

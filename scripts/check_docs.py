@@ -307,6 +307,25 @@ def check(binary, root):
     }
     check_runtime(binary, root)
     check_responsiveness(binary, root)
+    chapter = "conditional-blocking.md"
+    queue, client, declared = blocks(chapter)
+    settings, sidecar = blocks(chapter, "toml")
+    waits = report(project("waits", {"app.py": queue}), 1, "--all-paths")
+    assert {d["chain"][0]["function"]: d["confidence"]["level"] for d in waits["diagnostics"]} == {
+        "consume": "high", "dynamic": "conditional"
+    }
+    rules = project("conditional", {"sdk.py": client, "pyproject.toml": settings})
+    assert report(rules, 1)["coverage"]["findings"] == 2
+    comment = report(project("declared", {"main.py": declared}), 1)
+    assert "native client" in comment["diagnostics"][0]["help"]
+    site = "Lib/site-packages" if os.name == "nt" else "lib/python3.11/site-packages"
+    package = project("package", {
+        ".venv/pyvenv.cfg": "home = /mock-python/bin\nversion = 3.11.2\ninclude-system-site-packages = false\n",
+        f".venv/{site}/sdk/_strato.toml": sidecar,
+        f".venv/{site}/sdk/__init__.pyi": "class Client:\n    def take(self, wait: bool = True) -> bytes: ...\n",
+        "app.py": "from sdk import Client\nasync def run(c: Client):\n    c.take(False)\n    c.take()\n",
+    })
+    assert report(package, 1)["coverage"]["findings"] == 1
     (public,) = blocks("supporting-systems.md")
     library = project("library", {"app.py": public})
     run(binary, library, 0)

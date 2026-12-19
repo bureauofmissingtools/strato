@@ -131,13 +131,15 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
     })
 }
 
-fn convert_call(call: adapter::AdapterCallSemantic) -> SemanticCall {
+pub(crate) fn convert_call(call: adapter::AdapterCallSemantic) -> SemanticCall {
     SemanticCall {
         conditions: call.conditions,
         bindings: call.bindings,
         forwarded: call.forwarded,
         poll_arguments: call.poll_arguments.into_iter().map(convert_param).collect(),
         nonblocking_socket: call.nonblocking_socket,
+        definition_path: call.definition_path.as_deref().map(utf8_path),
+        reason: call.reason,
         enclosing_qualified_name: call.enclosing_qualified_name,
         expression: call.expression,
         kind: call.kind,
