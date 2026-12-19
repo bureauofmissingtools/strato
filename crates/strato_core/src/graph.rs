@@ -1,5 +1,7 @@
 //! Deterministic callable-level call graph data model.
 
+mod imports;
+
 use std::collections::BTreeMap;
 
 use crate::types::SourceLocation;
@@ -70,6 +72,8 @@ pub struct CallGraphNode {
 /// Edge mechanism between two callable nodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EdgeKind {
+    /// A first import may execute this module body.
+    ModuleImport,
     /// Direct function call.
     DirectCall,
     /// Method invocation.
@@ -114,6 +118,7 @@ pub struct CallEdge {
 /// Deterministic call graph.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallGraph {
+    imports: imports::Imports,
     nodes: Vec<CallGraphNode>,
     node_by_identity: BTreeMap<String, NodeId>,
     stub_origins: BTreeMap<NodeId, (camino::Utf8PathBuf, SourceLocation)>,

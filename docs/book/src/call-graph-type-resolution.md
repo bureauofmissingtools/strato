@@ -57,6 +57,14 @@ A supported query with an unknown target produces no speculative blocking edge. 
 
 The facade catches recoverable unwinding panics at query boundaries. The caller records a warning and can continue on other files. This cannot recover from process aborts or fatal setup errors.
 
+## Guards on helper arguments
+
+A helper may accept either a file path or an open stream. If the helper calls `open` only when `isinstance(value, io.IOBase)` is false, passing `io.BytesIO()` rules out that call. Passing an unknown value keeps it possible. The decision applies separately to each caller.
+
+Strato follows supported literals, constructor results and unmodified arguments through aliases and forwarding calls. It uses resolved class identities and known base classes for the built-in `isinstance`, including tests against a tuple of classes. A guard that exits with `return` or `raise` can constrain the following statements in the same block. A concrete receiver can also pass through a method as `self`.
+
+An annotation or the class containing a method does not establish the exact runtime type. Subclasses, ambiguous assignments, custom constructors and dynamic class behavior can prevent a decision. For the supported I/O abstract base classes, an absent base alone cannot disprove membership because Python allows virtual subclasses. See the [guard regression cases](https://github.com/tasercake/strato/blob/main/crates/strato_core/tests/type_guards.rs).
+
 ## External symbols
 
 ### Creating phantom nodes

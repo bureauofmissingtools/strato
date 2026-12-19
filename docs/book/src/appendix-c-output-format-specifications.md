@@ -2,6 +2,8 @@
 
 Use `strato check . --output json` or `strato check . --output sarif`. Read stdout separately from progress and errors on stderr. Use the process exit status even when the report is empty.
 
+For the separate `strato impact . --output json` report, see [Impact JSON](#impact-json).
+
 ## When is there a report?
 
 | Example | Exit | JSON stdout |
@@ -55,6 +57,15 @@ A51 with `--strict --output json` fails the coverage policy without a blocking d
 `fingerprint` identifies the async intervention paired with a terminal call. `terminal_fingerprint` identifies the blocker independently of the caller. Both use SHA-256 over project-relative source identity, enclosing callable, expression, occurrence and target. Moving a call down the file preserves its identity. Editing the expression, changing its file or renaming the enclosing function can change the hash. Identical repeated expressions use an occurrence number. Use a separate baseline for each project.
 
 `coverage.findings` counts unsuppressed paths before grouping. Review `policy_failures` to distinguish findings, analysis warnings, unresolved calls and unusable input. Each skipped subtree appears once. Unknown external calls without a matching rule may resolve successfully and still contribute no blocking edge.
+
+## Impact JSON
+
+Run `strato impact . --output json` to get the full [migration ranking](./impact.md). The top-level object contains `version` (currently `"1.0"`), `summary`, `helpers`, `plan`, `warnings`, `coverage` and `exit_code`. The [coverage fields](#warnings-and-coverage) describe the original scan.
+
+- `summary` counts async `entries` with findings, expanded `findings`, distinct `terminal_sites`, `findings_without_helper` and `module_findings` involving module initialization.
+- Each `helpers` row identifies a synchronous helper by `name` and `location` (`FILE:LINE`, or `FILE:LINE:COLUMN` for definitions sharing a line). It reports `affected` and `cleared` entries, `removed` and `remaining` findings, and the count `via_module` of original findings through the helper that involved module initialization.
+- `plan` is empty unless you supply `--fix`. Each step identifies the added helper and reports cumulative `affected`, `cleared`, `removed` and `remaining` counts. An entry counts once toward `affected` when at least one original explanation passes through any selected helper. `newly_cleared` counts entries that this step clears beyond the preceding steps.
+- Each step’s `remaining_example` is an array of labels for one surviving chain from an affected entry. It includes definition locations for project functions. An empty array means no affected entry has a remaining finding. Other entries can still have findings.
 
 ## SARIF v2.1.0 format
 

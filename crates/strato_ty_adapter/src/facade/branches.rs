@@ -1,6 +1,9 @@
 //! Record proven predicates on call edges. These are per invocation, so two
 //! callers supplying different values never change each other's graph.
-use super::SemanticCollector;
+mod classes;
+
+use super::{ParsedModuleRef, SemanticCollector};
+use crate::predicates;
 use ruff_python_ast::{
     self as ast, CmpOp, Expr, UnaryOp, visitor::source_order::SourceOrderVisitor,
 };
@@ -79,6 +82,7 @@ impl SemanticCollector<'_, '_> {
                 let (key, value) = self.predicate(&op.operand)?;
                 return Some((key, !value));
             }
+            Expr::Call(call) => return Some((classes::predicate(self, call)?, true)),
             Expr::Compare(test) => {
                 let [op @ (CmpOp::Is | CmpOp::IsNot)] = test.ops.as_ref() else {
                     return None;
@@ -186,11 +190,80 @@ impl SemanticCollector<'_, '_> {
         }
         self.conditions.truncate(base);
         self.unreachable = old;
+
+        // Successful completion of the first arm cannot fall through
+        // a terminal statement. Any following sibling requires a false test.
+        if matches!(
+            branch.body.last(),
+            Some(
+                ast::Stmt::Return(_)
+                    | ast::Stmt::Raise(_)
+                    | ast::Stmt::Continue(_)
+                    | ast::Stmt::Break(_)
+            )
+        ) && let Some((key, expected)) = self.predicate(&branch.test)
+            && predicates::stable_guard(&key)
+        {
+            self.conditions.push((key, !expected));
+        }
     }
 
-    /// A literal bool/None or a constructed object may settle a simple branch.
-    /// Don't use the mere existence of a type annotation to discard a path.
-    fn argument_facts(model: &SemanticModel<'_>, name: &str, arg: &Expr, out: &mut Arguments) {
+    /// Resolve a chain of direct local copies back to a parameter or value.
+    /// A unique reaching definition is required at each hop. Reject closures,
+    /// unpacking, type mutation and cycles instead of guessing a binding.
+    fn origin<'a>(&self, module: &'a ParsedModuleRef, arg: &'a Expr) -> Option<&'a Expr> {
+        let db = self.model.db();
+        let scope = self.model.scope(arg.into())?;
+        let mut expr = arg;
+        for depth in 0..32 {
+            let Expr::Name(n) = expr else {
+                return Some(expr);
+            };
+            let reaching = self.model.reaching_definitions(n)?;
+            let [def] = reaching.definitions() else {
+                return None;
+            };
+            if def.file(db) != self.model.file() || def.scope(db).file_scope_id(db) != scope {
+                return None;
+            }
+            if depth == 0 {
+                let function = def.scope(db).node(db).as_function()?.node(module);
+                if self.source[function.range()].contains("__class__") {
+                    return None;
+                }
+            }
+            if def.kind(db).is_parameter_def() {
+                return Some(expr);
+            }
+            if let DefinitionKind::Assignment(assign) = def.kind(db)
+                && assign.unpack().is_some()
+            {
+                return None;
+            }
+            expr = def.kind(db).value(module)?;
+        }
+        None
+    }
+
+    fn argument_facts(&self, name: &str, arg: &Expr, out: &mut Arguments) {
+        if !arg.is_name_expr() {
+            self.value_facts(name, arg, out);
+            return;
+        }
+        let module = self.facade.load_module(self.model.file());
+        match self.origin(&module, arg) {
+            Some(Expr::Name(n)) => out.forwarded.push((name.to_owned(), n.id.to_string())),
+            Some(value) => self.value_facts(name, value, out),
+            None => {}
+        }
+    }
+
+    fn value_facts(&self, name: &str, arg: &Expr, out: &mut Arguments) {
+        if let Some(classes) =
+            classes::literal(arg).or_else(|| classes::constructor(self.model, arg))
+        {
+            out.known.push(predicates::concrete(name, &classes));
+        }
         let is_none = match arg {
             Expr::BooleanLiteral(literal) => {
                 out.known.push((name.to_owned(), literal.value));
@@ -200,32 +273,7 @@ impl SemanticCollector<'_, '_> {
                 out.known.push((name.to_owned(), false));
                 true
             }
-            Expr::Call(_) if constructed(model, arg) => false,
-            Expr::Name(n) => {
-                let Some(reaching) = model.reaching_definitions(n) else {
-                    return;
-                };
-                let [def] = reaching.definitions() else {
-                    return;
-                };
-                let db = model.db();
-                if def.file(db) != model.file() {
-                    return;
-                }
-                if def.kind(db).is_parameter_def() {
-                    out.forwarded.push((name.to_owned(), n.id.to_string()));
-                    return;
-                }
-                let module = ruff_db::parsed::parsed_module(db, def.python_file(db)).load(db);
-                if !def
-                    .kind(db)
-                    .value(&module)
-                    .is_some_and(|value| constructed(model, value))
-                {
-                    return;
-                }
-                false
-            }
+            Expr::Call(_) if constructed(self.model, arg) => false,
             _ if arg.is_literal_expr() => false,
             _ => return,
         };
@@ -240,7 +288,7 @@ impl SemanticCollector<'_, '_> {
         let mut out = Arguments::default();
         for kw in &call.arguments.keywords {
             if let Some(name) = &kw.arg {
-                Self::argument_facts(self.model, name.as_str(), &kw.value, &mut out);
+                self.argument_facts(name.as_str(), &kw.value, &mut out);
             }
         }
         let db = self.model.db();
@@ -271,6 +319,15 @@ impl SemanticCollector<'_, '_> {
             return out;
         };
         let bound = matches!(ty, Some(Type::BoundMethod(_) | Type::ClassLiteral(_)));
+        // An explicit instance access can bind self. Never infer a concrete
+        // receiver from a method declaration alone, since subclasses inherit it.
+        if matches!(ty, Some(Type::BoundMethod(_)))
+            && f.decorator_list.is_empty()
+            && let Expr::Attribute(attr) = &*call.func
+            && let Some(receiver) = f.parameters.iter_non_variadic_params().next()
+        {
+            self.argument_facts(receiver.name().as_str(), &attr.value, &mut out);
+        }
         let spread = call.arguments.args.iter().any(Expr::is_starred_expr)
             || call.arguments.keywords.iter().any(|kw| kw.arg.is_none());
         let mut positional = call
@@ -288,13 +345,13 @@ impl SemanticCollector<'_, '_> {
             if index < f.parameters.posonlyargs.len() + f.parameters.args.len()
                 && let Some(arg) = positional.next()
             {
-                Self::argument_facts(self.model, name, arg, &mut out);
+                self.argument_facts(name, arg, &mut out);
             } else if !spread
                 && call.arguments.find_keyword(name).is_none()
                 && let Some(arg) = param.default()
                 && arg.is_literal_expr()
             {
-                Self::argument_facts(self.model, name, arg, &mut out);
+                self.argument_facts(name, arg, &mut out);
             }
         }
         out

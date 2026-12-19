@@ -52,5 +52,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert diagnostic["terminal_location"]["file"] == "helper.py"
         assert diagnostic["intervention_location"]["file"] == "app.py"
         assert report["coverage"]["analyzed_files"] == ["app.py", "helper.py"]
+    plan = json.loads(
+        subprocess.check_output(
+            [*command, "impact", ".", "--fix", "helper.py:2", "--output", "json"],
+            cwd=root,
+        )
+    )
+    assert plan["summary"]["entries"] == 1
+    assert plan["helpers"][0]["location"] == "helper.py:2"
+    assert plan["plan"][0]["newly_cleared"] == 1
+    assert plan["plan"][0]["remaining"] == 0
     helper.write_text("def load(): pass\n", encoding="utf-8")
     assert not check(root, ".", 0)["diagnostics"]

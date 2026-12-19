@@ -4,6 +4,8 @@
 
 Pass files or directories that belong to one project. File arguments with a project boundary pull in surrounding source for the call graph. The CLI reports chains touching selected files. See [source selection](./appendix-d-configuration-schema.md#source-selection-and-python-version) for directory and loose-file behavior.
 
+Use `strato check` to report blocking calls and enforce a finding budget. Use [`strato impact`](./impact.md) to compare possible fixes.
+
 ```text
 strato check [PATHS...] [OPTIONS]
 ```
@@ -36,15 +38,31 @@ The CLI defaults to the current directory. Use `strato --version` to inspect the
 
 In text, JSON and SARIF, the CLI groups paths with the same diagnostic code, primary site, terminal site and root cause. The report shows a representative shortest chain and counts other paths. Two different terminal calls within the same getter remain separate. Use `--all-paths` to inspect the other async callers. Each caller still uses shortest paths to distinct terminal calls. Strato does not enumerate every possible route through cycles.
 
+## Impact options
+
+```text
+strato impact [PATHS...] [OPTIONS]
+```
+
+| Option | Behavior |
+|--------|----------|
+| `--fix FILE:LINE` | Simulate offloading a synchronous project helper. Copy the project-relative definition location, including the column when shown. Repeat in migration order. |
+| `--limit N` | Show the top N helpers in text. The default is 10. Use a positive integer. Plans and JSON always include all rows. |
+| `--output FORMAT` | Choose `text` (default) or [`json`](./appendix-c-output-format-specifications.md#impact-json), independently of the configured check format. |
+
+The command shares project selection, `--config`, Python version, cache options, `--baseline` and analysis coverage checks with `check`. Run `strato impact --help` for the full list. A plan changes the projection only. It never edits the selected files.
+
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Policy passed. Advisory findings and analysis warnings may still be present. |
-| 1 | Findings exceed the budget or a configured analysis coverage check failed. |
+| 1 | A coverage check failed, or `check` exceeded its finding budget. |
 | 2 | Invalid arguments, invalid configuration or fatal setup, I/O or reporting failure. |
 | 3 | No usable selected sources, including when all selected files fail to parse. |
 
-A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use `-v` to check analysis coverage, particularly after changing import paths.
+`impact` returns 0 with findings when the coverage policy passes. Use `--strict` to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.
+
+A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use `strato check -v` to inspect analysis coverage, particularly after changing import paths.
 
 See [policy and baselines](./ci.md), [machine-readable reports](./appendix-c-output-format-specifications.md) and [performance targets](./validation.md#performance-targets).

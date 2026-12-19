@@ -216,6 +216,9 @@ impl<'db> SemanticCollector<'_, 'db> {
             }
         }
         let use_args = if let ResolvedTarget::ExternalQualifiedNames(names) = &target {
+            if names.contains("importlib.reload") {
+                self.reload(call);
+            }
             self.builtin_protocol(call, names);
             self.consumer(call, names, usage);
             names
@@ -364,7 +367,10 @@ impl<'db> SemanticCollector<'_, 'db> {
                 }
             }
             if run_original {
+                let frame = super::imports::ImportFrame::new(&function.body);
+                let previous = std::mem::replace(&mut self.imports.frame, frame);
                 self.visit_body(&function.body);
+                self.imports.frame = previous;
             }
         }
         self.conditions = conditions;

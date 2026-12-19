@@ -32,6 +32,7 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
     let mut unresolved_calls = 0;
     let mut unselected_definitions = BTreeMap::new();
     let mut unresolved_sites = BTreeMap::new();
+    let mut startup_imports = BTreeMap::new();
     let mut unresolved_imports = BTreeMap::new();
     let mut module_names = BTreeMap::new();
     let mut stub_annotations = BTreeMap::new();
@@ -60,6 +61,16 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
                     .get(&path)
                     .is_some_and(|syntax| syntax.kind == FileKind::Stub);
                 if !is_stub {
+                    if !semantics.startup_imports.is_empty() {
+                        startup_imports.insert(
+                            path.clone(),
+                            semantics
+                                .startup_imports
+                                .iter()
+                                .map(|p| utf8_path(p))
+                                .collect(),
+                        );
+                    }
                     if !semantics.unresolved_sites.is_empty() {
                         unresolved_sites.insert(
                             path.clone(),
@@ -113,6 +124,7 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
     Ok(SemanticFacts {
         unselected_definitions,
         unresolved_sites,
+        startup_imports,
         unresolved_imports,
         unresolved_calls,
         stub_annotations,

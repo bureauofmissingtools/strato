@@ -38,6 +38,12 @@ uvx --refresh --from "git+https://github.com/tasercake/strato.git@main" strato c
 
 See [supported platforms and version pinning](https://strato.penukonda.me/intro.html#quickstart-with-uvx), [source builds](https://strato.penukonda.me/intro.html#build-from-source) and [Python decorators](https://strato.penukonda.me/intro.html#python-installation).
 
+## Choose what to fix first
+
+Run `strato impact .` to rank synchronous helpers by how many async entries would lose their last finding. Use `--fix FILE:LINE` at a helper definition to simulate offloading it. Repeat the flag to check how several fixes work together. The command leaves source unchanged. After making a change, verify it with `strato check .`.
+
+[Try a migration with two routes to the same blocker](https://strato.penukonda.me/impact.html).
+
 ## Documentation
 
 [Read the manual](https://strato.penukonda.me) or jump directly to a guide.

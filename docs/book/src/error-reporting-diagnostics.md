@@ -30,6 +30,6 @@ Here the property read lives in a sync helper. To waive just the caller, [use th
 
 Strato keeps a shortest explanation for each async intervention and terminal call, breaking ties in stable graph order. Calling the same helper twice on different lines creates two interventions. Different blockers in one getter remain distinct. Inline callback chains retain the forwarder and its invocation site.
 
-The CLI groups results sharing code, primary location, terminal site and root cause. The summary counts findings before grouping. `--all-paths` expands those findings, without enumerating longer detours through cycles. [See a two-caller example](./suppressions.md#how-many-findings-count).
+The CLI groups results sharing code, primary location, terminal site and root cause. The summary counts findings before grouping. `--all-paths` expands those findings, without enumerating longer detours through cycles. [See a two-caller example](./suppressions.md#how-many-findings-count). Use [`strato impact`](./impact.md) to check whether another route would still reach a blocker after a fix.
 
 Diagnostics sort by primary file, line, column and code, then chain, message and related locations. Warnings sort by file and message. Use [structured output](./appendix-c-output-format-specifications.md) for automation.

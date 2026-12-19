@@ -113,6 +113,22 @@ async def run():
 async def run(): load(False)
 """,
 }
+# A remote client can pass itself down through several methods. A subclass
+# can also satisfy the local-filesystem guard, even with identical call sites.
+for client in ("Remote", "LocalClient"):
+    RUNTIME[f"forwarded_{client}"] = f"""class Local: pass
+class Remote:
+    async def copy(self):
+        await self.transfer(self)
+    async def transfer(self, dest):
+        write(dest)
+class LocalClient(Remote, Local): pass
+def write(fs):
+    if isinstance(fs, Local):
+        time.sleep(1)
+async def run():
+    await {client}().copy()
+"""
 for name, expr in {
     "lazy": "rows()",
     "list": "list(rows())",

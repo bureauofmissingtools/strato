@@ -241,23 +241,7 @@ pub(crate) fn build_report_with_options(
     mut filter: Option<&mut dyn FnMut(&Diagnostic) -> bool>,
 ) -> Report {
     let context = ReportContext::new(&input);
-    let selected = selection.map(|files| {
-        input
-            .graph
-            .nodes()
-            .iter()
-            .map(|node| {
-                context
-                    .definitions
-                    .get(&node.identity)
-                    .is_some_and(|d| files.contains(&d.location.file))
-                    || context
-                        .stub_origins
-                        .get(&node.identity)
-                        .is_some_and(|s| files.contains(&s.file))
-            })
-            .collect::<Vec<_>>()
-    });
+    let selected = context.selection(&input, selection);
     let mut diagnostics = Vec::new();
     let mut groups = BTreeMap::new();
     input
@@ -324,13 +308,7 @@ pub(crate) fn build_report_with_options(
     diagnostics.sort_by(compare_diagnostics);
     diagnostics.dedup();
 
-    let mut warnings = input
-        .warnings
-        .iter()
-        .map(|warning| report_warning(warning, input.project_root))
-        .collect::<Vec<_>>();
-    warnings.sort_by(compare_warnings);
-    warnings.dedup();
+    let warnings = report_warnings(&input);
 
     Report {
         version: REPORT_VERSION,
@@ -339,7 +317,19 @@ pub(crate) fn build_report_with_options(
     }
 }
 
-struct ReportContext {
+pub(crate) fn report_warnings(input: &ReportInput<'_>) -> Vec<ReportWarning> {
+    let mut warnings = input
+        .warnings
+        .iter()
+        .map(|warning| report_warning(warning, input.project_root))
+        .collect::<Vec<_>>();
+    warnings.sort_by(compare_warnings);
+    warnings.dedup();
+
+    warnings
+}
+
+pub(crate) struct ReportContext {
     occurrences: BTreeMap<(SourceLocation, NodeId), usize>,
     definitions: BTreeMap<String, DefinitionLocation>,
     stub_origins: BTreeMap<String, ReportLocation>,
@@ -347,7 +337,36 @@ struct ReportContext {
 }
 
 impl ReportContext {
-    fn new(input: &ReportInput<'_>) -> Self {
+    pub(crate) fn definition(&self, key: &str) -> Option<(&str, &ReportLocation)> {
+        self.definitions
+            .get(key)
+            .map(|definition| (definition.display_name.as_str(), &definition.location))
+    }
+
+    pub(crate) fn selection(
+        &self,
+        input: &ReportInput<'_>,
+        selection: Option<&BTreeSet<String>>,
+    ) -> Option<Vec<bool>> {
+        selection.map(|files| {
+            input
+                .graph
+                .nodes()
+                .iter()
+                .map(|node| {
+                    self.definitions
+                        .get(&node.identity)
+                        .is_some_and(|d| files.contains(&d.location.file))
+                        || self
+                            .stub_origins
+                            .get(&node.identity)
+                            .is_some_and(|s| files.contains(&s.file))
+                })
+                .collect::<Vec<_>>()
+        })
+    }
+
+    pub(crate) fn new(input: &ReportInput<'_>) -> Self {
         let mut definitions = BTreeMap::new();
         let line_starts = input
             .source_text_by_path
@@ -500,7 +519,7 @@ impl DefinitionLocation {
     }
 }
 
-fn diagnostic_for_reason(
+pub(crate) fn diagnostic_for_reason(
     node_id: NodeId,
     reason: &BlockingReason,
     input: &ReportInput<'_>,

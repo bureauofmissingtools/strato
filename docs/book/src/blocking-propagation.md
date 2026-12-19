@@ -33,6 +33,18 @@ After Tarjan decomposition and propagation over the condensation graph, start a 
 
 Visit blocking successors in stable order. Keep the async prefix, then explore one async intervention at a time. Track each node together with known argument facts and whether the path touches the requested files. Skip an edge when a required branch contradicts a known fact. This keeps separate calls to the same helper visible and prevents a shorter route through unrelated files from hiding a selected route. Reconstruct a path at each terminal blocking call. Inline callback edges expand to include the forwarding function and its actual invocation site. The CLI groups paths with the same code, primary location, terminal site and root cause by default. See [path selection](./error-reporting-diagnostics.md#blocking-reason-path-selection).
 
+### First and repeated imports
+
+The first import of a project module can run blocking code in its body or a parent package. Strato assumes that an async entry runs after its own module has initialized. It follows unconditional, eager imports from that module and its parent packages, including transitive imports and cycles. For a recursive group of async entries it uses only dependencies common to every member.
+
+Two callers of the same helper can therefore get different results. If a helper imports a module that one caller already requires at startup, only the other caller may pay the initialization cost. An earlier unconditional import in the same function also prevents a second execution. A conditional import, a typing-only import or an import inside a `try` block cannot establish this guarantee.
+
+Calls into the module still count. A resolved `importlib.reload` explicitly runs its body again. This model assumes Python's ordinary import cache. Custom loaders, changes to `sys.modules` and async code started during incomplete module initialization can behave differently.
+
+### Planning a migration
+
+[Impact analysis](./impact.md) builds an index of the same transmitting edges and async groups. To simulate a change, Strato skips calls through the selected helper, including callbacks forwarded through it. It searches the affected groups again with the same argument facts, import rules, file selection and suppressions. This can reveal a longer path to a blocking call that had only one explanation in the original report. Cumulative steps exclude every helper selected so far.
+
 ## Complexity analysis
 
 Tarjan traversal is linear in nodes and edges. Deterministic sorting and ordered collections add indexing costs. Explanation traversal can revisit a subgraph for different interventions and argument facts. Streaming the explanations bounds the retained search state to the pending async prefixes and current intervention. Expanded reports and baseline creation still allocate one record per reported path. Many callers reaching many blocking sites can still multiply that work. Grouping avoids building full diagnostics and repeated JSON for every such path. See the [fan-out benchmark](./validation.md#performance-targets).

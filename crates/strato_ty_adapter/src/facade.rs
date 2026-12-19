@@ -4,6 +4,7 @@ mod branches;
 mod constructors;
 mod consumers;
 mod execution;
+mod imports;
 mod operations;
 mod sockets;
 mod syntax;
@@ -183,7 +184,7 @@ impl StratoTyFacade {
                 is_stub: file_info.is_stub(),
                 scope: None,
                 execution_scope: Some("<module>@0".into()),
-                startup_imports: BTreeSet::new(),
+                imports: imports::Imports::new(&model, parsed.suite()),
                 resuming: BTreeSet::new(),
                 unreachable: unreachable_ranges(db, program),
                 conditions: vec![],
@@ -215,6 +216,7 @@ impl StratoTyFacade {
                 unresolved_calls: collector.unresolved_sites.len(),
                 unresolved_sites: collector.unresolved_sites,
                 unselected_definitions: collector.unselected_definitions,
+                startup_imports: collector.imports.required,
                 unresolved_imports: collector.unresolved_imports,
             }
         })
@@ -608,7 +610,7 @@ struct SemanticCollector<'s, 'db> {
     is_stub: bool,
     scope: Option<String>,
     execution_scope: Option<String>,
-    startup_imports: BTreeSet<File>,
+    imports: imports::Imports,
     resuming: BTreeSet<ruff_text_size::TextSize>,
     unreachable: &'db [UnreachableRange],
     conditions: Vec<(String, bool)>,
@@ -711,42 +713,6 @@ impl SemanticCollector<'_, '_> {
         }
     }
 
-    fn imported_module(
-        &mut self,
-        name: Option<&str>,
-        level: u32,
-        range: ruff_text_size::TextRange,
-    ) {
-        let db = self.model.db();
-        let Some(file) = self
-            .model
-            .resolve_module(name, level)
-            .and_then(|module| module.file(db))
-        else {
-            return;
-        };
-        if file.is_stub(db) || self.is_stub || file == self.model.file() {
-            return;
-        }
-        if !self.facade.project.contains_raw_file(file) {
-            if let Some(path) = file.path(db).as_system_path() {
-                self.unselected_definitions
-                    .insert(path.as_std_path().to_owned());
-            }
-            return;
-        }
-        // Reimporting an already loaded module does not run its body again.
-        if self.execution_scope.as_deref() == Some("<module>@0") {
-            self.startup_imports.insert(file);
-        } else if self.startup_imports.contains(&file) {
-            return;
-        }
-        self.push(
-            range,
-            ResolvedTarget::new(DefinitionKey::new(format!("{}:<module>@0", file.path(db)))),
-        );
-    }
-
     fn finish(&mut self) {
         for (index, key, member) in &self.deferred {
             if let Some(Some(ty)) = self.bindings.get(key) {
@@ -805,6 +771,15 @@ impl SemanticCollector<'_, '_> {
 }
 
 impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
+    fn visit_body(&mut self, body: &'a [Stmt]) {
+        // A guard clause constrains subsequent statements in this suite only.
+        let base = self.conditions.len();
+        for stmt in body {
+            self.visit_stmt(stmt);
+        }
+        self.conditions.truncate(base);
+    }
+
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         if callbacks::unreachable(self.unreachable, stmt.range()) {
             return;
@@ -812,36 +787,8 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
         match stmt {
             Stmt::FunctionDef(function) => self.function(function),
             Stmt::ClassDef(class) => self.class(class),
-            Stmt::Import(import) => {
-                for alias in &import.names {
-                    self.imported_module(Some(alias.name.as_str()), 0, alias.range());
-                    if self
-                        .model
-                        .resolve_module(Some(alias.name.as_str()), 0)
-                        .is_none()
-                    {
-                        self.unresolved_imports.insert(alias.name.to_string());
-                    }
-                }
-            }
-            Stmt::ImportFrom(import) => {
-                self.imported_module(
-                    import.module.as_ref().map(ast::Identifier::as_str),
-                    import.level,
-                    import.range(),
-                );
-                if import.module.is_none() {
-                    for alias in &import.names {
-                        self.imported_module(
-                            Some(alias.name.as_str()),
-                            import.level,
-                            alias.range(),
-                        );
-                    }
-                }
-                self.unresolved_imports
-                    .extend(crate::identity::missing_symbols(self.model, import));
-            }
+            Stmt::Import(import) => self.import(import),
+            Stmt::ImportFrom(import) => self.import_from(import),
             _ if self.is_stub => {}
             _ => {
                 match stmt {

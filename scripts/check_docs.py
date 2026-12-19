@@ -30,9 +30,9 @@ def fixture_index():
     return "\n".join(rows) + "\n"
 
 
-def run(binary, project, status, *args, path="."):
+def run(binary, project, status, *args, path=".", command="check"):
     result = subprocess.run(
-        [binary, "check", path, *args],
+        [binary, command, path, *args],
         cwd=project,
         check=False,
         text=True,
@@ -40,6 +40,49 @@ def run(binary, project, status, *args, path="."):
     )
     assert result.returncode == status, (project, args, result)
     return result.stdout
+
+
+def check_impact(binary, root):
+    project = shutil.copytree(ROOT / "examples" / "impact", root / "impact")
+    hits = json.loads(run(binary, project, 1, "--all-paths", "--output", "json"))
+    chains = [[link["function"] for link in d["chain"]] for d in hits["diagnostics"]]
+    assert len(chains) == 3 and sum("article" in chain for chain in chains) == 2
+    assert all("sidebar" not in chain for chain in chains)
+
+    (example,) = blocks("impact.md", "bash")
+    tool, command, path, *args = example.split()
+    assert (tool, command, path) == ("strato", "impact", ".")
+    capture = run(binary, project, 0, *args, command=command)
+
+    def simulate(*options):
+        data = json.loads(
+            run(binary, project, 0, "--output", "json", *options, command=command)
+        )
+        assert data["exit_code"] == 0
+        return data
+
+    data = simulate(*args, "--strict", "--limit", "1")
+    assert data["summary"]["entries"] == 2 and data["summary"]["findings"] == 3
+    assert data["summary"]["terminal_sites"] == 2
+    helpers = {row["location"]: row for row in data["helpers"]}
+    render = helpers["main.py:16"]
+    assert (render["affected"], render["cleared"], render["removed"]) == (2, 1, 2)
+    assert "main.py:12" not in helpers
+    plan = data["plan"]
+    assert [step["newly_cleared"] for step in plan] == [0, 1, 1]
+    assert [step["remaining"] for step in plan] == [3, 1, 0]
+    assert any("sidebar" in link for link in plan[0]["remaining_example"])
+    overlap = simulate("--fix", "main.py:16", "--fix", "main.py:4")["plan"]
+    assert [step["removed"] for step in overlap] == [2, 2]
+    shorter = simulate("--fix", "main.py:16", "--fix", "main.py:20")["plan"]
+    assert shorter[-1]["cleared"] == 2 and not shorter[-1]["remaining"]
+
+    _, fixed = blocks("impact.md")
+    file = project / "main.py"
+    original = file.read_text(encoding="utf-8").split("async def preview()")[0]
+    file.write_text("import asyncio\n" + original + fixed, encoding="utf-8")
+    run(binary, project, 0, "--strict")
+    return capture
 
 
 def check(binary, root):
@@ -62,7 +105,10 @@ def check(binary, root):
         assert data["exit_code"] == status
         return data
 
-    examples = {"fixtures.md": fixture_index()}
+    examples = {
+        "fixtures.md": fixture_index(),
+        "impact.txt": check_impact(binary, root),
+    }
     quickstart = blocks(ROOT / "README.md", "bash")
     assert len(quickstart) == 2 and quickstart == blocks("intro.md", "bash")[:2], (
         "Keep the release and unstable commands in sync with the manual"

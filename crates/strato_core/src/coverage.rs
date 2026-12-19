@@ -164,12 +164,21 @@ impl Coverage {
         report: &Report,
         writing: bool,
     ) -> i32 {
-        self.warning_count = report.warnings.len();
         self.findings = report
             .diagnostics
             .iter()
             .map(|d| 1 + d.additional_paths.map_or(0, std::num::NonZeroUsize::get))
             .sum();
+        self.evaluate_policy(config, report.warnings.len(), !writing)
+    }
+
+    pub(crate) fn evaluate_policy(
+        &mut self,
+        config: &StratoConfig,
+        warnings: usize,
+        gate_findings: bool,
+    ) -> i32 {
+        self.warning_count = warnings;
         if self.analyzed_files.is_disjoint(&self.selected_files) {
             self.policy_failures.push("no_analyzable_sources");
             return 3;
@@ -181,7 +190,7 @@ impl Coverage {
         if config.fail_on_unresolved && self.unresolved_calls > 0 {
             self.policy_failures.push("unresolved_calls");
         }
-        if !writing
+        if gate_findings
             && (config.severity == DiagnosticSeverity::Error
                 || config.fail_on == DiagnosticSeverity::Warning)
             && self.findings > config.max_findings

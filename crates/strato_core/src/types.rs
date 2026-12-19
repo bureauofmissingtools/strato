@@ -401,6 +401,8 @@ pub struct SemanticFacts {
     pub unselected_definitions: BTreeMap<Utf8PathBuf, BTreeSet<Utf8PathBuf>>,
     /// Byte ranges of unresolved calls by source.
     pub unresolved_sites: BTreeMap<Utf8PathBuf, Vec<SourceLocation>>,
+    /// Resolved unconditional module dependencies by source file.
+    pub startup_imports: BTreeMap<Utf8PathBuf, BTreeSet<Utf8PathBuf>>,
     /// All missing imports, even where public API aliases support some calls.
     pub unresolved_imports: BTreeMap<Utf8PathBuf, BTreeSet<String>>,
     /// Calls skipped because no target was proven.

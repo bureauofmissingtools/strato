@@ -1,0 +1,25 @@
+Migration impact    3 findings    2 async entries    2 blocking sites
+
+Projected impact of each helper on its own
+Cleared  Affected  Removed  Helper definition
+      1         2        2  main.py:16  render_page
+      1         2        2  main.py:4  load_fragment
+      0         2        0  main.py:8  article
+      0         1        1  main.py:20  read_counter
+Affected entries have a reported path through the helper. Cleared entries have no findings left.
+Removed counts findings. Repeat --fix FILE:LINE to simulate a sequence of fixes.
+
+Cumulative plan
+  1. main.py:8  article
+     +0 cleared    0 async entries cleared so far    3 findings remaining
+     Still blocking    dashboard (main.py:28) -> render_page (main.py:16) -> sidebar (main.py:12) -> load_fragment (main.py:4) -> pathlib.Path.read_text
+  2. main.py:12  sidebar
+     +1 cleared    1 async entry cleared so far    1 finding remaining
+     Still blocking    dashboard (main.py:28) -> read_counter (main.py:20) -> pathlib.Path.read_text
+  3. main.py:20  read_counter
+     +1 cleared    2 async entries cleared so far    0 findings remaining
+
+Projections assume each fix offloads the helper's blocking work.
+Run strato check after editing to verify the result.
+
+Coverage    1 file analyzed    0 unresolved calls    0 warnings

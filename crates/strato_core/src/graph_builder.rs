@@ -38,6 +38,7 @@ pub fn build_call_graph(
         }
     }
     builder.graph.finish_edges();
+    builder.graph.index_imports(semantic_facts);
     builder.graph
 }
 
@@ -383,6 +384,7 @@ fn callable_kind(function: &FunctionSyntax) -> CallableKind {
 fn edge_kind(operation: SemanticCallKind, target: CallableKind) -> Option<EdgeKind> {
     Some(match operation {
         SemanticCallKind::Annotation => return None,
+        SemanticCallKind::ModuleImport => EdgeKind::ModuleImport,
         SemanticCallKind::AttributeRead if target != CallableKind::Property => return None,
         SemanticCallKind::AttributeRead
         | SemanticCallKind::DescriptorRead

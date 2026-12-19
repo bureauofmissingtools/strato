@@ -30,4 +30,6 @@ Call `analyze_path_with_options` for one path or `analyze_paths_with_options` to
 
 `AnalysisOutput` also carries the project root, effective output format, source count, unresolved-call count and text excerpts. Inspect `exit_code` on successful Rust results. An all-syntax-error run can return a report with status 3. Discovery of no selected sources instead returns an error. Configuration and fatal I/O errors also return errors.
 
+For [migration planning](./impact.md), call `analyze_impact(&paths, &options, &fixes)` with project paths, `AnalysisOptions` and an ordered slice of `String` selectors such as `"main.py:16"`. An empty slice requests only the ranking. The returned `impact::ImpactOutput` serializes to the [impact JSON format](./appendix-c-output-format-specifications.md#impact-json).
+
 See the [report type](https://github.com/tasercake/strato/blob/main/crates/strato_core/src/reporter.rs) and [CLI serializer](https://github.com/tasercake/strato/blob/main/crates/strato_cli/src/output/json.rs).

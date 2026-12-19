@@ -5,6 +5,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+use strato_ty_adapter::predicates::{contradicts, forward};
+
 use crate::{
     graph::{BlockingStatus, CallEdge, CallGraph, EdgeKind, NodeId},
     types::SourceLocation,
@@ -21,7 +23,7 @@ pub struct PropagationResult {
     pub blocking_reasons: BTreeMap<NodeId, Vec<BlockingReason>>,
     // The reporting pipeline visits explanations one at a time to avoid
     // retaining a full cartesian product of callers and shared sinks.
-    pending: Vec<Vec<NodeId>>,
+    entries: Vec<Vec<NodeId>>,
 }
 
 /// One edge in the SCC condensation DAG.
@@ -67,8 +69,7 @@ pub struct ChainLink {
 #[must_use]
 pub fn propagate_blocking(graph: &mut CallGraph) -> PropagationResult {
     let mut result = propagate_for_report(graph);
-    let entries = std::mem::take(&mut result.pending);
-    explanations(graph, &entries, None, |entry, reason| {
+    explanations(graph, &result.entries, None, |entry, reason| {
         result
             .blocking_reasons
             .entry(entry)
@@ -91,8 +92,8 @@ impl PropagationResult {
                 visit(node, reason);
             }
         }
-        if !self.pending.is_empty() {
-            explanations(graph, &self.pending, selected, |entry, reason| {
+        if self.blocking_reasons.is_empty() && !self.entries.is_empty() {
+            explanations(graph, &self.entries, selected, |entry, reason| {
                 visit(entry, &reason);
             });
         }
@@ -134,7 +135,7 @@ pub(crate) fn propagate_for_report(graph: &mut CallGraph) -> PropagationResult {
     sccs.sort_unstable_by_key(|component| component[0]);
     let mut component_of = vec![0; graph.nodes().len()];
     index_components(&mut component_of, &sccs);
-    let pending = entry_groups(graph, &outgoing, &sccs, &component_of, &blocking);
+    let entries = entry_groups(graph, &outgoing, &sccs, &component_of, &blocking);
     // The public graph metadata describes all calls. A protected back-edge
     // may close a structural cycle even though it transmits no effect.
     if filtered {
@@ -151,7 +152,7 @@ pub(crate) fn propagate_for_report(graph: &mut CallGraph) -> PropagationResult {
         sccs,
         condensation_edges,
         blocking_reasons: BTreeMap::new(),
-        pending,
+        entries,
     }
 }
 
@@ -228,14 +229,9 @@ fn callee_facts<'g>(edge: &'g CallEdge, incoming: &[(String, bool)]) -> Facts<'g
     let mut next = Cow::Borrowed(edge.bindings.as_slice());
     for (callee, caller) in &edge.forwarded {
         for (name, value) in incoming.iter().chain(&edge.conditions) {
-            let key = if name == caller {
-                callee.clone()
-            } else if name.strip_suffix(" is None") == Some(caller.as_str()) {
-                format!("{callee} is None")
-            } else {
-                continue;
-            };
-            next.to_mut().push((key, *value));
+            if let Some(key) = forward(name, caller, callee) {
+                next.to_mut().push((key, *value));
+            }
         }
     }
     if let Cow::Owned(facts) = &mut next {
@@ -257,20 +253,94 @@ struct Trace<'g> {
     parent: Option<(usize, &'g CallEdge)>,
 }
 
+/// Reuse the baseline SCC entry groups and transmitting edges across proposed
+/// fixes. Removing synchronous calls can only shrink reachability, so the old
+/// blocking flags remain a safe upper bound. A surviving route must still be
+/// traced all the way to a known root, including branches absent from the
+/// original shortest explanation.
+pub(crate) struct RouteIndex<'g> {
+    graph: &'g CallGraph,
+    outgoing: Vec<Vec<&'g CallEdge>>,
+    groups: &'g [Vec<NodeId>],
+    group_of: BTreeMap<NodeId, usize>,
+}
+
+impl<'g> RouteIndex<'g> {
+    pub(crate) fn new(graph: &'g CallGraph, propagation: &'g PropagationResult) -> Self {
+        let groups = &propagation.entries;
+        let group_of = groups
+            .iter()
+            .enumerate()
+            .flat_map(|(index, group)| group.iter().map(move |&entry| (entry, index)))
+            .collect();
+        Self {
+            graph,
+            outgoing: transmitting_edges(graph).0,
+            groups,
+            group_of,
+        }
+    }
+
+    /// Restrict work to groups intersecting the requested entries. Always start
+    /// all members of a recursive group together to preserve attribution and
+    /// deterministic shortest-path ties. Selection is independent of this filter.
+    pub(crate) fn visit(
+        &self,
+        excluded: &BTreeSet<NodeId>,
+        entries: Option<&BTreeSet<NodeId>>,
+        selected: Option<&[bool]>,
+        mut visit: impl FnMut(NodeId, &BlockingReason),
+    ) {
+        let emit = |entry, reason| visit(entry, &reason);
+        if let Some(entries) = entries {
+            let indices = entries
+                .iter()
+                .filter_map(|entry| self.group_of.get(entry).copied())
+                .collect::<BTreeSet<_>>();
+            let groups = indices.into_iter().map(|index| &self.groups[index]);
+            trace_routes(self.graph, &self.outgoing, groups, excluded, selected, emit);
+        } else {
+            trace_routes(
+                self.graph,
+                &self.outgoing,
+                self.groups,
+                excluded,
+                selected,
+                emit,
+            );
+        }
+    }
+}
+
 fn explanations(
     graph: &CallGraph,
     entries: &[Vec<NodeId>],
     selected: Option<&[bool]>,
-    mut visit: impl FnMut(NodeId, BlockingReason),
+    visit: impl FnMut(NodeId, BlockingReason),
 ) {
     let (outgoing, _) = transmitting_edges(graph);
+    trace_routes(graph, &outgoing, entries, &BTreeSet::new(), selected, visit);
+}
+
+fn trace_routes<'a>(
+    graph: &CallGraph,
+    outgoing: &[Vec<&CallEdge>],
+    entries: impl IntoIterator<Item = &'a Vec<NodeId>>,
+    excluded: &BTreeSet<NodeId>,
+    selected: Option<&[bool]>,
+    mut visit: impl FnMut(NodeId, BlockingReason),
+) {
     let matches = |id: NodeId| selected.is_none_or(|nodes| nodes[id.0]);
     for group in entries {
+        let initialized = graph.initialized_before(group);
         let mut queue = Vec::new();
         let mut visited = BTreeSet::new();
         let mut reported = BTreeSet::new();
         let mut pending: BTreeMap<(Option<Site>, usize), Vec<Trace<'_>>> = BTreeMap::new();
         for &node in group {
+            if excluded.contains(&node) {
+                continue;
+            }
             pending.entry((None, 0)).or_default().push(Trace {
                 node,
                 facts: Facts::default(),
@@ -300,13 +370,13 @@ fn explanations(
                 queue.push(trace);
                 for &edge in &outgoing[node.0] {
                     let callee = &graph.nodes()[edge.to.0];
+                    // A callback edge can bypass its forwarder in the adjacency
+                    // list. Offloading the forwarder also removes that edge.
                     if callee.blocking_status == BlockingStatus::Unknown
-                        || edge.conditions.iter().any(|(key, expected)| {
-                            queue[cursor]
-                                .facts
-                                .iter()
-                                .any(|(name, value)| name == key && value != expected)
-                        })
+                        || initialized.skips(edge)
+                        || excluded.contains(&edge.to)
+                        || edge.via.is_some_and(|via| excluded.contains(&via))
+                        || contradicts(&queue[cursor].facts, &edge.conditions)
                     {
                         continue;
                     }
@@ -468,7 +538,7 @@ fn components(outgoing: &[Vec<&CallEdge>]) -> Vec<Vec<NodeId>> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use crate::{
         graph::{BlockingStatus, CallEdge, CallGraph, CallableKind, EdgeKind, NodeId},
@@ -514,7 +584,11 @@ mod tests {
     }
 
     fn call(graph: &mut CallGraph, from: NodeId, to: NodeId, protected: bool, start: u32) {
-        graph.add_edge(CallEdge {
+        graph.add_edge(edge(from, to, protected, start));
+    }
+
+    fn edge(from: NodeId, to: NodeId, protected: bool, start: u32) -> CallEdge {
+        CallEdge {
             conditions: Vec::new(),
             bindings: Vec::new(),
             forwarded: Vec::new(),
@@ -526,7 +600,7 @@ mod tests {
             via: None,
             via_location: None,
             protected,
-        });
+        }
     }
 
     fn statuses(graph: &CallGraph) -> BTreeMap<String, BlockingStatus> {
@@ -581,6 +655,132 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    fn routes(
+        index: &super::RouteIndex<'_>,
+        excluded: &[NodeId],
+        entries: Option<&[NodeId]>,
+        selected: Option<&[bool]>,
+    ) -> Vec<(NodeId, Vec<String>)> {
+        let mut results = Vec::new();
+        let requested = entries.map(|ids| ids.iter().copied().collect::<BTreeSet<_>>());
+        index.visit(
+            &excluded.iter().copied().collect(),
+            requested.as_ref(),
+            selected,
+            |entry, reason| {
+                let chain = reason
+                    .chain_links
+                    .iter()
+                    .map(|link| link.function_name.clone())
+                    .collect();
+                results.push((entry, chain));
+            },
+        );
+        results
+    }
+
+    #[test]
+    fn route_index_finds_hidden_paths_and_respects_selection_in_cycles() {
+        let mut graph = CallGraph::default();
+        let handler = function(&mut graph, "handler", true, BlockingStatus::Unknown, 1);
+        let dispatch = function(&mut graph, "dispatch", false, BlockingStatus::Unknown, 2);
+        let left = function(&mut graph, "left", false, BlockingStatus::Unknown, 3);
+        let right = function(&mut graph, "right", false, BlockingStatus::Unknown, 4);
+        let shared = function(&mut graph, "shared", false, BlockingStatus::Unknown, 5);
+        let sink = external(&mut graph, "time.sleep", BlockingStatus::KnownBlocking);
+        call(&mut graph, handler, dispatch, false, 6);
+        call(&mut graph, dispatch, left, false, 7);
+        call(&mut graph, dispatch, right, false, 8);
+        call(&mut graph, dispatch, shared, true, 9);
+        call(&mut graph, left, shared, false, 10);
+        call(&mut graph, right, dispatch, false, 11);
+        call(&mut graph, right, shared, false, 12);
+        call(&mut graph, shared, sink, false, 13);
+        graph.finish_edges();
+
+        let result = super::propagate_for_report(&mut graph);
+        let index = super::RouteIndex::new(&graph, &result);
+        let baseline = routes(&index, &[], None, None);
+        assert_eq!(baseline.len(), 1);
+        assert_eq!(baseline[0].1, ["handler", "dispatch", "left", "shared"]);
+        let alternate = routes(&index, &[left], None, None);
+        assert_eq!(alternate.len(), 1);
+        assert_eq!(alternate[0].1, ["handler", "dispatch", "right", "shared"]);
+        assert_eq!(routes(&index, &[left, right], None, None), []);
+        assert_eq!(routes(&index, &[shared], None, None), []);
+        let mut selected = vec![false; graph.nodes().len()];
+        selected[left.0] = true;
+        assert_eq!(routes(&index, &[left], None, Some(&selected)), []);
+        assert_eq!(routes(&index, &[], None, None), baseline);
+    }
+
+    #[test]
+    fn route_index_checks_guard_facts_on_the_remaining_paths() {
+        let mut graph = CallGraph::default();
+        let off = function(&mut graph, "off", true, BlockingStatus::Unknown, 1);
+        let on = function(&mut graph, "on", true, BlockingStatus::Unknown, 2);
+        let outer = function(&mut graph, "outer", false, BlockingStatus::Unknown, 3);
+        let inner = function(&mut graph, "inner", false, BlockingStatus::Unknown, 4);
+        let always = function(&mut graph, "always", false, BlockingStatus::Unknown, 5);
+        let sink = external(&mut graph, "time.sleep", BlockingStatus::KnownBlocking);
+        for (entry, flag) in [(off, false), (on, true)] {
+            graph.add_edge(CallEdge {
+                bindings: vec![("enabled".into(), flag)],
+                ..edge(entry, outer, false, 6)
+            });
+        }
+        call(&mut graph, outer, always, false, 7);
+        call(&mut graph, always, sink, false, 8);
+        graph.add_edge(CallEdge {
+            forwarded: vec![("check".into(), "enabled".into())],
+            ..edge(outer, inner, false, 9)
+        });
+        graph.add_edge(CallEdge {
+            conditions: vec![("check".into(), true)],
+            ..edge(inner, sink, false, 10)
+        });
+
+        let result = super::propagate_for_report(&mut graph);
+        let index = super::RouteIndex::new(&graph, &result);
+        assert_eq!(routes(&index, &[], None, None).len(), 3);
+        let remaining = routes(&index, &[always], None, None);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].0, on);
+        assert_eq!(remaining[0].1, ["on", "outer", "inner"]);
+    }
+
+    #[test]
+    fn route_index_respects_forwarders_and_visits_whole_async_groups_once() {
+        let mut graph = CallGraph::default();
+        let a = function(&mut graph, "a", true, BlockingStatus::Unknown, 1);
+        let b = function(&mut graph, "b", true, BlockingStatus::Unknown, 2);
+        let c = function(&mut graph, "c", true, BlockingStatus::Unknown, 3);
+        let via = function(&mut graph, "invoke", false, BlockingStatus::Unknown, 4);
+        let sink = external(&mut graph, "time.sleep", BlockingStatus::KnownBlocking);
+        call(&mut graph, a, b, false, 5);
+        call(&mut graph, b, a, false, 6);
+        call(&mut graph, a, sink, false, 7);
+        graph.add_edge(CallEdge {
+            via: Some(via),
+            via_location: Some(loc(9)),
+            ..edge(b, sink, false, 8)
+        });
+        call(&mut graph, c, sink, false, 10);
+
+        let result = propagate_blocking(&mut graph);
+        let index = super::RouteIndex::new(&graph, &result);
+        assert_eq!(routes(&index, &[], None, None).len(), 3);
+        assert_eq!(routes(&index, &[], Some(&[]), None), []);
+        let group = routes(&index, &[], Some(&[a]), None);
+        assert_eq!(group.len(), 2);
+        assert_eq!(group[1].1, ["b", "invoke"]);
+        assert_eq!(routes(&index, &[], Some(&[a, b]), None), group);
+        assert_eq!(routes(&index, &[via], Some(&[b]), None), group[..1]);
+        let mut selected = vec![false; graph.nodes().len()];
+        selected[via.0] = true;
+        assert_eq!(routes(&index, &[], None, Some(&selected)), group[1..]);
     }
 
     #[test]

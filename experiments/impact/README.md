@@ -1,5 +1,7 @@
 # Experiment B — Which blocking helpers should we fix first?
 
+> Historical experiment. Use [`strato impact`](../../docs/book/src/impact.md) for current projects. The native command checks alternate routes that this report-only prototype cannot see. To reproduce the original measurements, use the analyzer and scripts at [`63c95f0`](https://github.com/tasercake/strato/tree/63c95f0).
+
 **Use the report to shortlist changes. Verify each change by rescanning.** A shared function can touch many async entry points while leaving nearly all of them with other findings. A smaller fix in Jupyter Server cleared exactly the two entries the prototype predicted. A separate test exposed a case where the projection was wrong.
 
 ## Baseline

@@ -1,0 +1,195 @@
+//! Nominal summaries for `isinstance` tests on unmodified parameters.
+//! Class names alone are ambiguous. Follow ty definitions through aliases and
+//! walk only statically known bases. If any base has dynamic behavior, abandon
+//! the entire proof, including negative evidence.
+use ruff_db::{parsed::parsed_module, source::source_text};
+use ruff_python_ast::{Expr, ExprCall, Number};
+use ruff_text_size::Ranged;
+use ty_python_core::definition::{Definition, DefinitionKind};
+use ty_python_semantic::{
+    HasType, SemanticModel,
+    types::{Type, TypeDefinition},
+};
+
+use super::{super::module_name, SemanticCollector};
+use crate::predicates;
+
+fn definition<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Option<Definition<'db>> {
+    let ty @ Type::ClassLiteral(_) = expr.inferred_type(model)? else {
+        return None;
+    };
+    let TypeDefinition::StaticClass(def) =
+        ty.definition(model.db(), &model.program_environment())?
+    else {
+        return None;
+    };
+    Some(def)
+}
+
+// Vendored typeshed adds typing-only bases, and the public io ABCs use
+// virtual subclass registration. Use only the runtime relationships here.
+fn standard(name: &str, result: &mut Vec<String>) -> Option<()> {
+    match name {
+        "builtins.bool" => result.push("builtins.int".into()),
+        "builtins.int" | "builtins.float" | "builtins.complex" | "builtins.str"
+        | "builtins.bytes" | "builtins.bytearray" | "builtins.list" | "builtins.tuple"
+        | "builtins.dict" | "builtins.set" | "builtins.frozenset" | "builtins.object"
+        | "io.IOBase" => {}
+        "_io.BytesIO" | "_io.BufferedReader" | "_io.BufferedWriter" | "_io.BufferedRandom"
+        | "_io.BufferedRWPair" => {
+            result.extend(["io.BufferedIOBase".into(), "io.IOBase".into()]);
+        }
+        "_io.StringIO" | "_io.TextIOWrapper" => {
+            result.extend(["io.TextIOBase".into(), "io.IOBase".into()]);
+        }
+        "_io.FileIO" => result.extend(["io.RawIOBase".into(), "io.IOBase".into()]),
+        "io.BufferedIOBase" | "io.TextIOBase" | "io.RawIOBase" => result.push("io.IOBase".into()),
+        _ => return None,
+    }
+    Some(())
+}
+
+fn ancestry<'db>(model: &SemanticModel<'db>, root: Definition<'db>) -> Option<Vec<String>> {
+    let db = model.db();
+    let mut work = vec![root];
+    let mut seen = Vec::new();
+    let mut classes = Vec::new();
+    while let Some(def) = work.pop() {
+        if seen.contains(&def) {
+            continue;
+        }
+        seen.push(def);
+        let file = def.file(db);
+        if file.path(db).is_vendored_path() {
+            let module = module_name(db, def.program_file(db))?;
+            let name = format!("{module}.{}", def.name(db)?);
+            // A user subclass of an ABC inherits its registration behavior.
+            if def != root && module == "io" {
+                return None;
+            }
+            classes.push(name.clone());
+            standard(&name, &mut classes)?;
+            continue;
+        }
+
+        let DefinitionKind::Class(class) = def.kind(db) else {
+            return None;
+        };
+        let parsed = parsed_module(db, def.python_file(db)).load(db);
+        let class = class.node(&parsed);
+        if file.is_stub(db)
+            || !def.scope(db).file_scope_id(db).is_global()
+            || !class.keywords().is_empty()
+            || !class.decorator_list.is_empty()
+        {
+            return None;
+        }
+        let source = source_text(db, file);
+        let text = &source.as_str()[class.range()];
+        if [
+            "__new__",
+            "__class__",
+            "__getattribute__",
+            "__init_subclass__",
+        ]
+        .iter()
+        .any(|name| text.contains(name))
+        {
+            return None;
+        }
+        // Escape delimiters used by predicates, even in unusual project paths.
+        let path = file
+            .path(db)
+            .to_string()
+            .replace('%', "%25")
+            .replace('|', "%7C")
+            .replace(' ', "%20");
+        classes.push(format!("class:{path}@{}", u32::from(class.name.start())));
+        let owner = SemanticModel::new(db, def.program_file(db));
+        for base in class.bases() {
+            work.push(definition(&owner, base)?);
+        }
+    }
+    classes.push("builtins.object".into());
+    Some(classes)
+}
+
+fn builtin_check(model: &SemanticModel<'_>, func: &Expr) -> Option<()> {
+    let db = model.db();
+    let ty @ Type::FunctionLiteral(_) = func.inferred_type(model)? else {
+        return None;
+    };
+    let TypeDefinition::Function(def) = ty.definition(db, &model.program_environment())? else {
+        return None;
+    };
+    (def.file(db).path(db).is_vendored_path()
+        && def.name(db)? == "isinstance"
+        && module_name(db, def.program_file(db))? == "builtins")
+        .then_some(())
+}
+
+/// Record the condition on the outgoing edge. An annotation on the first
+/// operand is deliberately insufficient to decide the condition.
+pub(super) fn predicate(collector: &SemanticCollector<'_, '_>, call: &ExprCall) -> Option<String> {
+    let [operand @ Expr::Name(_), check] = call.arguments.args.as_ref() else {
+        return None;
+    };
+    let model = collector.model;
+    builtin_check(model, &call.func)?;
+    let module = collector.facade.load_module(model.file());
+    let name = collector.origin(&module, operand)?.as_name_expr()?;
+    let cases = if let Expr::Tuple(tuple) = check {
+        tuple.elts.as_slice()
+    } else {
+        std::slice::from_ref(check)
+    };
+    let mut ids = Vec::new();
+    for case in cases {
+        let classes = ancestry(model, definition(model, case)?)?;
+        ids.push(classes.into_iter().next()?);
+    }
+    (!ids.is_empty()).then(|| predicates::type_test(name.id.as_str(), &ids))
+}
+
+pub(super) fn constructor(model: &SemanticModel<'_>, expr: &Expr) -> Option<Vec<String>> {
+    let Expr::Call(call) = expr else {
+        return None;
+    };
+    let class = definition(model, &call.func)?;
+    let ty @ Type::NominalInstance(_) = expr.inferred_type(model)? else {
+        return None;
+    };
+    let TypeDefinition::StaticClass(result) =
+        ty.definition(model.db(), &model.program_environment())?
+    else {
+        return None;
+    };
+    if class != result {
+        return None;
+    }
+    ancestry(model, class)
+}
+
+pub(super) fn literal(expr: &Expr) -> Option<Vec<String>> {
+    let mut classes = match expr {
+        Expr::StringLiteral(_) => vec!["builtins.str".into()],
+        Expr::BytesLiteral(_) => vec!["builtins.bytes".into()],
+        Expr::BooleanLiteral(_) => vec!["builtins.bool".into(), "builtins.int".into()],
+        Expr::NoneLiteral(_) => vec!["NoneType".into()],
+        Expr::NumberLiteral(n) => vec![
+            match n.value {
+                Number::Int(_) => "builtins.int",
+                Number::Float(_) => "builtins.float",
+                Number::Complex { .. } => "builtins.complex",
+            }
+            .into(),
+        ],
+        Expr::List(_) => vec!["builtins.list".into()],
+        Expr::Tuple(_) => vec!["builtins.tuple".into()],
+        Expr::Dict(_) => vec!["builtins.dict".into()],
+        Expr::Set(_) => vec!["builtins.set".into()],
+        _ => return None,
+    };
+    classes.push("builtins.object".into());
+    Some(classes)
+}

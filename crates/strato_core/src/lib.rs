@@ -13,12 +13,15 @@ pub mod database;
 pub mod discovery;
 pub mod graph;
 pub mod graph_builder;
+pub mod impact;
 pub mod parser;
 mod policy;
 pub mod propagator;
 pub mod reporter;
 pub mod semantics;
 pub mod types;
+
+pub use impact::analyze_impact;
 
 /// Strato version used for cache compatibility.
 pub const STRATO_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -154,6 +157,67 @@ pub fn analyze_paths_with_options(
     paths: &[impl AsRef<std::path::Path>],
     options: &AnalysisOptions,
 ) -> Result<AnalysisOutput, AnalysisError> {
+    with_analysis(paths, options, |run| check(run, options))
+}
+
+fn check(run: AnalysisRun<'_>, options: &AnalysisOptions) -> Result<AnalysisOutput, AnalysisError> {
+    let AnalysisRun {
+        input,
+        config,
+        mut filter,
+        mut coverage,
+        limited,
+    } = run;
+    let unresolved_calls = coverage.unresolved_calls;
+    let filtering = filter.active();
+    let mut keep = |d: &reporter::Diagnostic| filter.include(d);
+    let report = build_report_with_options(
+        input,
+        options.group_by_site,
+        limited.then_some(&coverage.selected_files),
+        if filtering { Some(&mut keep) } else { None },
+    );
+    let excerpts = source_excerpts(config, &report, input.source_text_by_path);
+    coverage.waived = filter.waived;
+    coverage.baselined = filter.baselined;
+    let exit_code = coverage.evaluate(config, &report, options.write_baseline.is_some());
+    if let Some(path) = &options.write_baseline
+        && exit_code == 0
+    {
+        filter.save(path)?;
+    }
+
+    Ok(AnalysisOutput {
+        project_root: config.root.clone(),
+        coverage,
+        output_format: config.output_format,
+        exit_code,
+        source_files: input
+            .syntax_by_path
+            .values()
+            .filter(|s| s.kind == types::FileKind::Source)
+            .count(),
+        unresolved_calls,
+        report,
+        excerpts,
+    })
+}
+
+// Borrow all in-memory graph and source data for one consumer. Neither command
+// needs to retain ty, serialize the graph, or run discovery a second time.
+struct AnalysisRun<'a> {
+    input: ReportInput<'a>,
+    config: &'a types::StratoConfig,
+    filter: policy::Filter,
+    coverage: coverage::Coverage,
+    limited: bool,
+}
+
+fn with_analysis<T>(
+    paths: &[impl AsRef<std::path::Path>],
+    options: &AnalysisOptions,
+    consume: impl FnOnce(AnalysisRun<'_>) -> Result<T, AnalysisError>,
+) -> Result<T, AnalysisError> {
     let mut manifest = discovery::discover_paths(paths, options)?;
     apply_overrides(&mut manifest.config, options)?;
     if options.clear_cache {
@@ -169,7 +233,7 @@ pub fn analyze_paths_with_options(
     // The remaining stages use only Strato facts. Release Salsa before building
     // potentially large graph explanations and output.
     let mut warnings = std::mem::take(&mut manifest.warnings);
-    let mut filter = policy::Filter::new(&manifest, &parsed, options, &mut warnings)?;
+    let filter = policy::Filter::new(&manifest, &parsed, options, &mut warnings)?;
     drop(parsed.facade);
     warnings.extend(parsed.warnings);
     warnings.extend(semantics.warnings.clone());
@@ -178,7 +242,7 @@ pub fn analyze_paths_with_options(
         &semantics,
         &manifest.config,
     ));
-    let mut coverage = coverage::Coverage::collect(&manifest, &semantics, &mut warnings);
+    let coverage = coverage::Coverage::collect(&manifest, &semantics, &mut warnings);
     let mut graph = graph_builder::build_call_graph(
         &parsed.syntax_by_path,
         &semantics,
@@ -194,20 +258,17 @@ pub fn analyze_paths_with_options(
         )?;
     }
     let propagation = propagator::propagate_for_report(&mut graph);
-    let selection = manifest
+    let limited = manifest
         .files
         .iter()
-        .any(|f| f.kind == types::FileKind::Source && !manifest.selected_paths.contains(&f.path))
-        .then_some(&coverage.selected_files);
+        .any(|f| f.kind == types::FileKind::Source && !manifest.selected_paths.contains(&f.path));
     let source_text_by_path = manifest
         .files
         .into_iter()
         .map(|file| (file.path, std::sync::Arc::unwrap_or_clone(file.source)))
         .collect::<BTreeMap<_, _>>();
-    let filtering = filter.active();
-    let mut keep = |d: &reporter::Diagnostic| filter.include(d);
-    let report = build_report_with_options(
-        ReportInput {
+    consume(AnalysisRun {
+        input: ReportInput {
             project_root: &manifest.config.root,
             graph: &graph,
             propagation: &propagation,
@@ -218,33 +279,10 @@ pub fn analyze_paths_with_options(
             severity: manifest.config.severity,
             intervention_strategy: manifest.config.intervention_strategy,
         },
-        options.group_by_site,
-        selection,
-        if filtering { Some(&mut keep) } else { None },
-    );
-    let excerpts = source_excerpts(&manifest.config, &report, &source_text_by_path);
-    coverage.waived = filter.waived;
-    coverage.baselined = filter.baselined;
-    let exit_code = coverage.evaluate(&manifest.config, &report, options.write_baseline.is_some());
-    if let Some(path) = &options.write_baseline
-        && exit_code == 0
-    {
-        filter.save(path)?;
-    }
-
-    Ok(AnalysisOutput {
-        project_root: manifest.config.root,
+        config: &manifest.config,
+        filter,
         coverage,
-        output_format: manifest.config.output_format,
-        exit_code,
-        source_files: parsed
-            .syntax_by_path
-            .values()
-            .filter(|s| s.kind == types::FileKind::Source)
-            .count(),
-        unresolved_calls: semantics.unresolved_calls,
-        report,
-        excerpts,
+        limited,
     })
 }
 

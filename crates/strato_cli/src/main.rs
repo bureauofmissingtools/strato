@@ -7,7 +7,7 @@ use args::{Cli, Command};
 use clap::Parser;
 use std::io::{self, Write};
 use strato_core::types::OutputFormat;
-use strato_core::{AnalysisError, AnalysisOptions, ConfigSource, discovery::DiscoverError};
+use strato_core::{AnalysisError, AnalysisOptions, discovery::DiscoverError};
 
 fn main() {
     let cli = Cli::parse();
@@ -17,48 +17,42 @@ fn main() {
 
 fn run(cli: Cli) -> i32 {
     match cli.command {
+        Command::Impact {
+            project,
+            fixes,
+            limit,
+            output,
+        } => {
+            let (paths, options) = project.into_analysis();
+            match strato_core::analyze_impact(&paths, &options, &fixes) {
+                Ok(impact) => write_output(impact.exit_code, |out| {
+                    output::impact::render(out, &impact, output, limit.get())
+                }),
+                Err(error) => handle_error(error),
+            }
+        }
         Command::Check {
-            paths,
-            config,
+            project,
             output,
             intervention_strategy,
             severity,
-            selected_only,
-            no_gitignore,
-            baseline,
             write_baseline,
             fail_on,
-            fail_on_warning,
-            fail_on_unresolved,
-            strict,
             max_findings,
-            cache,
-            no_cache,
-            clear_cache,
-            first_party,
-            python_version,
             all_paths,
             quiet,
             verbose,
         } => {
+            let (paths, common) = project.into_analysis();
             let options = AnalysisOptions {
-                config: config.map_or(ConfigSource::Defaults, ConfigSource::Path),
                 intervention_strategy: intervention_strategy.map(Into::into),
                 severity: severity.map(Into::into),
                 output_format: output.map(Into::into),
-                cache_enabled: (cache || no_cache).then_some(cache),
-                selected_only,
-                no_gitignore,
-                baseline,
                 write_baseline,
                 fail_on: fail_on.map(Into::into),
-                fail_on_warning: fail_on_warning || strict,
-                fail_on_unresolved: fail_on_unresolved || strict,
                 max_findings,
-                clear_cache,
                 group_by_site: !all_paths,
-                first_party_modules: (!first_party.is_empty()).then_some(first_party),
-                python_version,
+                ..common
             };
             if verbose > 0 && !quiet {
                 for path in &paths {
@@ -84,16 +78,11 @@ fn run(cli: Cli) -> i32 {
                             eprintln!("Skipped {path} ({reason})");
                         }
                     }
-                    match render_output(&analysis, quiet) {
-                        Ok(()) => analysis.exit_code,
-                        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
-                            analysis.exit_code
-                        }
-                        Err(error) => {
-                            eprintln!("failed to render output: {error}");
-                            2
-                        }
-                    }
+                    write_output(analysis.exit_code, |out| match analysis.output_format {
+                        OutputFormat::Text => output::text::render(out, &analysis, quiet),
+                        OutputFormat::Json => output::json::render(out, &analysis),
+                        OutputFormat::Sarif => output::sarif::render(out, &analysis),
+                    })
                 }
                 Err(error) => handle_error(error),
             }
@@ -101,14 +90,19 @@ fn run(cli: Cli) -> i32 {
     }
 }
 
-fn render_output(analysis: &strato_core::AnalysisOutput, quiet: bool) -> io::Result<()> {
+fn write_output(
+    exit_code: i32,
+    render: impl FnOnce(&mut io::BufWriter<io::StdoutLock<'_>>) -> io::Result<()>,
+) -> i32 {
     let mut out = io::BufWriter::new(io::stdout().lock());
-    match analysis.output_format {
-        OutputFormat::Text => output::text::render(&mut out, analysis, quiet)?,
-        OutputFormat::Json => output::json::render(&mut out, analysis)?,
-        OutputFormat::Sarif => output::sarif::render(&mut out, analysis)?,
+    match render(&mut out).and_then(|()| out.flush()) {
+        Ok(()) => exit_code,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => exit_code,
+        Err(error) => {
+            eprintln!("failed to render output: {error}");
+            2
+        }
     }
-    out.flush()
 }
 
 fn handle_error(error: AnalysisError) -> i32 {

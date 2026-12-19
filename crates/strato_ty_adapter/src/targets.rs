@@ -262,6 +262,8 @@ pub struct AdapterFileSemantics {
     pub unresolved_calls: usize,
     /// Canonical module supplied by ty.
     pub module_name: Option<String>,
+    /// Selected sources required before a normal entry into this module.
+    pub startup_imports: BTreeSet<PathBuf>,
     /// Imports missing from the configured environment.
     pub unresolved_imports: BTreeSet<String>,
     /// File identifier in the facade.
@@ -321,6 +323,8 @@ pub enum CallableParam {
 /// Kind of operation emitted by a Python AST visitor.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum AdapterCallKind {
+    /// An import may execute this module on first use.
+    ModuleImport,
     /// Ordinary function invocation.
     DirectCall,
     /// Bound method invocation.

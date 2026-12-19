@@ -12,10 +12,7 @@ use ty_python_semantic::{
     HasType, SemanticModel,
     types::{
         Type, TypeDefinition,
-        ide_support::{
-            ImplementationsFinder, ImportAliasResolution, definitions_for_imported_symbol,
-            static_member_type_for_attribute,
-        },
+        ide_support::{ImplementationsFinder, static_member_type_for_attribute},
     },
 };
 
@@ -131,40 +128,4 @@ pub(crate) fn import_binding(
         source.module.as_ref()?,
         export.alias(&parsed).name
     ))
-}
-
-pub(crate) fn missing_symbols(
-    model: &SemanticModel<'_>,
-    import: &ast::StmtImportFrom,
-) -> Vec<String> {
-    let name = import.module.as_ref().map(ast::Identifier::as_str);
-    let Some(module) = model.resolve_module(name, import.level) else {
-        return vec![format!(
-            "{}{}",
-            ".".repeat(import.level as usize),
-            name.unwrap_or_default()
-        )];
-    };
-    import
-        .names
-        .iter()
-        .filter_map(|alias| {
-            let symbol = alias.name.as_str();
-            if symbol == "*"
-                || !definitions_for_imported_symbol(
-                    model,
-                    import,
-                    symbol,
-                    ImportAliasResolution::ResolveAliases,
-                )
-                .is_empty()
-                || module
-                    .file(model.db())
-                    .is_some_and(|file| import_binding(model, file, symbol).is_some())
-            {
-                return None;
-            }
-            Some(format!("{}.{symbol}", module.name(model.db())))
-        })
-        .collect()
 }

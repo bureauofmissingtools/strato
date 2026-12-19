@@ -1,8 +1,9 @@
 //! CLI argument parsing for the `strato` binary.
 
-use std::path::PathBuf;
+use std::{num::NonZeroUsize, path::PathBuf};
 
-use clap::{ArgAction, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
+use strato_core::{AnalysisOptions, ConfigSource};
 
 /// Parsed command-line arguments.
 #[derive(Debug, Parser)]
@@ -22,12 +23,8 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     /// Analyze Python files under a path.
     Check {
-        /// Files or directories to analyze.
-        #[arg(value_name = "PATHS", default_value = ".")]
-        paths: Vec<PathBuf>,
-        /// Path to pyproject.toml.
-        #[arg(long, value_name = "PATH")]
-        config: Option<PathBuf>,
+        #[command(flatten)]
+        project: Project,
         /// Output format.
         #[arg(long, value_enum)]
         output: Option<OutputFormat>,
@@ -37,48 +34,15 @@ pub(crate) enum Command {
         /// Override diagnostic severity.
         #[arg(long, value_enum)]
         severity: Option<Severity>,
-        /// Analyze only the supplied files, without surrounding project sources.
-        #[arg(long)]
-        selected_only: bool,
-        /// Include Git-ignored Python files.
-        #[arg(long)]
-        no_gitignore: bool,
-        /// Report only interventions absent from this Strato baseline.
-        #[arg(long, value_name = "PATH", conflicts_with = "write_baseline")]
-        baseline: Option<PathBuf>,
         /// Record current interventions and allow existing findings.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", conflicts_with = "baseline")]
         write_baseline: Option<PathBuf>,
         /// Count findings of at least this severity toward failure (default error).
         #[arg(long, value_enum)]
         fail_on: Option<Severity>,
-        /// Fail on analysis warnings, including missing imports.
-        #[arg(long)]
-        fail_on_warning: bool,
-        /// Fail on calls without a proven target.
-        #[arg(long)]
-        fail_on_unresolved: bool,
-        /// Require both warning-free analysis and resolved calls.
-        #[arg(long)]
-        strict: bool,
         /// Allow up to this many ungrouped findings of qualifying severity.
         #[arg(long)]
         max_findings: Option<usize>,
-        /// Enable the opt-in source-bearing syntax cache.
-        #[arg(long, conflicts_with = "no_cache")]
-        cache: bool,
-        /// Disable caching for this run.
-        #[arg(long)]
-        no_cache: bool,
-        /// Clear the cache before analysis.
-        #[arg(long)]
-        clear_cache: bool,
-        /// Limit first-party source analysis to these dotted module prefixes.
-        #[arg(long, value_name = "MODULES", value_delimiter = ',')]
-        first_party: Vec<String>,
-        /// Override Python version.
-        #[arg(long, value_name = "VER")]
-        python_version: Option<String>,
         /// Show individual async interventions even when several share the same blocking site.
         #[arg(long)]
         all_paths: bool,
@@ -89,6 +53,92 @@ pub(crate) enum Command {
         #[arg(short, long, action = ArgAction::Count)]
         verbose: u8,
     },
+    /// Rank synchronous helpers and project which async entries a migration would clear.
+    Impact {
+        #[command(flatten)]
+        project: Project,
+        /// Simulate offloading a helper at its project-relative definition. Include the column if shown. Repeat in plan order.
+        #[arg(long = "fix", value_name = "FILE:LINE")]
+        fixes: Vec<String>,
+        /// Maximum helpers in the text ranking. JSON and the cumulative plan always include all rows.
+        #[arg(long, default_value = "10", value_name = "N")]
+        limit: NonZeroUsize,
+        /// Impact report format, independent of the configured check format.
+        #[arg(long, value_enum, default_value = "text")]
+        output: ImpactFormat,
+    },
+}
+
+/// Project scope, cache settings and coverage policy shared by both commands.
+#[derive(Debug, Args)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct Project {
+    /// Files or directories to analyze.
+    #[arg(value_name = "PATHS", default_value = ".")]
+    paths: Vec<PathBuf>,
+    /// Path to pyproject.toml.
+    #[arg(long, value_name = "PATH")]
+    config: Option<PathBuf>,
+    /// Analyze only the supplied files, without surrounding project sources.
+    #[arg(long)]
+    selected_only: bool,
+    /// Include Git-ignored Python files.
+    #[arg(long)]
+    no_gitignore: bool,
+    /// Report only interventions absent from this Strato baseline.
+    #[arg(long, value_name = "PATH")]
+    baseline: Option<PathBuf>,
+    /// Fail on analysis warnings, including missing imports.
+    #[arg(long)]
+    fail_on_warning: bool,
+    /// Fail on calls without a proven target.
+    #[arg(long)]
+    fail_on_unresolved: bool,
+    /// Require both warning-free analysis and resolved calls.
+    #[arg(long)]
+    strict: bool,
+    /// Enable the opt-in source-bearing syntax cache.
+    #[arg(long, conflicts_with = "no_cache")]
+    cache: bool,
+    /// Disable caching for this run.
+    #[arg(long)]
+    no_cache: bool,
+    /// Clear the cache before analysis.
+    #[arg(long)]
+    clear_cache: bool,
+    /// Limit first-party source analysis to these dotted module prefixes.
+    #[arg(long, value_name = "MODULES", value_delimiter = ',')]
+    first_party: Vec<String>,
+    /// Override Python version.
+    #[arg(long, value_name = "VER")]
+    python_version: Option<String>,
+}
+
+impl Project {
+    pub(crate) fn into_analysis(self) -> (Vec<PathBuf>, AnalysisOptions) {
+        let options = AnalysisOptions {
+            config: self
+                .config
+                .map_or(ConfigSource::Defaults, ConfigSource::Path),
+            cache_enabled: (self.cache || self.no_cache).then_some(self.cache),
+            selected_only: self.selected_only,
+            no_gitignore: self.no_gitignore,
+            baseline: self.baseline,
+            fail_on_warning: self.fail_on_warning || self.strict,
+            fail_on_unresolved: self.fail_on_unresolved || self.strict,
+            clear_cache: self.clear_cache,
+            first_party_modules: (!self.first_party.is_empty()).then_some(self.first_party),
+            python_version: self.python_version,
+            ..AnalysisOptions::defaults()
+        };
+        (self.paths, options)
+    }
+}
+
+#[derive(Copy, Clone, Debug, ValueEnum)]
+pub(crate) enum ImpactFormat {
+    Text,
+    Json,
 }
 
 /// Supported diagnostic output formats.

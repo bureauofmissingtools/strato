@@ -9,6 +9,8 @@
 
 3. **Resolve.** `StratoTyFacade` uses the run-local ty database to normalize calls, properties, implicit operations, imports, aliases and decorator identities. Execution scope separates definition-time expressions from deferred bodies. Unresolvable targets supply no speculative edge. Syntax errors, missing imports and recoverable adapter errors can produce warnings. A recoverable unwinding panic at a facade boundary can be isolated. Process aborts cannot.
 
+For examples of how argument values and startup dependencies affect individual paths, see [guards on helper arguments](./call-graph-type-resolution.md#guards-on-helper-arguments) and [first and repeated imports](./blocking-propagation.md#first-and-repeated-imports).
+
 ## Graph and reporting
 
 4. **Build.** Release the facade. Register definitions by source identity, bind matching stubs and add [call edges](./call-graph-type-resolution.md). Preserve ordinary setup when protecting a wrapper's callback.

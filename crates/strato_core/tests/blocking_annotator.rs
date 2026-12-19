@@ -97,6 +97,7 @@ fn semantic_facts(path: &Utf8PathBuf, calls: Vec<SemanticCall>) -> SemanticFacts
         unresolved_calls: 0,
         unselected_definitions: BTreeMap::new(),
         unresolved_sites: BTreeMap::new(),
+        startup_imports: BTreeMap::new(),
         unresolved_imports: BTreeMap::new(),
         stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
