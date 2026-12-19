@@ -2,7 +2,7 @@
 
 For a one-off check, follow the [quickstart](./intro.md#quickstart). Prebuilt wheels support Linux x86-64 (glibc 2.28+), macOS 11+ on Apple silicon and Windows x86-64. To use the commands in the rest of the manual without installing Strato, replace `strato` with `uvx strato`.
 
-**Version note.** This manual follows `main`. For ranked summaries, `--public-api`, `--details`, `doctor`, `diff`, `record` and `report`, use the [unstable build](#unstable) or [build from source](#build-from-source). The 0.1.0 release predates these features.
+[Strato 0.2.0](https://github.com/tasercake/strato/releases/tag/v0.2.0) includes ranked summaries, `--public-api`, `--details`, `doctor`, `diff`, `record` and `report`. This manual follows `main`. Use the [unstable build](./installation.md#unstable) for path confidence, grouping by shared helper, extended runtime recording, `--fail-on-coverage-loss`, `stress` and `starvation`.
 
 ## Unstable
 
@@ -54,7 +54,7 @@ Expect **exit 0**. This fixture passes the blocking function to `asyncio.to_thre
 
 ## Python installation
 
-Use `uvx strato@latest check .` to refresh a cached tool. For CI, pin a tested version such as `uvx strato@0.1.0 check .`.
+Use `uvx strato@latest check .` to refresh a cached tool. For CI, pin a tested version such as `uvx strato@0.2.0 check .`.
 
 A single `strato` wheel includes the native CLI, decorators and typing marker. To import the decorators in your application, install it in the application's Python environment. The package supports Python 3.7+ on the platforms above.
 
