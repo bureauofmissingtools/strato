@@ -63,6 +63,10 @@ def check(binary, root):
         return data
 
     examples = {"fixtures.md": fixture_index()}
+    quickstart = blocks(ROOT / "README.md", "bash")
+    assert len(quickstart) == 2 and quickstart == blocks("intro.md", "bash")[:2], (
+        "Keep the release and unstable commands in sync with the manual"
+    )
     (readme,) = blocks(ROOT / "README.md")
     a2 = fixture(2)
     assert readme == (a2 / "main.py").read_text()

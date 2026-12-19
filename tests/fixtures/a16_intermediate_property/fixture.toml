@@ -1,6 +1,7 @@
 name = "Intermediate Property"
 source_files = ["main.py"]
 config_files = ["pyproject.toml"]
+extra_files = ["requests.pyi"]
 
 [run]
 args = ["check", ".", "--output", "json"]
