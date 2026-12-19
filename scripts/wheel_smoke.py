@@ -32,10 +32,16 @@ with tempfile.TemporaryDirectory() as tmp:
         os.environ.update(
             UV_TOOL_DIR=str(Path(tmp) / "tools"),
             UV_CACHE_DIR=str(Path(tmp) / "cache"),
-            UV_NO_INDEX="1",
-            UV_FIND_LINKS=str(Path("dist").resolve()),
         )
-        command.insert(0, "uvx")
+        command = [
+            "uvx",
+            "--isolated",
+            "--offline",
+            "--no-index",
+            "--find-links",
+            str(Path("dist").resolve()),
+            "strato",
+        ]
     root = Path(tmp) / "project"
     root.mkdir()
     actual = subprocess.check_output([*command, "--version"], cwd=root, text=True)
