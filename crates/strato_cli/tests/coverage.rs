@@ -31,8 +31,12 @@ fn run(dir: &TempDir, args: &[&str], exit: i32) -> String {
     String::from_utf8(result.stdout).unwrap()
 }
 
-fn doctor(dir: &TempDir, args: &[&str], exit: i32) -> Value {
-    let args = [&["doctor", "--output", "json"][..], args].concat();
+fn explain(dir: &TempDir, args: &[&str], exit: i32) -> Value {
+    let args = [
+        &["check", "--explain-coverage", "--output", "json"][..],
+        args,
+    ]
+    .concat();
     let report: Value = serde_json::from_str(&run(dir, &args, exit)).unwrap();
     assert_eq!(report["version"], "1.0");
     assert_eq!(report["exit_code"], exit);
@@ -49,7 +53,7 @@ fn inspection_shares_scope_and_reports_coverage_without_failing_on_findings() {
     .unwrap();
     fs::write(dir.path().join("ignored.py"), "pass\n").unwrap();
     fs::write(dir.path().join(".gitignore"), "ignored.py\n").unwrap();
-    let report = doctor(&dir, &["app.py"], 0);
+    let report = explain(&dir, &["app.py"], 0);
     assert_eq!(
         report["project_root"],
         json!(dir.path().canonicalize().unwrap())
@@ -67,13 +71,13 @@ fn inspection_shares_scope_and_reports_coverage_without_failing_on_findings() {
     );
     assert_eq!(report["coverage"]["findings"], 1);
     assert_eq!(report["coverage"]["policy_failures"], json!([]));
-    let selected = doctor(&dir, &["app.py", "--selected-only", "--strict"], 1);
+    let selected = explain(&dir, &["app.py", "--selected-only", "--strict"], 1);
     assert_eq!(
         selected["coverage"]["omitted_local_files"]["app.py"],
         json!(["helpers.py"])
     );
     assert!(selected["advice"].to_string().contains("--selected-only"));
-    let text = run(&dir, &["doctor", "app.py"], 0);
+    let text = run(&dir, &["check", "--explain-coverage", "app.py"], 0);
     assert!(text.contains("Python 3.11"));
     assert!(text.contains("Skipped ignored.py"));
     assert!(text.contains("strato check"));
@@ -89,15 +93,15 @@ fn metadata_is_read_without_executing_project_or_changing_import_paths() {
         "Name: aiohttp\nVersion: 3.14.5\n",
     )
     .unwrap();
-    let normal = doctor(&dir, &["--python-version", "3.12"], 0);
+    let normal = explain(&dir, &["--python-version", "3.12"], 0);
     let args = [
         "--site-packages",
         "site-packages",
         "--python-version",
         "3.12",
     ];
-    let report = doctor(&dir, &args, 0);
-    assert_eq!(report, doctor(&dir, &args, 0));
+    let report = explain(&dir, &args, 0);
+    assert_eq!(report, explain(&dir, &args, 0));
     let environment = &report["environment"];
     assert_eq!(environment["metadata_source"], "explicit");
     assert_eq!(
@@ -125,8 +129,12 @@ fn metadata_is_read_without_executing_project_or_changing_import_paths() {
     );
     assert!(!dir.path().join("executed").exists());
     assert!(
-        run(&dir, &["doctor", "--site-packages", "missing"], 2)
-            .contains("Cannot read --site-packages")
+        run(
+            &dir,
+            &["check", "--explain-coverage", "--site-packages", "missing"],
+            2
+        )
+        .contains("Cannot read --site-packages")
     );
 }
 
@@ -137,7 +145,7 @@ fn advises_on_unresolved_imports_calls_and_unreviewed_versions() {
     fs::create_dir_all(&metadata).unwrap();
     fs::write(metadata.join("METADATA"), "Name: httpx\nVersion: 99.1\n").unwrap();
     let args = ["--site-packages", "site-packages"];
-    let report = doctor(&dir, &args, 0);
+    let report = explain(&dir, &args, 0);
     assert_eq!(
         report["coverage"]["library_overrides"]["httpx"]["status"],
         "unsupported"
@@ -150,7 +158,13 @@ fn advises_on_unresolved_imports_calls_and_unreviewed_versions() {
     assert!(report["advice"].to_string().contains("stub_paths"));
     let text = run(
         &dir,
-        &["doctor", "--strict", "--site-packages", "site-packages"],
+        &[
+            "check",
+            "--explain-coverage",
+            "--strict",
+            "--site-packages",
+            "site-packages",
+        ],
         1,
     );
     for expected in [
@@ -163,9 +177,9 @@ fn advises_on_unresolved_imports_calls_and_unreviewed_versions() {
         assert!(text.contains(expected), "{text}");
     }
     fs::write(dir.path().join("app.py"), "pass\n").unwrap();
-    doctor(&dir, &["--strict", "--site-packages", "site-packages"], 0);
+    explain(&dir, &["--strict", "--site-packages", "site-packages"], 0);
     fs::write(dir.path().join("app.py"), "def (\n").unwrap();
-    let broken = doctor(&dir, &args, 3);
+    let broken = explain(&dir, &args, 3);
     assert_eq!(broken["coverage"]["failed_files"], json!(["app.py"]));
 }
 
@@ -186,7 +200,7 @@ fn automatic_selection_uses_the_resolver_environment_and_rechecks_installs() {
     )
     .unwrap();
     fs::write(metadata.join("METADATA"), "Name: httpx\nVersion: 0.28.1\n").unwrap();
-    let report = doctor(&dir, &["--cache"], 0);
+    let report = explain(&dir, &["--cache"], 0);
     let env = &report["environment"];
     assert_eq!(env["site_packages"], json!([site]));
     assert_eq!(env["site_packages"], env["metadata_directories"]);
@@ -195,10 +209,103 @@ fn automatic_selection_uses_the_resolver_environment_and_rechecks_installs() {
         "matched"
     );
     fs::write(metadata.join("METADATA"), "Name: httpx\nVersion: 0.28.2\n").unwrap();
-    let broken = doctor(&dir, &["--cache", "--strict"], 0);
+    let broken = explain(&dir, &["--cache", "--strict"], 0);
     assert_eq!(
         broken["coverage"]["library_overrides"]["httpx"]["status"],
         "invalid_metadata"
     );
     assert!(broken["warnings"].to_string().contains("--site-packages"));
+}
+
+#[test]
+fn check_owns_coverage_and_the_old_command_still_works() {
+    let dir = project("import missing_dependency\n");
+    assert!(!run(&dir, &["--help"], 0).contains("doctor"));
+    assert!(run(&dir, &["check", "--help"], 0).contains("--explain-coverage"));
+    for format in ["text", "json"] {
+        assert_eq!(
+            run(&dir, &["doctor", "--output", format], 0),
+            run(
+                &dir,
+                &["check", "--explain-coverage", "--output", format],
+                0
+            )
+        );
+    }
+    run(
+        &dir,
+        &["check", "--explain-coverage", "--output", "sarif"],
+        2,
+    );
+    run(
+        &dir,
+        &[
+            "check",
+            "--explain-coverage",
+            "--write-baseline",
+            "debt.json",
+        ],
+        2,
+    );
+    assert!(!dir.path().join("debt.json").exists());
+}
+
+#[test]
+fn advice_is_targeted_and_does_not_change_findings_or_machine_output() {
+    let dir = project("import missing_dependency\nimport time\nasync def go(): time.sleep(1)\n");
+    let text = run(&dir, &["check", "--output", "text"], 1);
+    assert!(text.contains("STRATO001"), "{text}");
+    assert!(text.contains("install missing dependencies"), "{text}");
+    assert!(text.contains("strato check --explain-coverage"));
+    assert!(!text.contains("failed files"));
+    for args in [
+        &["check", "--output", "text", "--quiet"][..],
+        &["check", "--output", "json"],
+        &["check", "--output", "sarif"],
+    ] {
+        let output = run(&dir, args, 1);
+        assert!(output.contains("STRATO001"));
+        assert!(!output.contains("Improve coverage"));
+        assert!(!output.contains("--explain-coverage"));
+        if !args.contains(&"--quiet") {
+            let data: Value = serde_json::from_str(&output).unwrap();
+            assert!(data.get("advice").is_none());
+        }
+    }
+}
+
+#[test]
+fn advise_on_failed_files_and_omitted_definitions_even_without_findings() {
+    let dir = project("from helpers import wait\nasync def go(): wait()\n");
+    fs::write(dir.path().join("helpers.py"), "def wait(): pass\n").unwrap();
+    let text = run(
+        &dir,
+        &["check", "app.py", "--selected-only", "--output", "text"],
+        0,
+    );
+    assert!(
+        text.contains("Include the omitted local definitions"),
+        "{text}"
+    );
+    fs::write(dir.path().join("broken.py"), "def (\n").unwrap();
+    let text = run(&dir, &["check", "--output", "text"], 0);
+    assert!(text.contains("Review the failed files"), "{text}");
+    assert!(!text.contains("omitted local definitions"));
+}
+
+#[test]
+fn small_unresolved_counts_only_trigger_advice_when_the_gate_fails() {
+    let dir = project("pass\n");
+    let check = ["check", "--output", "text"];
+    assert!(!run(&dir, &check, 0).contains("Improve coverage"));
+    for n in [1, 9, 10] {
+        let source = format!("async def go(fn):\n{}", "    fn()\n".repeat(n));
+        fs::write(dir.path().join("app.py"), source).unwrap();
+        let text = run(&dir, &check, 0);
+        assert!(text.contains(&format!("{n} unresolved call")), "{text}");
+        assert_eq!(text.contains("Improve coverage"), n == 10, "{text}");
+        let strict = run(&dir, &["check", "--strict", "--output", "text"], 1);
+        assert!(strict.contains("Check type annotations"), "{strict}");
+        assert!(strict.contains("app.py:2:5"), "{strict}");
+    }
 }

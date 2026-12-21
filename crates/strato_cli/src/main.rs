@@ -1,8 +1,8 @@
 //! Strato command-line entry point.
 
 mod args;
+mod coverage;
 mod diff;
-mod doctor;
 mod output;
 mod runtime;
 mod starvation;
@@ -46,7 +46,7 @@ fn run(cli: Cli) -> i32 {
             output,
             fail_on_unmatched,
         } => runtime::report(file, check, output, fail_on_unmatched),
-        Command::Doctor { project, output } => doctor::run(project, output),
+        Command::Doctor { project, output } => coverage::run(project, output),
         Command::Diff {
             base,
             head,
@@ -74,6 +74,7 @@ fn run(cli: Cli) -> i32 {
         Command::Check {
             project,
             output,
+            explain_coverage,
             intervention_strategy,
             severity,
             write_baseline,
@@ -84,6 +85,9 @@ fn run(cli: Cli) -> i32 {
             quiet,
             verbose,
         } => {
+            if explain_coverage {
+                return coverage::explain(project, output);
+            }
             let (paths, common) = project.into_analysis();
             let options = AnalysisOptions {
                 intervention_strategy: intervention_strategy.map(Into::into),
@@ -95,27 +99,35 @@ fn run(cli: Cli) -> i32 {
                 group_by_site: !all_paths,
                 ..common
             };
-            if verbose > 0 && !quiet {
-                for path in &paths {
-                    eprintln!("Analyzing {}", path.display());
-                }
-            }
-            match strato_core::analyze_paths_with_options(&paths, &options) {
-                Ok(analysis) => {
-                    if !quiet {
-                        print_progress(&analysis, verbose);
-                    }
-                    write_output(analysis.exit_code, |out| match analysis.output_format {
-                        OutputFormat::Text => {
-                            output::text::render(out, &analysis, quiet, details || all_paths)
-                        }
-                        OutputFormat::Json => output::json::render(out, &analysis),
-                        OutputFormat::Sarif => output::sarif::render(out, &analysis),
-                    })
-                }
-                Err(error) => handle_error(error),
-            }
+            run_check(&paths, &options, quiet, verbose, details || all_paths)
         }
+    }
+}
+
+fn run_check(
+    paths: &[std::path::PathBuf],
+    options: &AnalysisOptions,
+    quiet: bool,
+    verbose: u8,
+    details: bool,
+) -> i32 {
+    if verbose > 0 && !quiet {
+        for path in paths {
+            eprintln!("Analyzing {}", path.display());
+        }
+    }
+    match strato_core::analyze_paths_with_options(paths, options) {
+        Ok(analysis) => {
+            if !quiet {
+                print_progress(&analysis, verbose);
+            }
+            write_output(analysis.exit_code, |out| match analysis.output_format {
+                OutputFormat::Text => output::text::render(out, &analysis, quiet, details),
+                OutputFormat::Json => output::json::render(out, &analysis),
+                OutputFormat::Sarif => output::sarif::render(out, &analysis),
+            })
+        }
+        Err(error) => handle_error(error),
     }
 }
 

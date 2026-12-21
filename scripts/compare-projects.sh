@@ -29,5 +29,5 @@ scan_project "$SCAN_PATH" "$reports/head.json"
 strato diff "${args[@]}" "$reports/base.json" "$reports/head.json"
 if [[ "$STRICT" == true ]]; then
   cd -- "$SCAN_PATH" || exit 2
-  strato doctor . --no-cache --strict
+  strato check . --explain-coverage --no-cache --strict
 fi

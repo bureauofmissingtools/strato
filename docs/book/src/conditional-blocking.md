@@ -57,7 +57,7 @@ Run `strato check .`. Expect exit 1 for `take()` and `flush()`. The `unless` tab
 
 ## Installed libraries
 
-Use the project's Python environment. Run `strato doctor .` to inspect the resolver paths. Strato follows resolved calls into installed Python files and matching stubs without importing packages. Installed async definitions never become independent entry points. The primary location stays in project code. Inspect the chain for the library call and the JSON fields `coverage.dependency_files` and `coverage.skipped` for what was loaded or skipped.
+Use the project's Python environment. Run `strato check . --explain-coverage` to inspect the resolver paths. Strato follows resolved calls into installed Python files and matching stubs without importing packages. Installed async definitions never become independent entry points. The primary location stays in project code. Inspect the chain for the library call and the JSON fields `coverage.dependency_files` and `coverage.skipped` for what was loaded or skipped.
 
 The analysis stops at modeled external APIs, including names explicitly removed from the catalog. Selected project bodies still get analyzed. Strato limits extra source to 48 files and 2 MiB per scan. Dynamic imports, native code and ambiguous definitions can leave gaps. Supplying `--site-packages` for [catalog version selection](./library-overrides.md#how-selection-works) does not change import resolution.
 

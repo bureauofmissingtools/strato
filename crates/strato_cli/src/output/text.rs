@@ -64,9 +64,12 @@ pub(crate) fn render(
     if report.warnings.len() > warning_limit {
         writeln!(
             out,
-            "{}. Use --details or strato doctor for coverage.",
+            "{}. Use --details to see all warnings.",
             count(report.warnings.len() - warning_limit, "more warning")
         )?;
+    }
+    if !quiet {
+        crate::coverage::render_advice(out, coverage)?;
     }
     if !quiet && (!report.diagnostics.is_empty() || !report.warnings.is_empty()) {
         write!(out, "{}", count(coverage.findings, "finding"))?;

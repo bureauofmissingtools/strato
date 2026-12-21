@@ -24,7 +24,7 @@ Change only the signature to `async def log_status(obj: RemoteObject):` and run 
 
 ## Investigate a missing finding
 
-Run [`strato doctor .`](./supporting-systems.md#doctor-options) in the same environment and with the same selection as the check. Verify the project root, target Python version, package roots and installed dependencies. Add `--output json` to compare `coverage.selected_files` with `analyzed_files`. Look at `failed_files`, `skipped`, `stub_files` and `omitted_local_files` before interpreting counts. [Selection rules](./appendix-d-configuration-schema.md#source-selection-and-python-version) explain why a helper may be missing.
+Run [`strato check . --explain-coverage`](./supporting-systems.md#inspect-coverage) in the same environment and with the same selection as the check. Verify the project root, target Python version, package roots and installed dependencies. Add `--output json` to compare `coverage.selected_files` with `analyzed_files`. Look at `failed_files`, `skipped`, `stub_files` and `omitted_local_files` before interpreting counts. [Selection rules](./appendix-d-configuration-schema.md#source-selection-and-python-version) explain why a helper may be missing.
 
 For otherwise clean inputs under the default policy, these are separate situations.
 

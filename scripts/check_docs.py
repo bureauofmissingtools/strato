@@ -148,6 +148,10 @@ def check_comparison_action(binary, project, base, head):
     source.write_text(base + "\ndef call(f): f()\n", encoding="utf-8")
     assert "unresolved_calls" in compare(0)
     assert "unresolved_calls" in compare(1, "true")
+    env["STRICT"] = "true"
+    assert "Coverage gate failed  unresolved_calls" in compare(1)
+    source.write_text(base, encoding="utf-8")
+    assert "1 finding" in compare(0)
     source.write_text(head, encoding="utf-8")
 
 
@@ -450,14 +454,16 @@ def check(binary, root):
         assert len(report(path, 1 - status)["diagnostics"]) == 1 - status
 
     gap = fixture(51)
-    (doctor,) = blocks("supporting-systems.md", "bash")
-    for status, line in zip((0, 1), doctor.splitlines(), strict=True):
+    (coverage_commands,) = blocks("supporting-systems.md", "bash")
+    for status, line in zip((0, 1), coverage_commands.splitlines(), strict=True):
         tool, command, path, *args = line.split()
-        assert (tool, command) == ("strato", "doctor")
+        assert (tool, command) == ("strato", "check")
         assert path == f"tests/fixtures/{gap.name}"
         result = run(binary, ROOT, status, *args, path=path, command=command)
         assert "does_not_exist" in result
-        if status:
+        if not status:
+            assert "install missing dependencies" in result and "--explain-coverage" in result
+        else:
             data = json.loads(result)
             assert data["exit_code"] == 1 and data["advice"]
             assert not data["coverage"]["unresolved_calls"]

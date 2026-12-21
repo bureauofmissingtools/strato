@@ -28,6 +28,12 @@ pub(crate) enum Command {
         /// Output format.
         #[arg(long, value_enum)]
         output: Option<OutputFormat>,
+        /// Show only coverage and environment details (text or JSON). Only coverage gates apply.
+        #[arg(long, conflicts_with_all = [
+            "intervention_strategy", "severity", "write_baseline", "fail_on",
+            "max_findings", "all_paths", "details", "quiet", "verbose",
+        ])]
+        explain_coverage: bool,
         /// Override intervention point strategy.
         #[arg(long, value_enum)]
         intervention_strategy: Option<InterventionStrategy>,
@@ -132,7 +138,8 @@ pub(crate) enum Command {
         #[arg(long, value_enum, default_value = "text")]
         output: ImpactFormat,
     },
-    /// Inspect the project environment and explain gaps in analysis.
+    /// Compatibility spelling for check --explain-coverage.
+    #[command(hide = true)]
     Doctor {
         #[command(flatten)]
         project: Project,

@@ -62,7 +62,7 @@ Strato groups new paths by the async function that calls synchronous code, the k
 - `groups` lists the boundary `owner`, distinct `entries`, `interventions`, `terminals`, operation `targets`, a representative `chain` and the number of `paths`. Grouping leaves the individual exposures and exit status intact.
 - `new_exposures` lists the entry, `chain`, intervention and terminal locations, fingerprints and target for each addition. `existing_terminal` is true when the base report already contained the blocking site.
 - `unchanged` counts matches. `no_longer_observed` lists missing paths with their original chains. Check why they disappeared before counting them as fixes.
-- `coverage_losses` flags missing sources or stubs, failed files, newly missing imports, omitted local definitions, extra unresolved calls and new warnings. A deliberately deleted file can appear here. Unresolved calls are compared by count per file, so one newly unresolved call can replace another undetected. Review unexpected changes with [`strato doctor`](./supporting-systems.md#doctor-options).
+- `coverage_losses` flags missing sources or stubs, failed files, newly missing imports, omitted local definitions, extra unresolved calls and new warnings. A deliberately deleted file can appear here. Unresolved calls are compared by count per file, so one newly unresolved call can replace another undetected. Review unexpected changes with [`strato check --explain-coverage`](./supporting-systems.md#inspect-coverage).
 - `gated_exposures` counts paths with `gated` set to true. A positive count or a coverage loss with `fail_on_coverage_loss` enabled gives `exit_code` 1. Otherwise it is 0.
 
 ### Review likely refactors and resolution changes
@@ -106,7 +106,7 @@ To gate new exposures, check out the base and proposed revisions side by side. W
     fail-on-coverage-loss: 'true'
 ```
 
-Use the two project roots as the paths. With `base-path`, the Action runs two uncached full scans, prints the comparison and returns its status in `exit-code`. This mode produces no SARIF. Expect exit 0 for unchanged exposures and coverage, 1 for a new exposure or a coverage loss with the option above, and 2 for incompatible reports. Set `only-new: 'true'` for the advisory policy above. Set `strict: 'true'` to also run `strato doctor . --strict` on the proposed revision if the comparison passes.
+Use the two project roots as the paths. With `base-path`, the Action runs two uncached full scans, prints the comparison and returns its status in `exit-code`. This mode produces no SARIF. Expect exit 0 for unchanged exposures and coverage, 1 for a new exposure or a coverage loss with the option above, and 2 for incompatible reports. Set `only-new: 'true'` for the advisory policy above. Set `strict: 'true'` to also run `strato check . --explain-coverage --strict` on the proposed revision if the comparison passes.
 
 ## Pre-commit
 

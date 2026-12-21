@@ -1,12 +1,12 @@
 # CLI and exit codes
 
-[Strato 0.2.0](https://github.com/bureauofmissingtools/strato/releases/tag/v0.2.0) includes ranked summaries, `--public-api`, `--details`, `doctor`, `diff`, `record` and `report`. This manual follows `main`. Use the [unstable build](./installation.md#unstable) for path confidence, grouping by shared helper, extended runtime recording, `--fail-on-unmatched`, `--only-new`, `--fail-on-coverage-loss`, `stress` and `starvation`.
+This manual follows `main`. Use the [unstable build](./installation.md#unstable) for automatic coverage advice and `check --explain-coverage`. On Strato 0.4.0, use `strato doctor .` for the same detailed coverage report.
 
 ## CLI interface
 
 Pass files or directories that belong to one project. File arguments with a project boundary pull in surrounding source for the call graph. The CLI reports chains touching selected files. See [source selection](./appendix-d-configuration-schema.md#source-selection-and-python-version) for directory and loose-file behavior.
 
-Use `strato check` to report blocking calls and enforce a finding budget. Use [`doctor`](#doctor-options) to investigate coverage, [`impact`](./impact.md) to compare fixes and [`diff`](./ci.md#compare-two-revisions) to catch new paths. To measure a trusted Python workload, see [`record` and `report`](./runtime.md).
+Use `strato check` to report blocking calls and enforce a finding budget. Use [`--explain-coverage`](#inspect-coverage) to investigate coverage, [`impact`](./impact.md) to compare fixes and [`diff`](./ci.md#compare-two-revisions) to catch new paths. To measure a trusted Python workload, see [`record` and `report`](./runtime.md).
 
 ## Check options
 
@@ -36,6 +36,7 @@ strato check [PATHS...] [OPTIONS]
 | `--first-party MODULES` | Restrict first-party analysis to comma-separated dotted module prefixes. |
 | `--site-packages DIR` | Supply [installed library metadata](./library-overrides.md#how-selection-works). Repeat to combine directories. |
 | `--python-version VER` | Target Python 3.7 through 3.15. Defaults to the lowest compatible minor in `project.requires-python`, falling back to 3.9. |
+| `--explain-coverage` | Show only the [coverage report](#inspect-coverage). Only coverage gates apply. |
 | `--details` | Print every grouped diagnostic and warning in text. |
 | `--all-paths` | Expand grouped findings to show each selected async entry path. |
 | `-q`, `--quiet` | Suppress progress, summaries and clean text output. Preserve diagnostics, warnings and machine-readable output. |
@@ -66,15 +67,17 @@ async def fast():
 
 `strato check .` follows the call from `fast`. Its argument rules out the blocking branch, so the check exits 0. Run `strato check . --public-api` and expect exit 1. Strato now also considers `send` on its own and reports the path to `time.sleep`.
 
-The function and any enclosing classes must have names without leading underscores. Functions nested inside other functions do not qualify. Public application functions already remain independent when their only callers are tests or examples. The option extends this behavior to callers in application code. It applies to `check`, `doctor` and `impact`. Use the same setting for both sides of a [comparison](./ci.md#compare-two-revisions).
+The function and any enclosing classes must have names without leading underscores. Functions nested inside other functions do not qualify. Public application functions already remain independent when their only callers are tests or examples. The option extends this behavior to callers in application code. It applies to `check` and `impact`. Use the same setting for both sides of a [comparison](./ci.md#compare-two-revisions).
 
-## Doctor options
+<a id="doctor-options"></a>
 
-```text
-strato doctor [PATHS...] [OPTIONS]
-```
+## Inspect coverage
 
-Run `strato doctor .` with the same project, environment and selection flags as `check`. Start with the project root, configuration file, Python target, source roots and counts of selected, analyzed and failed files. Then look for skipped files, missing imports and unresolved call locations. The advice at the end suggests what to check next.
+When a file fails analysis, a local definition is omitted or an import is missing, `strato check` suggests what to fix in its text output. For unresolved calls, it shows the count and adds advice with a sample location at 10 or more calls, or when the unresolved-call gate fails. These hints leave exit codes unchanged. Quiet mode, JSON and SARIF omit the extra text.
+
+Run `strato check . --explain-coverage` with the same project, environment and selection to inspect the scan even when there are no findings. Check the project root, configuration, Python target and source roots first. Then look for skipped files, missing imports and unresolved calls.
+
+This mode counts findings but only enforces coverage gates. Use it separately from finding policies, baseline creation and display options such as `--details`. Existing scripts can still use `strato doctor`.
 
 Compare **Import site-packages** with **Metadata** if Strato appears to use the wrong dependency version. `--site-packages DIR` selects installed version metadata for [library overrides](./library-overrides.md#how-selection-works). Import resolution still uses the Python environment. The catalog lists reviewed versions for the target even when Strato detected no installed version.
 
@@ -83,11 +86,11 @@ The default format is text. Use `--output json` for scan settings, `environment`
 For example, run these commands from the root of a Strato checkout.
 
 ```bash
-strato doctor tests/fixtures/a51_unresolved_import_precision
-strato doctor tests/fixtures/a51_unresolved_import_precision --strict --output json
+strato check tests/fixtures/a51_unresolved_import_precision
+strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage --strict --output json
 ```
 
-The first command exits 0 and shows the missing import from `does_not_exist`. The second exits 1 because `--strict` rejects the import warning, even though `coverage.unresolved_calls` is zero.
+The first command exits 0 and shows the missing import from `does_not_exist` and suggests checking the active environment, dependencies and import roots. The second exits 1 because `--strict` rejects the import warning, even though `coverage.unresolved_calls` is zero.
 
 ## Impact options
 
@@ -145,7 +148,7 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 | 2 | Invalid arguments, invalid configuration or fatal setup, I/O or reporting failure. |
 | 3 | No usable selected sources, including when all selected files fail to parse. |
 
-`impact` and `doctor` return 0 with findings when the coverage policy passes. Use `--strict` to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.
+`impact` and `check --explain-coverage` return 0 with findings when the coverage policy passes. Use `--strict` to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.
 
 `diff` exits 0 for coverage losses alone unless `--fail-on-coverage-loss` is set. Incompatible reports exit 2. `report` ignores durations for exit status. Incomplete inputs to `--fail-on-unmatched` exit 2. `record` and `stress` preserve a failing child command's status, which can fall outside this table. If the child succeeds but recording fails, both exit 2. Incomplete loop profiling, mismatched paired workloads or missing timer samples for a pair or budget also make `stress` exit 2.
 

@@ -10,18 +10,29 @@ use strato_core::{
     coverage::Coverage,
     overrides::{self, CatalogSummary, Status},
     reporter::ReportWarning,
-    types::{OutputFormat, StratoConfig},
+    types::StratoConfig,
 };
 
 use crate::{
-    args::{ImpactFormat, Project},
+    args::{ImpactFormat, OutputFormat, Project},
     output::text::count,
 };
 
+pub(crate) fn explain(project: Project, output: Option<OutputFormat>) -> i32 {
+    match output {
+        None | Some(OutputFormat::Text) => run(project, ImpactFormat::Text),
+        Some(OutputFormat::Json) => run(project, ImpactFormat::Json),
+        Some(OutputFormat::Sarif) => {
+            eprintln!("--explain-coverage supports --output text or json");
+            2
+        }
+    }
+}
+
 pub(crate) fn run(project: Project, output: ImpactFormat) -> i32 {
     let (paths, mut options) = project.into_analysis();
-    // Doctor does not render source excerpts.
-    options.output_format = Some(OutputFormat::Json);
+    // The coverage inventory needs no source excerpts.
+    options.output_format = Some(strato_core::types::OutputFormat::Json);
     let (config, analysis) = match strato_core::diagnose_paths(&paths, &options) {
         Ok(result) => result,
         Err(error) => return crate::handle_error(error),
@@ -34,6 +45,55 @@ pub(crate) fn run(project: Project, output: ImpactFormat) -> i32 {
             writeln!(out)
         }
     })
+}
+
+fn gap_advice(coverage: &Coverage, include_calls: bool) -> Vec<&'static str> {
+    let mut advice = Vec::new();
+    if !coverage.failed_files.is_empty() {
+        advice
+            .push("Review the failed files and check that --python-version matches your project.");
+    }
+    if !coverage.omitted_local_files.is_empty() {
+        advice.push("Include the omitted local definitions. Check --selected-only, --first-party, src_roots, exclude and .gitignore.");
+    }
+    if !coverage.unresolved_imports.is_empty() {
+        advice.push("Activate the project environment and install missing dependencies. For local imports, check src_roots and stub_paths in [tool.strato].");
+    }
+    if include_calls {
+        advice.push("Check type annotations and stubs at unresolved calls. Strato skips calls without a proven target.");
+    }
+    advice
+}
+
+/// Dynamic calls are common. Keep small counts in the summary unless they failed a gate.
+pub(crate) fn render_advice(out: &mut impl Write, coverage: &Coverage) -> io::Result<()> {
+    const CALL_ADVICE_THRESHOLD: usize = 10;
+    let include_calls = coverage.unresolved_calls >= CALL_ADVICE_THRESHOLD
+        || coverage.policy_failures.contains(&"unresolved_calls");
+    let advice = gap_advice(coverage, include_calls);
+    if advice.is_empty() {
+        return Ok(());
+    }
+    writeln!(out, "Improve coverage")?;
+    for suggestion in advice {
+        writeln!(out, "  - {suggestion}")?;
+    }
+    if include_calls
+        && let Some((file, site)) = coverage
+            .unresolved_sites
+            .iter()
+            .find_map(|(file, sites)| sites.first().map(|site| (file, site)))
+    {
+        writeln!(
+            out,
+            "    First unresolved call at {file}:{}:{}",
+            site.line, site.column
+        )?;
+    }
+    writeln!(
+        out,
+        "  Run strato check --explain-coverage with the same selection to inspect affected files."
+    )
 }
 
 #[derive(Serialize)]
@@ -102,18 +162,7 @@ impl<'a> Report<'a> {
         } else if !options.site_packages.is_empty() {
             advice.push("--site-packages selects version metadata only. Activate the matching Python environment for import resolution.");
         }
-        if !coverage.unresolved_imports.is_empty() {
-            advice.push("Install missing dependencies in the project environment. For local modules or stubs, check src_roots and stub_paths in [tool.strato].");
-        }
-        if coverage.unresolved_calls > 0 {
-            advice.push("Check type annotations and stubs at the unresolved calls. Strato skips calls without a proven target.");
-        }
-        if !coverage.omitted_local_files.is_empty() {
-            advice.push("Include the omitted local definitions. Check --selected-only, --first-party, src_roots, exclude and .gitignore.");
-        }
-        if !coverage.failed_files.is_empty() {
-            advice.push("Review the file warnings and verify the syntax against --python-version before rerunning.");
-        }
+        advice.extend(gap_advice(coverage, coverage.unresolved_calls > 0));
         if coverage.findings > 0 {
             advice
                 .push("Run strato check with the same selection to inspect blocking call chains.");

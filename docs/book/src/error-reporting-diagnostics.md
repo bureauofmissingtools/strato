@@ -19,7 +19,7 @@ Within a priority group, Strato prefers stronger path evidence, then explicit wa
 
 Both levels count toward the finding budget. For example, a route can call a cached helper on every request and open a file only once. Measure cold and warm requests separately before moving work to a thread.
 
-For a trusted workload, [measure the event loop](./runtime.md) to see which supported operations ran. Use [doctor](./supporting-systems.md#doctor-options) to investigate missing inputs.
+For a trusted workload, [measure the event loop](./runtime.md) to see which supported operations ran. Use [`check --explain-coverage`](./supporting-systems.md#inspect-coverage) to investigate missing inputs.
 
 ## Error codes
 
