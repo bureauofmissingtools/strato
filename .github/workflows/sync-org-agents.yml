@@ -1,0 +1,15 @@
+name: Sync organization agent instructions
+
+on:
+  schedule:
+    - cron: '21 */6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency: sync-org-agents
+
+jobs:
+  sync:
+    permissions:
+      contents: write
+    uses: bureauofmissingtools/.github/.github/workflows/sync-org-agents.yml@c0670f331ecbb6aa4dd6ef37c59d396d405b6958
