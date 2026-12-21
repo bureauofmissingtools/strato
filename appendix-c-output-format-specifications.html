@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-34677a82.js";
+            window.path_to_searchindex_js = "searchindex-3870537f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3d0c383d.js"></script>
@@ -180,7 +180,7 @@
                     <main>
                         <h1 id="json-and-sarif"><a class="header" href="#json-and-sarif">JSON and SARIF</a></h1>
 <p>Use <code>strato check . --output json</code> or <code>strato check . --output sarif</code>. Read stdout separately from progress and errors on stderr. Use the process exit status even when the report is empty.</p>
-<p>For the separate <code>strato impact . --output json</code> report, see <a href="#impact-json">Impact JSON</a>.</p>
+<p>For the separate <code>strato check . --impact --output json</code> report, see <a href="#impact-json">Impact JSON</a>.</p>
 <h2 id="when-is-there-a-report"><a class="header" href="#when-is-there-a-report">When is there a report?</a></h2>
 <div class="table-wrapper">
 <table>
@@ -471,7 +471,7 @@
 <p><code>fingerprint</code> identifies the async intervention paired with a terminal call. <code>terminal_fingerprint</code> identifies the blocker independently of the caller. Both use SHA-256 over project-relative source identity, enclosing callable, expression, occurrence and target. Moving a call down the file preserves its identity. Editing the expression, changing its file or renaming the enclosing function can change the hash. Identical repeated expressions use an occurrence number. Use a separate baseline for each project.</p>
 <p><code>coverage.findings</code> counts unsuppressed paths before grouping. Review <code>policy_failures</code> to distinguish findings, analysis warnings, unresolved calls and unusable input. Each skipped subtree appears once. Unknown external calls without a matching rule may resolve successfully and still contribute no blocking edge.</p>
 <h2 id="impact-json"><a class="header" href="#impact-json">Impact JSON</a></h2>
-<p>Run <code>strato impact . --output json</code> to get the full <a href="./impact.html">migration ranking</a>. The top-level object contains <code>version</code> (currently <code>"1.0"</code>), <code>summary</code>, <code>helpers</code>, <code>plan</code>, <code>warnings</code>, <code>coverage</code> and <code>exit_code</code>. The <a href="#warnings-and-coverage">coverage fields</a> describe the original scan.</p>
+<p>Run <code>strato check . --impact --output json</code> to get the full <a href="./impact.html">migration ranking</a>. The top-level object contains <code>version</code> (currently <code>"1.0"</code>), <code>summary</code>, <code>helpers</code>, <code>plan</code>, <code>warnings</code>, <code>coverage</code> and <code>exit_code</code>. The <a href="#warnings-and-coverage">coverage fields</a> describe the original scan.</p>
 <ul>
 <li><code>summary</code> counts async <code>entries</code> with findings, expanded <code>findings</code>, distinct <code>terminal_sites</code>, <code>findings_without_helper</code> and <code>module_findings</code> involving module initialization.</li>
 <li>Each <code>helpers</code> row identifies a synchronous helper by <code>name</code> and <code>location</code> (<code>FILE:LINE</code>, or <code>FILE:LINE:COLUMN</code> for definitions sharing a line). It reports <code>affected</code> and <code>cleared</code> entries, <code>removed</code> and <code>remaining</code> findings, and the count <code>via_module</code> of original findings through the helper that involved module initialization.</li>

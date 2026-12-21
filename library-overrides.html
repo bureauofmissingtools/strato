@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-34677a82.js";
+            window.path_to_searchindex_js = "searchindex-3870537f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3d0c383d.js"></script>
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="library-overrides"><a class="header" href="#library-overrides">Library overrides</a></h1>
-<p>Strato ships a <a href="https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_core/library-overrides">catalog of library rules</a> in each binary. For example, aiohttp 3.14.5 opens files synchronously in <code>CookieJar.save</code> and <code>CookieJar.load</code>. HTTPX 0.28.1 reads a file when constructing <code>NetRCAuth</code>. Strato follows these calls through helpers in both <code>check</code> and <code>impact</code>.</p>
+<p>Strato ships a <a href="https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_core/library-overrides">catalog of library rules</a> in each binary. For example, aiohttp 3.14.5 opens files synchronously in <code>CookieJar.save</code> and <code>CookieJar.load</code>. HTTPX 0.28.1 reads a file when constructing <code>NetRCAuth</code>. Strato follows these calls through helpers in both ordinary checks and <code>check --impact</code>.</p>
 <h2 id="inspect-a-release"><a class="header" href="#inspect-a-release">Inspect a release</a></h2>
 <p>Run these commands from any directory. They query the installed Strato binary and print JSON without scanning a project.</p>
 <pre><code class="language-bash">strato overrides

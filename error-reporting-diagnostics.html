@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-34677a82.js";
+            window.path_to_searchindex_js = "searchindex-3870537f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3d0c383d.js"></script>
@@ -183,7 +183,8 @@
 <h2 id="choose-what-to-review"><a class="header" href="#choose-what-to-review">Choose what to review</a></h2>
 <p>Strato 0.2.0 and later start a text report with a table. <strong>Paths</strong> count unsuppressed findings. <strong>Sites</strong> count distinct terminal file, line and column positions. A shared helper can appear in both the test and application rows and count once in the total. A thousand test callers can still lead to one fix.</p>
 <p>The shortlist shows up to three candidates with one example each. Version 0.2.0 groups operations by function and category. The <a href="./installation.html#unstable">development build</a> groups work behind the first synchronous helper shared by all callers of a leaf function. When callers take different routes, it uses the leaf itself. Direct calls in async functions stay separate by category. When application or library paths exist, only candidates reachable from those entries make the shortlist. Otherwise Strato shows examples and tests. Use <code>--details</code> for all groups and <code>--all-paths</code> for all reported paths. Both preserve the same exit status.</p>
-<p>On the development build, registered routes, message handlers, workers and background tasks rank first. Other application entries follow, then connection setup. Cached work, initialization and shutdown rank lower even when called by a busy route. Framework labels come from recognized imports and registrations. Method names can suggest lifecycle roles.</p>
+<p>When there are multiple candidates, the default text view on the development build <a href="./impact.html">projects the impact of offloading each helper</a>. It prefers helpers that clear more async entries, then affect more entries, then remove more findings. If application callers exist, test and example callers do not contribute to the projections. Helpers that clear at least one entry move to the front. Direct calls have no helper to simulate and keep their priority among the remaining candidates. Use <code>--impact</code> to inspect the separate planning report.</p>
+<p>For ties and the ordinary JSON summary, registered routes, message handlers, workers and background tasks rank first. Other application entries follow, then connection setup. Cached work, initialization and shutdown rank lower even when called by a busy route. Framework labels come from recognized imports and registrations. Method names can suggest lifecycle roles.</p>
 <p>Within a priority group, Strato prefers stronger path evidence, then explicit waits, database, network and process calls over file operations. Repetition, shorter chains, application path counts and site counts break ties. Rank and path counts cannot establish traffic or elapsed time.</p>
 <h3 id="check-path-confidence"><a class="header" href="#check-path-confidence">Check path confidence</a></h3>
 <ul>
@@ -223,7 +224,7 @@ main.py:12:20: error STRATO003: Async function 'handler' accesses blocking prope
 <p>Here the property read lives in a sync helper. To waive just the caller, <a href="./suppressions.html#choose-the-line">use the boundary on line 16</a>. A waiver on the highlighted line 12 has no effect.</p>
 <h2 id="blocking-reason-path-selection"><a class="header" href="#blocking-reason-path-selection">Blocking reason path selection</a></h2>
 <p>Strato keeps a shortest explanation for each async intervention and terminal call, breaking ties in stable graph order. Calling the same helper twice on different lines creates two interventions. Different blockers in one getter remain distinct. Inline callback chains retain the forwarder and its invocation site.</p>
-<p>The CLI groups results sharing code, primary location, terminal site, root cause, execution context and confidence. The summary counts findings before grouping. <code>--all-paths</code> expands those findings, without enumerating longer detours through cycles. <a href="./suppressions.html#how-many-findings-count">See a two-caller example</a>. Use <a href="./impact.html"><code>strato impact</code></a> to check whether another route would still reach a blocker after a fix.</p>
+<p>The CLI groups results sharing code, primary location, terminal site, root cause, execution context and confidence. The summary counts findings before grouping. <code>--all-paths</code> expands those findings, without enumerating longer detours through cycles. <a href="./suppressions.html#how-many-findings-count">See a two-caller example</a>. Use <a href="./impact.html"><code>strato check --impact</code></a> to check whether another route would still reach a blocker after a fix.</p>
 <p>Diagnostics sort by primary file, line, column and code, then chain, message and related locations. Warnings sort by file and message. Use <a href="./appendix-c-output-format-specifications.html">structured output</a> for automation.</p>
 
                     </main>
