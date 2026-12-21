@@ -115,7 +115,7 @@ Ordinary text checks [estimate the impact of competing helper fixes](./impact.md
 strato diff [BASE|BASE...HEAD] [--staged] [--fail-on-coverage-loss] [--output text|json|github]
 ```
 
-Run from the project root. Compare local edits with HEAD, pass `--staged` for index changes only, or name a target branch to include committed work since the merge base. Use `BASE...HEAD` for committed changes alone. `--staged` and a revision are mutually exclusive. Use `--output github` for annotations and a job summary. See [Git comparisons](./ci.md#compare-two-revisions) and [the reusable workflow](./ci.md#github-actions).
+Run from the project root. Compare local edits with HEAD, pass `--staged` for index changes only, or name a target branch to include committed work since the merge base. Use `BASE...HEAD` for committed changes alone. `--staged` and a revision are mutually exclusive. Use `--output github` for annotations and a job summary. See [Git comparisons](./ci.md#compare-two-revisions) and [the GitHub Action](./ci.md#github-actions).
 
 ## Record and report options
 

@@ -13,23 +13,36 @@ permissions:
   contents: read
 jobs:
   strato:
-    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@main
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: bureauofmissingtools/strato@v1
 ```
 
-The [reusable workflow](https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/diff.yml) checks out the pull request head with full history. It compares the common ancestor of the event's base and head commits with the head commit. It annotates the changed calls and writes a job summary with an exact local reproduction command. It uses read-only repository permissions and runs no project code or dependency installation. It builds a pinned Strato executable on a cache miss, so cold jobs take longer. Pin the workflow to a reviewed commit SHA for a stable rollout.
+The [Strato Action](https://github.com/bureauofmissingtools/strato/blob/v1/action.yml) compares the pull request head with its common ancestor with the target branch. It marks new blocking calls inline and writes a job summary with a local reproduction command. Existing blocking paths can stay.
 
-To try it without blocking merges, add `with` under the calling job. Set `path` to a service root in a monorepo. Both inputs are optional.
+Use the step in any `pull_request` job on GitHub-hosted Ubuntu. It fetches both commits and their history into a temporary repository using the job's read-only token. It leaves your checkout alone and runs no project code or dependency installation. On a cache miss it builds a pinned Strato CLI and saves it before running the comparison.
+
+Use `@v1` for compatible Action updates, `@v1.0.0` for a fixed version or a reviewed commit SHA for an immutable pin. Action versions are independent of the Python package version.
+
+To try it without blocking merges, set `advisory` on the step. Set `path` to a service directory to check a single project. Both inputs are optional.
 
 ```yaml
-jobs:
-  strato:
-    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@main
+steps:
+  - uses: bureauofmissingtools/strato@v1
     with:
       path: services/catalog
       advisory: true
 ```
 
-Advisory mode shows warnings and allows exit 1. An invalid path, missing commit or failed comparison still fails the job. Use a separate job for each independently configured service. For projects that need installed libraries or stubs, run the CLI in your own prepared environment.
+Advisory mode turns findings into warnings and accepts exit 1. Invalid paths, missing commits and analysis failures still fail the job. Give the step an `id` to read its original CLI status through the `exit-code` output. Use separate jobs for independently configured services. If analysis requires installed libraries or stubs, run the CLI in your own prepared environment.
+
+To delegate the entire job, use the [reusable workflow](https://github.com/bureauofmissingtools/strato/blob/v1/.github/workflows/diff.yml) with the same optional inputs and permissions.
+
+```yaml
+jobs:
+  strato:
+    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@v1
+```
 
 ### Compare pull request checkouts
 
@@ -43,7 +56,7 @@ Exit **0** permits the change, **1** rejects a regression or configured coverage
 
 ### Upload a full scan
 
-For SARIF, the [composite Action](https://github.com/bureauofmissingtools/strato/blob/main/action.yml) runs a separate full `check` with the installed Strato binary. It accepts `path` and `strict`, uses `--all-paths` and returns `exit-code` and `sarif`. The [scan job](https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/ci.yml) demonstrates uploading a full report after a policy rejection.
+For SARIF, the [full-scan Action](https://github.com/bureauofmissingtools/strato/blob/v1/.github/actions/check/action.yml) (`bureauofmissingtools/strato/.github/actions/check@v1`) runs a separate full `check` with the installed Strato binary. It accepts `path` and `strict`, uses `--all-paths` and returns `exit-code` and `sarif`. The [scan job](https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/ci.yml) demonstrates uploading a full report after a policy rejection.
 
 ## Compare two revisions
 

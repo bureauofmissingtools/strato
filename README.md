@@ -48,7 +48,7 @@ To see how often supported calls run, [record a trusted asyncio workload](https:
 
 The [unstable build](https://missingtools.dev/strato/installation.html#unstable) compares Git snapshots directly. Run `strato diff` for local edits, `strato diff --staged` for the next commit or `strato diff origin/main` for the whole branch including your edits. Use `strato diff origin/main...HEAD` to compare committed changes only.
 
-Save this as `.github/workflows/strato.yml`. The [reusable workflow](https://missingtools.dev/strato/ci.html#github-actions) annotates new blocking paths and ignores existing debt. Pin a reviewed SHA in place of `main` for a stable rollout.
+Save this as `.github/workflows/strato.yml`. The [GitHub Action](https://missingtools.dev/strato/ci.html#github-actions) marks new blocking calls inline and writes a job summary. No checkout or installation step is needed. Use `@v1` for compatible updates or `@v1.0.0` for the first fixed version.
 
 ```yaml
 name: Strato
@@ -57,7 +57,9 @@ permissions:
   contents: read
 jobs:
   strato:
-    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@main
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: bureauofmissingtools/strato@v1
 ```
 
 ## Documentation
