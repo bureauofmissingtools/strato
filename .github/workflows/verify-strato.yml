@@ -5,7 +5,13 @@ on:
 permissions:
   contents: read
 jobs:
-  reusable:
-    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@95aeca20d9d1b8adaa8b050cdafbb9f10d1febde
-    with:
-      path: services/catalog
+  enforce:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: bureauofmissingtools/strato@5c04cb73072a527df91d538117b10ec9ca3e6d63
+        id: scan
+        with:
+          path: services/catalog
+      - name: Verify raw policy rejection
+        if: always()
+        run: test "${{ steps.scan.outputs.exit-code }}" = 1
