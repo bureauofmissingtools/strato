@@ -66,6 +66,8 @@ pub enum ConfigSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct AnalysisOptions {
+    /// Compare unsuppressed paths with their call expressions.
+    pub comparison: bool,
     /// Treat public async APIs as independent roots.
     pub public_api: bool,
     /// Disable expansion to the surrounding project.
@@ -111,6 +113,7 @@ impl AnalysisOptions {
     #[must_use]
     pub const fn defaults() -> Self {
         Self {
+            comparison: false,
             selected_only: false,
             public_api: false,
             no_gitignore: false,
@@ -262,6 +265,7 @@ fn check(
         options.group_by_site,
         limited.then_some(&coverage.selected_files),
         if filtering { Some(&mut keep) } else { None },
+        options.comparison,
     );
     let excerpts = source_excerpts(config, &report, input.source_text_by_path);
     if !options.group_by_site && config.output_format == types::OutputFormat::Json {
@@ -424,7 +428,11 @@ fn with_analysis<T>(
         },
         filter,
     ) = prepare_project(paths, options, |manifest, parsed, warnings| {
-        policy::Filter::new(manifest, parsed, options, warnings)
+        if options.comparison {
+            Ok(policy::Filter::default())
+        } else {
+            policy::Filter::new(manifest, parsed, options, warnings)
+        }
     })?;
     let propagation = propagator::propagate_for_project(
         &mut graph,

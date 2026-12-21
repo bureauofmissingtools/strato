@@ -114,6 +114,9 @@ pub struct Diagnostic {
     pub related_locations: Vec<RelatedLocation>,
     /// Async-entry to blocking-root chain.
     pub chain: Vec<ReportChainLink>,
+    /// Call expressions along the path, retained only for revision attribution.
+    #[serde(skip)]
+    pub call_sites: Vec<ReportLocation>,
     /// Remediation help text.
     pub help: String,
     /// Intervention strategy used for primary-location selection.
@@ -177,7 +180,7 @@ impl From<InterventionStrategy> for ReportInterventionStrategy {
 }
 
 /// 1-indexed JSON source location.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct ReportLocation {
     /// Project-relative `/`-normalized file path.
     pub file: String,
@@ -242,7 +245,7 @@ pub enum WarningKind {
 }
 
 /// A recoverable analysis warning.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct ReportWarning {
     /// Stable category, separate from the human message.
     pub kind: WarningKind,
@@ -279,7 +282,7 @@ pub struct ReportInput<'a> {
 /// Convert propagated blocking facts into deterministic output-facing diagnostics.
 #[must_use]
 pub fn build_report(input: ReportInput<'_>) -> Report {
-    build_report_with_options(input, false, None, None)
+    build_report_with_options(input, false, None, None, false)
 }
 
 fn first_sync(chain: &[ChainLink]) -> Option<&str> {
@@ -296,8 +299,10 @@ pub(crate) fn build_report_with_options(
     group: bool,
     selection: Option<&BTreeSet<String>>,
     mut filter: Option<&mut dyn FnMut(&Diagnostic) -> bool>,
+    collect_calls: bool,
 ) -> Report {
-    let context = ReportContext::new(&input);
+    let mut context = ReportContext::new(&input);
+    context.collect_calls = collect_calls;
     let selected = context.selection(&input, selection);
     let mut diagnostics = Vec::new();
     let mut groups = BTreeMap::new();
@@ -403,6 +408,7 @@ pub(crate) fn sorted_warnings(items: &[AnalysisWarning], root: &Utf8Path) -> Vec
 }
 
 pub(crate) struct ReportContext {
+    collect_calls: bool,
     execution: ContextIndex,
     occurrences: BTreeMap<(SourceLocation, NodeId), usize>,
     definitions: BTreeMap<String, DefinitionLocation>,
@@ -495,6 +501,7 @@ impl ReportContext {
         }
         let occurrences = site_occurrences(input, &definitions);
         Self {
+            collect_calls: false,
             execution: ContextIndex::new(input.project_root, input.syntax_by_path),
             occurrences,
             dependencies: input
@@ -673,6 +680,15 @@ pub(crate) fn diagnostic_for_reason(
         primary_location,
         related_locations,
         chain: diagnostic_chain,
+        call_sites: if context.collect_calls {
+            chain
+                .iter()
+                .filter(|link| link.is_first_party)
+                .filter_map(location)
+                .collect()
+        } else {
+            Vec::new()
+        },
         help,
         intervention_strategy: input.intervention_strategy.into(),
     })

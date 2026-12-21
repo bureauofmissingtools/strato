@@ -48,12 +48,11 @@ fn run(cli: Cli) -> i32 {
         } => runtime::report(file, check, output, fail_on_unmatched),
         Command::Doctor { project, output } => coverage::run(project, output),
         Command::Diff {
-            base,
-            head,
+            revision,
+            staged,
             output,
             fail_on_coverage_loss,
-            only_new,
-        } => diff::run(&base, &head, output, fail_on_coverage_loss, only_new),
+        } => diff::run(revision.as_deref(), staged, output, fail_on_coverage_loss),
         Command::Overrides {
             distribution,
             profile,

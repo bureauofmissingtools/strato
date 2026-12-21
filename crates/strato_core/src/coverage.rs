@@ -10,7 +10,7 @@ use crate::{
 use serde::Serialize;
 
 /// A one-based Unicode source position.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Position {
     /// Source line.
     pub line: usize,

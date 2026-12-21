@@ -266,6 +266,7 @@ fn config_from_table(
             "exclude",
             "respect_gitignore",
             "baseline",
+            "diff",
             "fail_on",
             "fail_on_warning",
             "fail_on_unresolved",
@@ -363,6 +364,16 @@ fn parse_policy(strato: &toml::Table, config: &mut StratoConfig) -> Result<(), D
             *setting = value.as_bool().ok_or_else(|| DiscoverError::Config {
                 message: format!("{field} must be a boolean"),
             })?;
+        }
+    }
+    if let Some(diff) = strato.get("diff") {
+        let diff = required_table(diff, "tool.strato.diff")?;
+        reject_unknown_keys(diff, "tool.strato.diff", &["fail_on_coverage_loss"])?;
+        if let Some(value) = diff.get("fail_on_coverage_loss") {
+            config.diff_fail_on_coverage_loss =
+                value.as_bool().ok_or_else(|| DiscoverError::Config {
+                    message: "diff.fail_on_coverage_loss must be a boolean".into(),
+                })?;
         }
     }
     if let Some(baseline) = strato.get("baseline") {

@@ -165,21 +165,23 @@ pub(crate) enum Command {
         #[arg(long, value_enum, default_value = "text")]
         output: ImpactFormat,
     },
-    /// Compare two full, unsuppressed check reports produced with --all-paths --output json.
+    /// Find new blocking paths in Git changes, ignoring existing debt.
+    #[command(
+        after_help = "Examples:\n  strato diff                  All local edits since HEAD\n  strato diff --staged         Only staged edits\n  strato diff origin/main      Branch changes plus local edits\n  strato diff origin/main...HEAD  Committed branch changes only"
+    )]
     Diff {
-        /// Earlier JSON report.
-        base: PathBuf,
-        /// Current JSON report.
-        head: PathBuf,
-        /// Exit 1 for a coverage loss even if no new exposure was observed.
+        /// Compare edits since HEAD, since a branch's merge base, or between commits.
+        #[arg(value_name = "BASE|BASE...HEAD", conflicts_with = "staged")]
+        revision: Option<String>,
+        /// Compare HEAD to the index only.
+        #[arg(long)]
+        staged: bool,
+        /// Also fail if analysis loses coverage.
         #[arg(long)]
         fail_on_coverage_loss: bool,
-        /// Gate new exposures while keeping likely refactors and resolution changes advisory.
-        #[arg(long)]
-        only_new: bool,
         /// Comparison format.
         #[arg(long, value_enum, default_value = "text")]
-        output: ImpactFormat,
+        output: DiffFormat,
     },
     /// Print the bundled library catalog or check an installed version (JSON).
     Overrides {
@@ -284,6 +286,13 @@ impl Project {
 pub(crate) enum ImpactFormat {
     Text,
     Json,
+}
+
+#[derive(Copy, Clone, Debug, ValueEnum)]
+pub(crate) enum DiffFormat {
+    Text,
+    Json,
+    Github,
 }
 
 /// Supported diagnostic output formats.

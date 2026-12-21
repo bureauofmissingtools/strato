@@ -60,6 +60,8 @@ pub struct StratoConfig {
     pub fail_on_warning: bool,
     /// Return an unsuccessful status if a call could not be resolved.
     pub fail_on_unresolved: bool,
+    /// Reject coverage losses when comparing Git revisions.
+    pub diff_fail_on_coverage_loss: bool,
     /// Number of qualifying findings tolerated before failing.
     pub max_findings: usize,
     /// Additional third-party stub paths.
@@ -102,6 +104,7 @@ impl StratoConfig {
             respect_gitignore: true,
             baseline: None,
             fail_on: DiagnosticSeverity::Error,
+            diff_fail_on_coverage_loss: false,
             fail_on_warning: false,
             fail_on_unresolved: false,
             max_findings: 0,

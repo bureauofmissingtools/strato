@@ -1,217 +1,130 @@
-//! Compare expanded check reports. An intervention fingerprint is shared by
-//! all async callers that reach the same async boundary and terminal.
+//! Compare full Git snapshots before applying any check suppressions.
+mod git;
+mod github;
+
+use crate::{args::DiffFormat, output::text::count};
+use git::{Changes, Snapshots};
+use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     io::{self, Write},
-    num::NonZeroUsize,
     path::Path,
 };
+use strato_core::{
+    AnalysisOptions, ConfigSource, ScanMetadata,
+    coverage::{CallOrigin as Origin, Coverage, Position},
+    reporter::{ReportChainLink as Link, ReportLocation as Location, ReportWarning, WarningKind},
+    types::OutputFormat,
+};
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use strato_core::{STRATO_VERSION, ScanMetadata, reporter::REPORT_VERSION};
-
-use crate::{args::ImpactFormat, output::text::count};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub(crate) fn run(
-    base: &Path,
-    head: &Path,
-    format: ImpactFormat,
-    fail_on_coverage_loss: bool,
-    only_new: bool,
+    revision: Option<&str>,
+    staged: bool,
+    format: DiffFormat,
+    fail_on_loss: bool,
 ) -> i32 {
-    let (base, head) = match read(base).and_then(|a| read(head).map(|b| (a, b))) {
-        Ok(pair) => pair,
-        Err(error) => {
-            eprintln!("strato diff: {error}");
-            eprintln!(
-                "Generate both reports with 'strato check . --all-paths --output json' without suppressions."
-            );
-            return 2;
+    execute(revision, staged, format, fail_on_loss).unwrap_or_else(|error| {
+        for line in error.to_string().lines() {
+            eprintln!("strato diff: {line}");
         }
-    };
-    if let Err(error) = base.compatible(&head) {
-        eprintln!(
-            "strato diff: incompatible reports ({error}). Rerun both scans with matching settings."
-        );
-        return 2;
-    }
-    let diff = compare(&base, &head, fail_on_coverage_loss, only_new);
-    crate::write_output(diff.exit_code, |out| match format {
-        ImpactFormat::Json => {
-            serde_json::to_writer_pretty(&mut *out, &diff)?;
-            writeln!(out)
-        }
-        ImpactFormat::Text => diff.render(out),
+        2
     })
 }
 
-fn read(path: &Path) -> Result<Check, String> {
-    let invalid = |message: &str| format!("{}: {message}", path.display());
-    let bytes = fs::read(path).map_err(|e| invalid(&e.to_string()))?;
-    let check: Check = serde_json::from_slice(&bytes).map_err(|e| invalid(&e.to_string()))?;
-    check.validate().map_err(invalid)?;
-    Ok(check)
+fn execute(
+    revision: Option<&str>,
+    staged: bool,
+    format: DiffFormat,
+    fail_on_loss: bool,
+) -> Result<i32> {
+    let snapshots = Snapshots::new(revision, staged)?;
+    let base = scan(&snapshots.base).map_err(|e| format!("base: {e}"))?;
+    let head = scan(&snapshots.head).map_err(|e| format!("head: {e}"))?;
+    base.compatible(&head)
+        .map_err(|e| format!("incompatible snapshots ({e}). Use matching analysis settings."))?;
+    let diff = compare(
+        &base,
+        &head,
+        fail_on_loss || head.fail_on_loss || base.fail_on_loss,
+        &snapshots,
+    )?;
+    Ok(crate::write_output(diff.exit_code, |out| match format {
+        DiffFormat::Json => {
+            serde_json::to_writer_pretty(&mut *out, &diff)?;
+            writeln!(out)
+        }
+        DiffFormat::Text => diff.render(out),
+        DiffFormat::Github => github::render(&diff, out),
+    }))
 }
 
-// Deserialize only the analysis fields we compare. Presentation (severity,
-// strategy, primary location, help text) is independent of exposure identity.
-#[derive(Deserialize)]
+// Keep only comparison evidence when dropping each run's analysis.
 struct Check {
-    version: String,
     scan: ScanMetadata,
-    diagnostics: Vec<Diagnostic>,
     coverage: Coverage,
-    warnings: Vec<Warning>,
-    exit_code: i32,
+    warnings: Vec<ReportWarning>,
+    diagnostics: Vec<Diagnostic>,
+    fail_on_loss: bool,
 }
 
-#[derive(Deserialize)]
-struct Coverage {
-    python_version: String,
-    source_roots: Vec<String>,
-    #[serde(default)]
-    property_dispatch: Vec<Value>,
-    #[serde(default)]
-    library_overrides: BTreeMap<String, Value>,
-    source_files: usize,
-    selected_files: BTreeSet<String>,
-    analyzed_files: BTreeSet<String>,
-    failed_files: BTreeSet<String>,
-    stub_files: BTreeSet<String>,
-    unresolved_calls: usize,
-    unresolved_sites: BTreeMap<String, Vec<Position>>,
-    #[serde(default)]
-    call_origins: BTreeMap<String, Vec<Origin>>,
-    unresolved_imports: BTreeMap<String, BTreeSet<String>>,
-    omitted_local_files: BTreeMap<String, BTreeSet<String>>,
-    warning_count: usize,
-    waived: usize,
-    baselined: usize,
-    findings: usize,
-    policy_failures: Vec<String>,
-}
-
-#[derive(Deserialize, Eq, PartialEq, Ord, PartialOrd)]
-struct Position {
-    line: NonZeroUsize,
-    column: NonZeroUsize,
-}
-
-#[derive(Deserialize)]
-struct Origin {
-    #[serde(flatten)]
-    position: Position,
-    callee: Option<String>,
-    expression: Option<String>,
-}
-
-#[derive(Deserialize, Eq, PartialEq, Ord, PartialOrd)]
-struct Warning {
-    file: Option<String>,
-    kind: String,
-    message: String,
-}
-
-#[derive(Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
-struct Location {
-    file: String,
-    line: NonZeroUsize,
-    column: NonZeroUsize,
-}
-
-#[derive(Deserialize)]
 struct Diagnostic {
     fingerprint: String,
     terminal_fingerprint: String,
     intervention_location: Location,
     terminal_location: Location,
     chain: Vec<Link>,
-    additional_paths: Option<NonZeroUsize>,
+    call_sites: Vec<Location>,
+    help: String,
+    code: &'static str,
 }
 
-#[derive(Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
-struct Link {
-    function: String,
-    file: Option<String>,
-    line: Option<NonZeroUsize>,
-    is_async: bool,
-    is_first_party: bool,
-}
-
-fn valid_fingerprint(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+fn scan(root: &Path) -> Result<Check> {
+    let config = root.join("pyproject.toml");
+    let options = AnalysisOptions {
+        comparison: true,
+        cache_enabled: Some(false),
+        output_format: Some(OutputFormat::Json),
+        config: if config.exists() {
+            git::validate_config(&config)?;
+            ConfigSource::Path(config)
+        } else {
+            ConfigSource::BuiltInDefaults
+        },
+        ..AnalysisOptions::defaults()
+    };
+    let (settings, run) = strato_core::diagnose_paths(&[root], &options)?;
+    if !run.scan.full_project || run.coverage.analyzed_files.is_empty() {
+        return Err("no usable analysis. Run from a project root with Python sources.".into());
+    }
+    let mut diagnostics = Vec::new();
+    for d in run.report.diagnostics {
+        if d.chain.len() < 2 || d.chain[0].file.is_none() || d.chain[0].line.is_none() {
+            return Err("incomplete diagnostic chain".into());
+        }
+        diagnostics.push(Diagnostic {
+            fingerprint: d.fingerprint,
+            terminal_fingerprint: d.terminal_fingerprint,
+            intervention_location: d.intervention_location,
+            terminal_location: d.terminal_location,
+            chain: d.chain,
+            call_sites: d.call_sites,
+            help: d.help,
+            code: d.code.as_str(),
+        });
+    }
+    Ok(Check {
+        scan: run.scan,
+        coverage: run.coverage,
+        warnings: run.report.warnings,
+        diagnostics,
+        fail_on_loss: settings.diff_fail_on_coverage_loss,
+    })
 }
 
 impl Check {
-    fn validate(&self) -> Result<(), &'static str> {
-        let c = &self.coverage;
-        if self.version != REPORT_VERSION || self.scan.strato_version != STRATO_VERSION {
-            return Err("unsupported check schema or Strato version");
-        }
-        if !self.scan.all_paths
-            || self
-                .diagnostics
-                .iter()
-                .any(|d| d.additional_paths.is_some())
-        {
-            return Err("grouped report requires --all-paths");
-        }
-        if !self.scan.full_project || c.selected_files.len() != c.source_files {
-            return Err("requires a full project scan");
-        }
-        if self.scan.baseline || c.waived != 0 || c.baselined != 0 {
-            return Err("baseline or inline waivers can hide exposures");
-        }
-        if !matches!(self.exit_code, 0 | 1) || c.analyzed_files.is_empty() {
-            return Err("no usable analysis");
-        }
-        if self.exit_code != i32::from(!c.policy_failures.is_empty())
-            || c.policy_failures.iter().any(|s| {
-                !matches!(
-                    s.as_str(),
-                    "findings" | "analysis_warnings" | "unresolved_calls"
-                )
-            })
-            || !valid_fingerprint(&self.scan.config_fingerprint)
-            || c.python_version.is_empty()
-            || c.source_roots.is_empty()
-            || !c.analyzed_files.is_disjoint(&c.failed_files)
-            || !c
-                .analyzed_files
-                .union(&c.failed_files)
-                .eq(c.selected_files.iter())
-            || c.findings != self.diagnostics.len()
-            || c.warning_count != self.warnings.len()
-        {
-            return Err("inconsistent check report or coverage counts");
-        }
-        for d in &self.diagnostics {
-            let [entry, .., _] = d.chain.as_slice() else {
-                return Err("incomplete diagnostic chain");
-            };
-            let analyzed = |file: &String| c.analyzed_files.contains(file);
-            if !entry.is_first_party
-                || !entry.is_async
-                || entry.line.is_none()
-                || !entry.file.as_ref().is_some_and(analyzed)
-                || !analyzed(&d.intervention_location.file)
-                || !analyzed(&d.terminal_location.file)
-                || d.chain.iter().any(|link| link.function.is_empty())
-                || !valid_fingerprint(&d.fingerprint)
-                || !valid_fingerprint(&d.terminal_fingerprint)
-            {
-                return Err("invalid async entry, location or fingerprint");
-            }
-        }
-        Ok(())
-    }
-
-    fn compatible(&self, other: &Self) -> Result<(), &'static str> {
+    fn compatible(&self, other: &Self) -> std::result::Result<(), &'static str> {
         let (a, b) = (&self.coverage, &other.coverage);
         if a.python_version != b.python_version {
             return Err("Python target");
@@ -239,7 +152,12 @@ struct Diff<'a> {
     version: &'static str,
     new_exposures: Vec<Exposure<'a>>,
     groups: Vec<Group<'a>>,
-    only_new: bool,
+    base: &'a str,
+    head: &'a str,
+    project: &'a str,
+    reproduce: &'a str,
+    analyzed_files: usize,
+    regressions: usize,
     gated_exposures: usize,
     unchanged: usize,
     no_longer_observed: Vec<Exposure<'a>>,
@@ -283,10 +201,16 @@ struct Group<'a> {
     sample: &'a Location,
     #[serde(skip)]
     sample_terminal: &'a Location,
+    location: &'a Location,
+    changed_line: bool,
+    code: &'static str,
+    help: &'a str,
 }
 
 #[derive(Serialize)]
 struct Exposure<'a> {
+    #[serde(skip)]
+    diagnostic: &'a Diagnostic,
     entry: &'a Link,
     chain: &'a [Link],
     fingerprint: &'a str,
@@ -309,6 +233,7 @@ struct Exposure<'a> {
 impl<'a> From<&'a Diagnostic> for Exposure<'a> {
     fn from(d: &'a Diagnostic) -> Self {
         Self {
+            diagnostic: d,
             entry: &d.chain[0],
             chain: &d.chain,
             fingerprint: &d.fingerprint,
@@ -351,7 +276,7 @@ fn exposures(check: &Check) -> BTreeMap<Identity<'_>, Exposure<'_>> {
     rows
 }
 
-fn groups<'a>(rows: &[Exposure<'a>]) -> Vec<Group<'a>> {
+fn groups<'a>(rows: &[Exposure<'a>], changes: &mut Changes<'_>) -> Result<Vec<Group<'a>>> {
     let mut groups = BTreeMap::new();
     for row in rows {
         let change = row.change.expect("classified addition");
@@ -363,10 +288,23 @@ fn groups<'a>(rows: &[Exposure<'a>]) -> Vec<Group<'a>> {
             .windows(2)
             .find(|pair| pair[0].is_async && !pair[1].is_async)
             .map_or(row.entry, |pair| &pair[0]);
+        let mut location = row.intervention_location;
+        let mut changed_line = false;
+        for site in &row.diagnostic.call_sites {
+            if changes.contains(&site.file, site.line)? {
+                location = site;
+                changed_line = true;
+                break;
+            }
+        }
         let group = groups
             .entry((owner, change, attribution))
             .or_insert_with(|| Group {
                 owner,
+                location,
+                changed_line,
+                code: row.diagnostic.code,
+                help: &row.diagnostic.help,
                 change,
                 attribution,
                 paths: 0,
@@ -384,13 +322,21 @@ fn groups<'a>(rows: &[Exposure<'a>]) -> Vec<Group<'a>> {
         group.terminals.insert(row.terminal_location);
         group.targets.insert(row.target);
         group.paths += 1;
-        if (row.chain.len(), row.intervention_location) < (group.chain.len(), group.sample) {
+        if (!changed_line, row.chain.len(), row.intervention_location)
+            < (!group.changed_line, group.chain.len(), group.sample)
+        {
+            group.location = location;
+            group.changed_line = changed_line;
+            group.code = row.diagnostic.code;
+            group.help = &row.diagnostic.help;
             group.chain = row.chain;
             group.sample = row.intervention_location;
             group.sample_terminal = row.terminal_location;
         }
     }
-    groups.into_values().collect()
+    let mut result = groups.into_values().collect::<Vec<_>>();
+    result.sort_by_key(|group| !group.gated);
+    Ok(result)
 }
 
 // Use only direct, uniquely named async calls as evidence of improved
@@ -406,7 +352,6 @@ fn resolution_candidates(c: &Coverage) -> BTreeSet<(&str, &str)> {
             if origin.expression.is_none()
                 && unresolved.contains(&origin.position)
                 && let Some(key) = origin.callee.as_deref()
-                && valid_fingerprint(key)
             {
                 result.insert((file.as_str(), key));
             }
@@ -438,7 +383,6 @@ fn attribute<'a>(
     head: &'a Check,
     removed: &[Exposure<'a>],
     added: &mut [Exposure<'a>],
-    only_new: bool,
 ) -> usize {
     let unknown = resolution_candidates(&base.coverage);
     let keys = |row: &Exposure<'a>, coverage: &'a Coverage| {
@@ -446,7 +390,6 @@ fn attribute<'a>(
         let terminal = PairKey::Terminal(row.terminal_fingerprint);
         let expression = origin(coverage, row.terminal_location)
             .and_then(|o| o.expression.as_deref())
-            .filter(|hash| valid_fingerprint(hash))
             .map(|hash| PairKey::Expression(row.target, hash));
         [Some(terminal), expression]
             .into_iter()
@@ -491,7 +434,7 @@ fn attribute<'a>(
         {
             reason = Attribution::NewlyResolved;
         }
-        let fail = !only_new || reason == Attribution::NewExposure;
+        let fail = reason == Attribution::NewExposure;
         row.attribution = Some(reason);
         row.gated = Some(fail);
         gated += usize::from(fail);
@@ -503,8 +446,8 @@ fn compare<'a>(
     base: &'a Check,
     head: &'a Check,
     fail_on_coverage_loss: bool,
-    only_new: bool,
-) -> Diff<'a> {
+    snapshots: &'a Snapshots,
+) -> Result<Diff<'a>> {
     let mut previous = exposures(base);
     // Compare against all base paths, including those matched to another
     // caller earlier in this loop. One boundary can have many callers.
@@ -535,26 +478,26 @@ fn compare<'a>(
     }
     let coverage_losses = losses(base, head);
     let no_longer_observed = previous.into_values().collect::<Vec<_>>();
-    let gated_exposures = attribute(
-        base,
-        head,
-        &no_longer_observed,
-        &mut new_exposures,
-        only_new,
-    );
+    let gated_exposures = attribute(base, head, &no_longer_observed, &mut new_exposures);
     let fail = gated_exposures != 0 || (fail_on_coverage_loss && !coverage_losses.is_empty());
-    Diff {
-        version: "1.0",
+    let groups = groups(&new_exposures, &mut Changes::new(snapshots))?;
+    Ok(Diff {
+        version: "2.0",
+        base: &snapshots.from,
+        head: &snapshots.to,
+        project: &snapshots.prefix,
+        reproduce: &snapshots.replay,
+        analyzed_files: head.coverage.analyzed_files.len(),
+        regressions: groups.iter().filter(|g| g.gated).count(),
         unchanged: head.diagnostics.len() - new_exposures.len(),
         exit_code: i32::from(fail),
-        groups: groups(&new_exposures),
-        only_new,
+        groups,
         gated_exposures,
         new_exposures,
         no_longer_observed,
         coverage_losses,
         fail_on_coverage_loss,
-    }
+    })
 }
 
 #[derive(Serialize, Eq, PartialEq, Ord, PartialOrd)]
@@ -638,7 +581,9 @@ fn losses<'a>(base: &'a Check, head: &'a Check) -> Vec<Loss<'a>> {
     }
     let warnings = base.warnings.iter().collect::<BTreeSet<_>>();
     for w in &head.warnings {
-        if !matches!(w.kind.as_str(), "import" | "library_override") && !warnings.contains(w) {
+        if !matches!(w.kind, WarningKind::Import | WarningKind::LibraryOverride)
+            && !warnings.contains(w)
+        {
             add("warning", w.file.as_deref(), w.message.clone());
         }
     }
@@ -646,22 +591,37 @@ fn losses<'a>(base: &'a Check, head: &'a Check) -> Vec<Loss<'a>> {
     result
 }
 
+impl Attribution {
+    fn label(self) -> &'static str {
+        match self {
+            Attribution::NewExposure => "new exposure",
+            Attribution::BoundaryChanged => "same caller and blocking site, boundary changed",
+            Attribution::PossibleRefactor => "possible refactor, matching call expression",
+            Attribution::NewlyResolved => "newly resolved, same callee previously unresolved",
+        }
+    }
+}
+
 impl Diff<'_> {
     fn render(&self, out: &mut impl Write) -> io::Result<()> {
         writeln!(
             out,
-            "{}, {} unchanged, {} no longer observed",
-            count(self.new_exposures.len(), "new exposure"),
+            "Comparing {} → {}    {} analyzed",
+            &self.base[..10],
+            self.head
+                .get(..10)
+                .filter(|_| self.head.len() >= 40)
+                .unwrap_or(self.head),
+            count(self.analyzed_files, "file")
+        )?;
+        writeln!(
+            out,
+            "{}, {} advisory, {} unchanged, {} no longer observed",
+            count(self.regressions, "regression"),
+            self.groups.len() - self.regressions,
             self.unchanged,
             self.no_longer_observed.len()
         )?;
-        if self.only_new {
-            writeln!(
-                out,
-                "{} counted by --only-new",
-                count(self.gated_exposures, "exposure")
-            )?;
-        }
         for group in &self.groups {
             let entry = &group.chain[0];
             let site = group.sample;
@@ -674,21 +634,24 @@ impl Diff<'_> {
             let target = &group.chain.last().expect("validated chain").function;
             writeln!(
                 out,
-                "  + {}:{}  {} -> {} ({status} {}:{}:{})",
-                entry.file.as_deref().expect("validated entry"),
-                entry.line.expect("validated entry"),
+                "\n{}:{}:{}  {}  {} -> {} ({status} {}:{}:{})",
+                group.location.file,
+                group.location.line,
+                group.location.column,
+                group.code,
                 entry.function,
                 target,
                 terminal.file,
                 terminal.line,
                 terminal.column
             )?;
-            let cause = match group.attribution {
-                Attribution::NewExposure => "new exposure",
-                Attribution::BoundaryChanged => "same caller and blocking site, boundary changed",
-                Attribution::PossibleRefactor => "possible refactor, matching call expression",
-                Attribution::NewlyResolved => "newly resolved, same callee previously unresolved",
-            };
+            let cause = group.attribution.label();
+            if !group.changed_line {
+                writeln!(
+                    out,
+                    "    Showing the async boundary. No changed call on this path."
+                )?;
+            }
             writeln!(
                 out,
                 "    {} · {cause}{} · {}, {}, {}",
@@ -721,6 +684,7 @@ impl Diff<'_> {
                 "    Async boundary at {}:{}:{}",
                 site.file, site.line, site.column
             )?;
+            writeln!(out, "    {}", group.help)?;
         }
         if !self.coverage_losses.is_empty() {
             let status = if self.fail_on_coverage_loss {
