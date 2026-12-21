@@ -5,13 +5,27 @@ on:
 permissions:
   contents: read
 jobs:
-  enforce:
+  reusable:
+    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@673b01a96f38d6221294d25f44f8b5dec975295c
+    with:
+      path: services/catalog
+  advisory:
     runs-on: ubuntu-24.04
     steps:
-      - uses: bureauofmissingtools/strato@5c04cb73072a527df91d538117b10ec9ca3e6d63
+      - uses: bureauofmissingtools/strato@673b01a96f38d6221294d25f44f8b5dec975295c
         id: scan
         with:
-          path: services/catalog
-      - name: Verify raw policy rejection
-        if: always()
+          advisory: true
+      - name: Verify advisory status
         run: test "${{ steps.scan.outputs.exit-code }}" = 1
+  invalid-project:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: bureauofmissingtools/strato@673b01a96f38d6221294d25f44f8b5dec975295c
+        id: scan
+        with:
+          path: does-not-exist
+          advisory: true
+      - name: Verify analysis failure
+        if: always()
+        run: test "${{ steps.scan.outputs.exit-code }}" = 2
