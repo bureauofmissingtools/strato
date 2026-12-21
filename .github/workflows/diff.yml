@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 30
     steps:
       # A local action would load code from the caller's repository.
-      - uses: bureauofmissingtools/strato@5c04cb73072a527df91d538117b10ec9ca3e6d63
+      - uses: bureauofmissingtools/strato@9b467cfaf2ac603e23adfa2270d094edfe4b084a
         with:
           path: ${{ inputs.path }}
           advisory: ${{ inputs.advisory }}
