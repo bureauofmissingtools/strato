@@ -1,0 +1,11 @@
+name: Verify Strato on a pull request
+on:
+  pull_request:
+    branches: [codex/strato-action-fixture]
+permissions:
+  contents: read
+jobs:
+  reusable:
+    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@95aeca20d9d1b8adaa8b050cdafbb9f10d1febde
+    with:
+      path: services/catalog
