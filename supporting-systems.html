@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-93cecfa1.js";
+            window.path_to_searchindex_js = "searchindex-34677a82.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3d0c383d.js"></script>
@@ -179,10 +179,10 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="cli-and-exit-codes"><a class="header" href="#cli-and-exit-codes">CLI and exit codes</a></h1>
-<p><a href="https://github.com/bureauofmissingtools/strato/releases/tag/v0.2.0">Strato 0.2.0</a> includes ranked summaries, <code>--public-api</code>, <code>--details</code>, <code>doctor</code>, <code>diff</code>, <code>record</code> and <code>report</code>. This manual follows <code>main</code>. Use the <a href="./installation.html#unstable">unstable build</a> for path confidence, grouping by shared helper, extended runtime recording, <code>--fail-on-unmatched</code>, <code>--only-new</code>, <code>--fail-on-coverage-loss</code>, <code>stress</code> and <code>starvation</code>.</p>
+<p>This manual follows <code>main</code>. Use the <a href="./installation.html#unstable">unstable build</a> for automatic coverage advice and <code>check --explain-coverage</code>. On Strato 0.4.0, use <code>strato doctor .</code> for the same detailed coverage report.</p>
 <h2 id="cli-interface"><a class="header" href="#cli-interface">CLI interface</a></h2>
 <p>Pass files or directories that belong to one project. File arguments with a project boundary pull in surrounding source for the call graph. The CLI reports chains touching selected files. See <a href="./appendix-d-configuration-schema.html#source-selection-and-python-version">source selection</a> for directory and loose-file behavior.</p>
-<p>Use <code>strato check</code> to report blocking calls and enforce a finding budget. Use <a href="#doctor-options"><code>doctor</code></a> to investigate coverage, <a href="./impact.html"><code>impact</code></a> to compare fixes and <a href="./ci.html#compare-two-revisions"><code>diff</code></a> to catch new paths. To measure a trusted Python workload, see <a href="./runtime.html"><code>record</code> and <code>report</code></a>.</p>
+<p>Use <code>strato check</code> to report blocking calls and enforce a finding budget. Use <a href="#inspect-coverage"><code>--explain-coverage</code></a> to investigate coverage, <a href="./impact.html"><code>impact</code></a> to compare fixes and <a href="./ci.html#compare-two-revisions"><code>diff</code></a> to catch new paths. To measure a trusted Python workload, see <a href="./runtime.html"><code>record</code> and <code>report</code></a>.</p>
 <h2 id="check-options"><a class="header" href="#check-options">Check options</a></h2>
 <pre><code class="language-text">strato check [PATHS...] [OPTIONS]
 </code></pre>
@@ -212,6 +212,7 @@
 <tr><td><code>--first-party MODULES</code></td><td>Restrict first-party analysis to comma-separated dotted module prefixes.</td></tr>
 <tr><td><code>--site-packages DIR</code></td><td>Supply <a href="./library-overrides.html#how-selection-works">installed library metadata</a>. Repeat to combine directories.</td></tr>
 <tr><td><code>--python-version VER</code></td><td>Target Python 3.7 through 3.15. Defaults to the lowest compatible minor in <code>project.requires-python</code>, falling back to 3.9.</td></tr>
+<tr><td><code>--explain-coverage</code></td><td>Show only the <a href="#inspect-coverage">coverage report</a>. Only coverage gates apply.</td></tr>
 <tr><td><code>--details</code></td><td>Print every grouped diagnostic and warning in text.</td></tr>
 <tr><td><code>--all-paths</code></td><td>Expand grouped findings to show each selected async entry path.</td></tr>
 <tr><td><code>-q</code>, <code>--quiet</code></td><td>Suppress progress, summaries and clean text output. Preserve diagnostics, warnings and machine-readable output.</td></tr>
@@ -235,18 +236,19 @@ async def fast():
     await send(False)
 </code></pre>
 <p><code>strato check .</code> follows the call from <code>fast</code>. Its argument rules out the blocking branch, so the check exits 0. Run <code>strato check . --public-api</code> and expect exit 1. Strato now also considers <code>send</code> on its own and reports the path to <code>time.sleep</code>.</p>
-<p>The function and any enclosing classes must have names without leading underscores. Functions nested inside other functions do not qualify. Public application functions already remain independent when their only callers are tests or examples. The option extends this behavior to callers in application code. It applies to <code>check</code>, <code>doctor</code> and <code>impact</code>. Use the same setting for both sides of a <a href="./ci.html#compare-two-revisions">comparison</a>.</p>
-<h2 id="doctor-options"><a class="header" href="#doctor-options">Doctor options</a></h2>
-<pre><code class="language-text">strato doctor [PATHS...] [OPTIONS]
-</code></pre>
-<p>Run <code>strato doctor .</code> with the same project, environment and selection flags as <code>check</code>. Start with the project root, configuration file, Python target, source roots and counts of selected, analyzed and failed files. Then look for skipped files, missing imports and unresolved call locations. The advice at the end suggests what to check next.</p>
+<p>The function and any enclosing classes must have names without leading underscores. Functions nested inside other functions do not qualify. Public application functions already remain independent when their only callers are tests or examples. The option extends this behavior to callers in application code. It applies to <code>check</code> and <code>impact</code>. Use the same setting for both sides of a <a href="./ci.html#compare-two-revisions">comparison</a>.</p>
+<p><a id="doctor-options"></a></p>
+<h2 id="inspect-coverage"><a class="header" href="#inspect-coverage">Inspect coverage</a></h2>
+<p>When a file fails analysis, a local definition is omitted or an import is missing, <code>strato check</code> suggests what to fix in its text output. For unresolved calls, it shows the count and adds advice with a sample location at 10 or more calls, or when the unresolved-call gate fails. These hints leave exit codes unchanged. Quiet mode, JSON and SARIF omit the extra text.</p>
+<p>Run <code>strato check . --explain-coverage</code> with the same project, environment and selection to inspect the scan even when there are no findings. Check the project root, configuration, Python target and source roots first. Then look for skipped files, missing imports and unresolved calls.</p>
+<p>This mode counts findings but only enforces coverage gates. Use it separately from finding policies, baseline creation and display options such as <code>--details</code>. Existing scripts can still use <code>strato doctor</code>.</p>
 <p>Compare <strong>Import site-packages</strong> with <strong>Metadata</strong> if Strato appears to use the wrong dependency version. <code>--site-packages DIR</code> selects installed version metadata for <a href="./library-overrides.html#how-selection-works">library overrides</a>. Import resolution still uses the Python environment. The catalog lists reviewed versions for the target even when Strato detected no installed version.</p>
 <p>The default format is text. Use <code>--output json</code> for scan settings, <code>environment</code>, <code>catalog</code>, <a href="./appendix-c-output-format-specifications.html#warnings-and-coverage"><code>coverage</code></a>, <code>warnings</code>, <code>advice</code> and <code>exit_code</code>. Compare <code>environment.site_packages</code> with <code>environment.metadata_directories</code> and inspect <code>coverage.library_overrides</code> for detected versions. Review local paths before sharing the report.</p>
 <p>For example, run these commands from the root of a Strato checkout.</p>
-<pre><code class="language-bash">strato doctor tests/fixtures/a51_unresolved_import_precision
-strato doctor tests/fixtures/a51_unresolved_import_precision --strict --output json
+<pre><code class="language-bash">strato check tests/fixtures/a51_unresolved_import_precision
+strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage --strict --output json
 </code></pre>
-<p>The first command exits 0 and shows the missing import from <code>does_not_exist</code>. The second exits 1 because <code>--strict</code> rejects the import warning, even though <code>coverage.unresolved_calls</code> is zero.</p>
+<p>The first command exits 0 and shows the missing import from <code>does_not_exist</code> and suggests checking the active environment, dependencies and import roots. The second exits 1 because <code>--strict</code> rejects the import warning, even though <code>coverage.unresolved_calls</code> is zero.</p>
 <h2 id="impact-options"><a class="header" href="#impact-options">Impact options</a></h2>
 <pre><code class="language-text">strato impact [PATHS...] [OPTIONS]
 </code></pre>
@@ -294,7 +296,7 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 </tbody>
 </table>
 </div>
-<p><code>impact</code> and <code>doctor</code> return 0 with findings when the coverage policy passes. Use <code>--strict</code> to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.</p>
+<p><code>impact</code> and <code>check --explain-coverage</code> return 0 with findings when the coverage policy passes. Use <code>--strict</code> to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.</p>
 <p><code>diff</code> exits 0 for coverage losses alone unless <code>--fail-on-coverage-loss</code> is set. Incompatible reports exit 2. <code>report</code> ignores durations for exit status. Incomplete inputs to <code>--fail-on-unmatched</code> exit 2. <code>record</code> and <code>stress</code> preserve a failing child command’s status, which can fall outside this table. If the child succeeds but recording fails, both exit 2. Incomplete loop profiling, mismatched paired workloads or missing timer samples for a pair or budget also make <code>stress</code> exit 2.</p>
 <p>A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use <code>strato check -v</code> to inspect analysis coverage, particularly after changing import paths.</p>
 <p>See <a href="./ci.html">policy and baselines</a>, <a href="./appendix-c-output-format-specifications.html">machine-readable reports</a> and <a href="./validation.html#performance-targets">performance targets</a>.</p>

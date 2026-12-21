@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-93cecfa1.js";
+            window.path_to_searchindex_js = "searchindex-34677a82.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3d0c383d.js"></script>
@@ -228,7 +228,7 @@ strato diff base.json head.json
 <li><code>groups</code> lists the boundary <code>owner</code>, distinct <code>entries</code>, <code>interventions</code>, <code>terminals</code>, operation <code>targets</code>, a representative <code>chain</code> and the number of <code>paths</code>. Grouping leaves the individual exposures and exit status intact.</li>
 <li><code>new_exposures</code> lists the entry, <code>chain</code>, intervention and terminal locations, fingerprints and target for each addition. <code>existing_terminal</code> is true when the base report already contained the blocking site.</li>
 <li><code>unchanged</code> counts matches. <code>no_longer_observed</code> lists missing paths with their original chains. Check why they disappeared before counting them as fixes.</li>
-<li><code>coverage_losses</code> flags missing sources or stubs, failed files, newly missing imports, omitted local definitions, extra unresolved calls and new warnings. A deliberately deleted file can appear here. Unresolved calls are compared by count per file, so one newly unresolved call can replace another undetected. Review unexpected changes with <a href="./supporting-systems.html#doctor-options"><code>strato doctor</code></a>.</li>
+<li><code>coverage_losses</code> flags missing sources or stubs, failed files, newly missing imports, omitted local definitions, extra unresolved calls and new warnings. A deliberately deleted file can appear here. Unresolved calls are compared by count per file, so one newly unresolved call can replace another undetected. Review unexpected changes with <a href="./supporting-systems.html#inspect-coverage"><code>strato check --explain-coverage</code></a>.</li>
 <li><code>gated_exposures</code> counts paths with <code>gated</code> set to true. A positive count or a coverage loss with <code>fail_on_coverage_loss</code> enabled gives <code>exit_code</code> 1. Otherwise it is 0.</li>
 </ul>
 <h3 id="review-likely-refactors-and-resolution-changes"><a class="header" href="#review-likely-refactors-and-resolution-changes">Review likely refactors and resolution changes</a></h3>
@@ -267,7 +267,7 @@ strato diff base.json head.json
     path: proposed
     fail-on-coverage-loss: 'true'
 </code></pre>
-<p>Use the two project roots as the paths. With <code>base-path</code>, the Action runs two uncached full scans, prints the comparison and returns its status in <code>exit-code</code>. This mode produces no SARIF. Expect exit 0 for unchanged exposures and coverage, 1 for a new exposure or a coverage loss with the option above, and 2 for incompatible reports. Set <code>only-new: 'true'</code> for the advisory policy above. Set <code>strict: 'true'</code> to also run <code>strato doctor . --strict</code> on the proposed revision if the comparison passes.</p>
+<p>Use the two project roots as the paths. With <code>base-path</code>, the Action runs two uncached full scans, prints the comparison and returns its status in <code>exit-code</code>. This mode produces no SARIF. Expect exit 0 for unchanged exposures and coverage, 1 for a new exposure or a coverage loss with the option above, and 2 for incompatible reports. Set <code>only-new: 'true'</code> for the advisory policy above. Set <code>strict: 'true'</code> to also run <code>strato check . --explain-coverage --strict</code> on the proposed revision if the comparison passes.</p>
 <h2 id="pre-commit"><a class="header" href="#pre-commit">Pre-commit</a></h2>
 <p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/.pre-commit-hooks.yaml">hook</a> runs <code>strato check .</code> using the installed binary when Python, stub or TOML files trigger it. It checks the whole project so changes in a helper can affect callers elsewhere. Pin its revision with the CLI.</p>
 

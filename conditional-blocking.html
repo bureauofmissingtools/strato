@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-93cecfa1.js";
+            window.path_to_searchindex_js = "searchindex-34677a82.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3d0c383d.js"></script>
@@ -220,7 +220,7 @@ async def run():
 </code></pre>
 <p>Run <code>strato check .</code>. Expect exit 1 for <code>take()</code> and <code>flush()</code>. The <code>unless</code> table accepts a single named parameter and a Boolean, string or numeric literal. Strato needs a known match to exempt the operation. Omitting <code>unless</code> makes the rule unconditional. A matching exemption applies only to this rule. Other blocking paths in the implementation can still produce findings.</p>
 <h2 id="installed-libraries"><a class="header" href="#installed-libraries">Installed libraries</a></h2>
-<p>Use the project’s Python environment. Run <code>strato doctor .</code> to inspect the resolver paths. Strato follows resolved calls into installed Python files and matching stubs without importing packages. Installed async definitions never become independent entry points. The primary location stays in project code. Inspect the chain for the library call and the JSON fields <code>coverage.dependency_files</code> and <code>coverage.skipped</code> for what was loaded or skipped.</p>
+<p>Use the project’s Python environment. Run <code>strato check . --explain-coverage</code> to inspect the resolver paths. Strato follows resolved calls into installed Python files and matching stubs without importing packages. Installed async definitions never become independent entry points. The primary location stays in project code. Inspect the chain for the library call and the JSON fields <code>coverage.dependency_files</code> and <code>coverage.skipped</code> for what was loaded or skipped.</p>
 <p>The analysis stops at modeled external APIs, including names explicitly removed from the catalog. Selected project bodies still get analyzed. Strato limits extra source to 48 files and 2 MiB per scan. Dynamic imports, native code and ambiguous definitions can leave gaps. Supplying <code>--site-packages</code> for <a href="./library-overrides.html#how-selection-works">catalog version selection</a> does not change import resolution.</p>
 <h2 id="optional-library-metadata"><a class="header" href="#optional-library-metadata">Optional library metadata</a></h2>
 <p>For one operation, put a comment on the line immediately above the definition in a Python file or stub. Consumers need no Strato import. Save this as <code>main.py</code> and run <code>strato check .</code>. Expect exit 1 and a STRATO001 finding with the reason.</p>

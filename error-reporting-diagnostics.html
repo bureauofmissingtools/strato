@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-93cecfa1.js";
+            window.path_to_searchindex_js = "searchindex-34677a82.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3d0c383d.js"></script>
@@ -191,7 +191,7 @@
 <li><strong>Conditional</strong> means a branch, iteration, cache hit or earlier import could prevent the operation. Check which inputs reach it and how often.</li>
 </ul>
 <p>Both levels count toward the finding budget. For example, a route can call a cached helper on every request and open a file only once. Measure cold and warm requests separately before moving work to a thread.</p>
-<p>For a trusted workload, <a href="./runtime.html">measure the event loop</a> to see which supported operations ran. Use <a href="./supporting-systems.html#doctor-options">doctor</a> to investigate missing inputs.</p>
+<p>For a trusted workload, <a href="./runtime.html">measure the event loop</a> to see which supported operations ran. Use <a href="./supporting-systems.html#inspect-coverage"><code>check --explain-coverage</code></a> to investigate missing inputs.</p>
 <h2 id="error-codes"><a class="header" href="#error-codes">Error codes</a></h2>
 <p><strong>STRATO001 · Direct call.</strong> An async function calls a blocking root directly. This includes a call to a function marked <code>@blocking</code>. An outer coroutine awaiting the async function does not turn the inner call into STRATO002.</p>
 <p><strong>STRATO002 · Transitive call.</strong> A synchronous helper connects the async boundary to the blocking operation. <a href="./problem-statement-motivation.html#pass-the-function-to-the-worker">Move the helper to a worker</a> or make the entire path asynchronous.</p>
