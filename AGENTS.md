@@ -29,9 +29,7 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 # Strato Agent Notes
 
 ## Linear roadmap
-- Automatically keep the [Strato initiative](https://linear.app/penukonda/initiative/strato-49c612127b53) in the Penukonda Linear workspace (team `PEN`) current as work is planned, started, or completed.
-- Search for matching projects and issues first. Update existing records or create missing ones under the initiative. Track explorations separately from delivery commitments.
-- Keep issue and project statuses, blockers, and milestones aligned with progress. When work is complete, record the outcome, completion date, and relevant commit, PR, or experiment links. If Linear is unavailable, report what remains to sync.
+- Track planned, active and completed work under the [Strato initiative](https://linear.app/penukonda/initiative/strato-49c612127b53) in the Penukonda Linear workspace (team `PEN`). Create missing projects and issues there.
 
 ## Acceptance Fixtures
 - Production-style fixture cases live in `tests/fixtures/a01_*` through `a55_*` (A27 and A28 are covered by A38 and A39). Fixtures can include multiple modules, stubs, configuration and `expected.json`.
@@ -59,7 +57,7 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 
 ## Infrastructure
 
-- Manage all site infrastructure through OpenTofu in `infra/`. Never deploy with Wrangler or change production through the dashboard. No manual deployments of any kind.
+- Keep site infrastructure definitions in `infra/`.
 - The domain repository `bureauofmissingtools/missingtools.dev` owns the production infrastructure, state and routing. Keep deployment credentials out of this public repository.
-- Release only through production GitHub Actions workflows on main. Never run a production plan or apply locally. Verify the workflow’s plan guard, clean follow-up plan and live checks before reporting deployment success.
+- Release the site only from `main` through the production workflow. Require the plan guard, a clean follow-up plan and passing live checks.
 - `Publish manual` publishes only tested files on `docs-static`. Never edit that branch by hand. The domain workflow picks up new builds automatically. Revert the source change on main to roll back.
