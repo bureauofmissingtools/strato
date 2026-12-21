@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-edeea343.js";
+            window.path_to_searchindex_js = "searchindex-d543bd5d.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-3d0c383d.js"></script>
+        <script src="toc-53897417.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="measure-an-asyncio-workload"><a class="header" href="#measure-an-asyncio-workload">Measure an asyncio workload</a></h1>
-<p>Use <code>strato check</code> to find paths that could block. Use <code>strato record</code> to see how often a supported operation ran on the event loop and how long it took. Then join those observations to the static paths with <code>strato report</code>.</p>
+<p>Use <code>strato check</code> to find paths that could block. Use <code>strato record</code> to see how often a supported operation ran on the event loop and how long it took. The <a href="./installation.html#unstable">unstable build</a> prints a summary after a successful run. Use <code>strato report</code> to review all sites or compare them with static paths.</p>
 <p><strong>Only record commands you trust.</strong> Recording executes the command with your permissions and environment. Choose a controlled workload and test data. The static check and the report reader do not run the application.</p>
 <h2 id="record-one-blocking-call"><a class="header" href="#record-one-blocking-call">Record one blocking call</a></h2>
 <p>Save this as <code>main.py</code> in an empty directory or work in <a href="https://github.com/bureauofmissingtools/strato/tree/main/examples/runtime"><code>examples/runtime</code></a> in a Strato checkout. Both runtime commands require <code>python3</code> or <code>python</code> on PATH. Use the default asyncio event loop. The second sleep yields to the loop so a delayed timer has a chance to fire.</p>
@@ -198,7 +198,9 @@ async def preview():
 
 asyncio.run(preview())
 </code></pre>
-<p>First capture the static paths from that directory.</p>
+<p>From that directory, run <code>strato record -- python main.py</code> for a quick measurement. Expect exit 0. The summary on stderr shows loop coverage, timer lag and up to three sites ranked by total elapsed time. Your program keeps stdout. Each run replaces the previous recording at the same path. Use <code>--output FILE</code> to keep separate runs.</p>
+<h2 id="compare-a-recording-with-static-paths"><a class="header" href="#compare-a-recording-with-static-paths">Compare a recording with static paths</a></h2>
+<p>Capture the static paths from the same directory.</p>
 <pre><code class="language-bash">strato check . --all-paths --output json &gt; check.json
 </code></pre>
 <p>Expect <strong>exit 1</strong>. The report contains the chain <code>preview → load → time.sleep</code>. Now run the program once and read the recording.</p>
@@ -208,7 +210,7 @@ strato report --check check.json
 <p>Expect <strong>exit 0</strong> from each command. Use <code>python3</code> if that is your interpreter’s name. The first command writes <code>strato-runtime.json</code>, replacing any previous recording at that path. The second should show one call to <code>time.sleep</code> on line 6, roughly 50 ms of elapsed time and one call at or above the default 10 ms threshold. Look for <code>preview</code> in the static callers column. Timing varies with system load and profiling overhead.</p>
 <p>On Python 3.9 or newer, replace <code>load()</code> inside <code>preview</code> with <code>await asyncio.to_thread(load)</code>. Recreate both reports. The check now exits 0 and the sleep runs in a worker, outside the probe. The request still waits for the result, but the loop can run other tasks during that wait.</p>
 <h2 id="interpret-a-recording"><a class="header" href="#interpret-a-recording">Interpret a recording</a></h2>
-<p>Run <code>strato report</code> alone to rank observed sites by total elapsed time. Use the <a href="./supporting-systems.html#record-and-report-options">recording options</a> to choose a different filename, project root or threshold. The threshold applies to <strong>individual calls</strong> and <strong>timer delays</strong>. Short calls still contribute to the count, total and maximum at each site.</p>
+<p>Run <code>strato report</code> alone to rank observed sites by total elapsed time. If an older recording contains injected delays, capture a fresh measurement with <code>strato record</code>. Use the <a href="./supporting-systems.html#record-and-report-options">recording options</a> to choose a different filename, project root or threshold. The threshold applies to <strong>individual calls</strong> and <strong>timer delays</strong>. Short calls still contribute to the count, total and maximum at each site.</p>
 <p>The timer measures how late an asyncio callback runs, scheduled at 10 ms intervals. A delayed callback can reflect blocking work, scheduling pressure or profiling overhead. Strato measures lag separately from call times. A short loop run can end before the first tick.</p>
 <p>For machine-readable results, use <code>strato report --check check.json --output json</code>. The report includes <code>loop_runs</code>, <code>profiled_runs</code>, <code>dropped_calls</code>, <code>threshold_ms</code>, <code>timer_lag</code> and <code>sites</code>. Each site records <code>calls</code>, <code>total_ms</code>, <code>max_ms</code>, <code>over_threshold</code>, possible <code>static_callers</code> and a <code>match</code> state.</p>
 <div class="table-wrapper">
@@ -264,7 +266,7 @@ strato report --check check.json
 <ul>
 <li><strong>Startup.</strong> Strato uses a temporary <code>sitecustomize</code> on <code>PYTHONPATH</code>. Run the Python interpreter directly without <code>-I</code>, <code>-E</code> or <code>-S</code>. The target environment does not need Strato installed. Let the program exit normally so it can save the recording.</li>
 <li><strong>Loops.</strong> The probe watches the thread running the standard <code>asyncio.BaseEventLoop.run_forever</code> method. It skips call profiling if another profiler is already active. Check the profiled run count before interpreting an empty report. Worker threads, child processes and alternative loop implementations can escape observation.</li>
-<li><strong>Operations.</strong> The probe covers selected implementations. Different drivers, patched methods, async clients, import machinery and native calls without profiler events can escape detection. An inherited method may use its defining class name, leaving the static site unmatched. <a href="./stress.html#what-receives-a-delay">Stress testing</a> has a separate, narrower set of operations.</li>
+<li><strong>Operations.</strong> The probe covers selected implementations. Different drivers, patched methods, async clients, import machinery and native calls without profiler events can escape detection. An inherited method may use its defining class name, leaving the static site unmatched.</li>
 <li><strong>Data.</strong> The recording contains project-relative locations, operation names and aggregate measurements. It omits arguments such as query text, URLs and file paths passed to operations, along with locals and source text. External or unknown paths have no file or line. After 4,096 distinct sites the probe counts calls at additional sites in <code>dropped_calls</code>.</li>
 </ul>
 <p>Repeat the measurement with representative inputs. A quiet run covers only the operations and paths exercised under those conditions.</p>
@@ -277,7 +279,7 @@ strato report --check check.json
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
-                            <a rel="next prefetch" href="stress.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                            <a rel="next prefetch" href="appendix-d-configuration-schema.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                             </a>
 
@@ -291,7 +293,7 @@ strato report --check check.json
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 
-                    <a rel="next prefetch" href="stress.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                    <a rel="next prefetch" href="appendix-d-configuration-schema.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                     </a>
             </nav>
