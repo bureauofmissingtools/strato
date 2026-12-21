@@ -158,6 +158,7 @@ def check_diff(binary, fixture):
 
     def job(expected, **overrides):
         output.write_text("")
+        summary.write_text("")
         result = subprocess.run(
             ["bash", script], cwd=project.parent,
             env=dict(env, **overrides), check=False, text=True, capture_output=True,
@@ -178,8 +179,12 @@ def check_diff(binary, fixture):
     job(2, PROJECT="nested/../../outside")
     job(2, PROJECT=".git/objects")
     job(2, PROJECT="/")
-    job(2, PROJECT="missing", STRATO_ADVISORY="true")
+    assert "Strato comparison failed" in job(2, PROJECT="missing", STRATO_ADVISORY="true")
+    assert "comparison failed" in summary.read_text() and "missing" in summary.read_text()
     assert output.read_text().strip() == "exit-code=2"
+    error = job(2, PROJECT="missing%0A\n::warning::injected")
+    assert "%250A" in error and "\n::warning" not in error
+    assert "\n::warning" not in summary.read_text()
     source.write_text(base + "\ndef call(f): f()\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-qm", "coverage change")
