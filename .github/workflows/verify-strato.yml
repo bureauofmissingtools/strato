@@ -6,13 +6,13 @@ permissions:
   contents: read
 jobs:
   reusable:
-    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@673b01a96f38d6221294d25f44f8b5dec975295c
+    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@15f48417907e9dca897be75d15e8553b1e36d54c
     with:
       path: services/catalog
   advisory:
     runs-on: ubuntu-24.04
     steps:
-      - uses: bureauofmissingtools/strato@673b01a96f38d6221294d25f44f8b5dec975295c
+      - uses: bureauofmissingtools/strato@15f48417907e9dca897be75d15e8553b1e36d54c
         id: scan
         with:
           advisory: true
@@ -21,7 +21,7 @@ jobs:
   invalid-project:
     runs-on: ubuntu-24.04
     steps:
-      - uses: bureauofmissingtools/strato@673b01a96f38d6221294d25f44f8b5dec975295c
+      - uses: bureauofmissingtools/strato@15f48417907e9dca897be75d15e8553b1e36d54c
         id: scan
         with:
           path: does-not-exist
