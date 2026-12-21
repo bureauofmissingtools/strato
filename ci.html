@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d543bd5d.js";
+            window.path_to_searchindex_js = "searchindex-26a96a5e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -188,25 +188,33 @@ permissions:
   contents: read
 jobs:
   strato:
-    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@main
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: bureauofmissingtools/strato@v1
 </code></pre>
-<p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/diff.yml">reusable workflow</a> checks out the pull request head with full history. It compares the common ancestor of the event’s base and head commits with the head commit. It annotates the changed calls and writes a job summary with an exact local reproduction command. It uses read-only repository permissions and runs no project code or dependency installation. It builds a pinned Strato executable on a cache miss, so cold jobs take longer. Pin the workflow to a reviewed commit SHA for a stable rollout.</p>
-<p>To try it without blocking merges, add <code>with</code> under the calling job. Set <code>path</code> to a service root in a monorepo. Both inputs are optional.</p>
-<pre><code class="language-yaml">jobs:
-  strato:
-    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@main
+<p>The <a href="https://github.com/bureauofmissingtools/strato/blob/v1/action.yml">Strato Action</a> compares the pull request head with its common ancestor with the target branch. It marks new blocking calls inline and writes a job summary with a local reproduction command. Existing blocking paths can stay.</p>
+<p>Use the step in any <code>pull_request</code> job on GitHub-hosted Ubuntu. It fetches both commits and their history into a temporary repository using the job’s read-only token. It leaves your checkout alone and runs no project code or dependency installation. On a cache miss it builds a pinned Strato CLI and saves it before running the comparison.</p>
+<p>Use <code>@v1</code> for compatible Action updates, <code>@v1.0.0</code> for a fixed version or a reviewed commit SHA for an immutable pin. Action versions are independent of the Python package version.</p>
+<p>To try it without blocking merges, set <code>advisory</code> on the step. Set <code>path</code> to a service directory to check a single project. Both inputs are optional.</p>
+<pre><code class="language-yaml">steps:
+  - uses: bureauofmissingtools/strato@v1
     with:
       path: services/catalog
       advisory: true
 </code></pre>
-<p>Advisory mode shows warnings and allows exit 1. An invalid path, missing commit or failed comparison still fails the job. Use a separate job for each independently configured service. For projects that need installed libraries or stubs, run the CLI in your own prepared environment.</p>
+<p>Advisory mode turns findings into warnings and accepts exit 1. Invalid paths, missing commits and analysis failures still fail the job. Give the step an <code>id</code> to read its original CLI status through the <code>exit-code</code> output. Use separate jobs for independently configured services. If analysis requires installed libraries or stubs, run the CLI in your own prepared environment.</p>
+<p>To delegate the entire job, use the <a href="https://github.com/bureauofmissingtools/strato/blob/v1/.github/workflows/diff.yml">reusable workflow</a> with the same optional inputs and permissions.</p>
+<pre><code class="language-yaml">jobs:
+  strato:
+    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@v1
+</code></pre>
 <h3 id="compare-pull-request-checkouts"><a class="header" href="#compare-pull-request-checkouts">Compare pull request checkouts</a></h3>
 <p>In other CI systems, install the same Strato revision used by your team and fetch both commits and their history into one checkout. Run from the project root. Replace <code>origin/main</code> and <code>HEAD</code> with the target and actual proposal SHAs when the runner checks out a synthetic merge.</p>
 <pre><code class="language-bash">strato diff origin/main...HEAD
 </code></pre>
 <p>Exit <strong>0</strong> permits the change, <strong>1</strong> rejects a regression or configured coverage loss and <strong>2</strong> means the comparison failed. With <code>CI=true</code> or <code>CI=1</code>, bare <code>strato diff</code> returns 2 to avoid accidentally testing a clean checkout. If history is missing, fetch the refs and deepen the clone. For GitHub’s checkout action, use <code>fetch-depth: 0</code>.</p>
 <h3 id="upload-a-full-scan"><a class="header" href="#upload-a-full-scan">Upload a full scan</a></h3>
-<p>For SARIF, the <a href="https://github.com/bureauofmissingtools/strato/blob/main/action.yml">composite Action</a> runs a separate full <code>check</code> with the installed Strato binary. It accepts <code>path</code> and <code>strict</code>, uses <code>--all-paths</code> and returns <code>exit-code</code> and <code>sarif</code>. The <a href="https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/ci.yml">scan job</a> demonstrates uploading a full report after a policy rejection.</p>
+<p>For SARIF, the <a href="https://github.com/bureauofmissingtools/strato/blob/v1/.github/actions/check/action.yml">full-scan Action</a> (<code>bureauofmissingtools/strato/.github/actions/check@v1</code>) runs a separate full <code>check</code> with the installed Strato binary. It accepts <code>path</code> and <code>strict</code>, uses <code>--all-paths</code> and returns <code>exit-code</code> and <code>sarif</code>. The <a href="https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/ci.yml">scan job</a> demonstrates uploading a full report after a policy rejection.</p>
 <h2 id="compare-two-revisions"><a class="header" href="#compare-two-revisions">Compare two revisions</a></h2>
 <p>Work from the service directory containing its <code>pyproject.toml</code>, or the directory containing the complete project if it has no configuration.</p>
 <pre><code class="language-bash">strato diff
