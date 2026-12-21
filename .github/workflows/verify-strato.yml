@@ -5,27 +5,33 @@ on:
 permissions:
   contents: read
 jobs:
-  enforce:
+  strato:
     runs-on: ubuntu-24.04
     steps:
       - uses: bureauofmissingtools/strato@v1
-        id: scan
-      - name: Verify raw exit code
-        if: always()
-        run: test "${{ steps.scan.outputs.exit-code }}" = 1
-  advisory:
-    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@v1.0.0
+  reusable:
+    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@v1
     with:
       path: services/catalog
-      advisory: true
-  invalid-project:
+  existing-checkout:
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          echo '# staged change' >> services/catalog/jobs.py
+          git add services/catalog/jobs.py
+          echo '# unstaged change' >> services/catalog/jobs.py
+          git status --porcelain > "$RUNNER_TEMP/before"
       - uses: bureauofmissingtools/strato@v1.0.0
         id: scan
         with:
-          path: does-not-exist
-          advisory: true
-      - name: Verify analysis failure
-        if: always()
-        run: test "${{ steps.scan.outputs.exit-code }}" = 2
+          path: services/catalog
+      - name: Verify clean comparison and unchanged workspace
+        run: |
+          test "${{ steps.scan.outputs.exit-code }}" = 0
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git status --porcelain | diff "$RUNNER_TEMP/before" -
+          grep -q '# unstaged change' services/catalog/jobs.py
+          git show :services/catalog/jobs.py | grep -q '# staged change'

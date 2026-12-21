@@ -1,3 +1,5 @@
+import asyncio
+
 from storage import save_catalog
 
 
@@ -6,4 +8,4 @@ async def ingest():
 
 
 async def retry():
-    save_catalog()
+    await asyncio.to_thread(save_catalog)
