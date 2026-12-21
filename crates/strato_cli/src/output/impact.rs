@@ -4,15 +4,15 @@ use std::io::{self, Write};
 use strato_core::impact::ImpactOutput;
 
 use super::text::count;
-use crate::args::ImpactFormat;
+use crate::args::ReportFormat;
 
 pub(crate) fn render(
     out: &mut impl Write,
     report: &ImpactOutput,
-    format: ImpactFormat,
+    format: ReportFormat,
     limit: usize,
 ) -> io::Result<()> {
-    if matches!(format, ImpactFormat::Json) {
+    if matches!(format, ReportFormat::Json) {
         serde_json::to_writer_pretty(&mut *out, report)?;
         return writeln!(out);
     }

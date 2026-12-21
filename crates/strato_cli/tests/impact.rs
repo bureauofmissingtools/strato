@@ -30,7 +30,7 @@ fn run(root: &Path, args: &[&str], exit: i32) -> String {
 }
 
 fn impact(root: &Path, args: &[&str], exit: i32) -> Value {
-    let args = [&["impact", "--output", "json"][..], args].concat();
+    let args = [&["check", "--impact", "--output", "json"][..], args].concat();
     let report: Value = serde_json::from_str(&run(root, &args, exit)).unwrap();
     assert_eq!(report["version"], "1.0");
     assert_eq!(report["exit_code"], exit);
@@ -104,7 +104,7 @@ async def handle(): either()
             .any(|link| link.as_str().unwrap().contains("right"))
     );
     assert_eq!(result["plan"][1]["remaining_example"], json!([]));
-    let text = run(dir.path(), &["impact", "--fix", "main.py:3"], 0);
+    let text = run(dir.path(), &["check", "--impact", "--fix", "main.py:3"], 0);
     assert!(
         text.lines().any(|line| line.contains("Still blocking")
             && line.contains("right")
@@ -122,7 +122,8 @@ fn text_ranking_is_limited_but_plan_is_complete_and_ignores_check_format() {
     )
     .unwrap();
     let args = [
-        "impact",
+        "check",
+        "--impact",
         "--limit",
         "1",
         "--fix",
@@ -164,7 +165,8 @@ async def muted(): load()  # noqa: STRATO002
     )
     .unwrap();
     let args = [
-        "impact",
+        "check",
+        "--impact",
         "main.py",
         "--output",
         "json",
@@ -194,7 +196,7 @@ async def muted(): load()  # noqa: STRATO002
 fn gaps_are_visible_and_only_coverage_failures_trip_strict() {
     let dir = project("import missing_pkg\nasync def main(fn): fn()\n");
     let root = dir.path();
-    let text = run(root, &["impact"], 0);
+    let text = run(root, &["check", "--impact"], 0);
     assert!(text.contains("1 unresolved call"), "{text}");
     assert!(text.contains("1 file with missing imports"), "{text}");
     assert!(text.contains("missing_pkg"), "{text}");
@@ -215,16 +217,27 @@ fn invalid_arguments_and_selectors_fail_without_an_impact_report() {
     let dir = project(OVERLAP);
     let root = dir.path();
     for invalid in ["main.py", "main.py:0", "missing.py:2", "main.py:999"] {
-        let message = run(root, &["impact", "--fix", invalid, "--output", "json"], 2);
+        let message = run(
+            root,
+            &["check", "--impact", "--fix", invalid, "--output", "json"],
+            2,
+        );
         assert!(message.contains(invalid), "{message}");
     }
     for args in [
-        &["impact", "--fix", "main.py:2", "--fix", "main.py:2"][..],
-        &["impact", "--output", "sarif"],
-        &["impact", "--limit", "0"],
-        &["impact", "--cache", "--no-cache"],
-        &["impact", "--config", "missing.toml"],
-        &["impact", "--python-version", "3.42"],
+        &[
+            "check",
+            "--impact",
+            "--fix",
+            "main.py:2",
+            "--fix",
+            "main.py:2",
+        ][..],
+        &["check", "--impact", "--output", "sarif"],
+        &["check", "--impact", "--limit", "0"],
+        &["check", "--impact", "--cache", "--no-cache"],
+        &["check", "--impact", "--config", "missing.toml"],
+        &["check", "--impact", "--python-version", "3.42"],
         &["check", "--baseline", "a", "--write-baseline", "b"],
     ] {
         assert_ne!(run(root, args, 2), "");
@@ -264,7 +277,7 @@ fn distinguishes_import_side_effects_from_normal_calls() {
     assert_eq!(report["helpers"].as_array().unwrap().len(), 1);
     assert_eq!(report["helpers"][0]["via_module"], 1);
     assert_eq!(report["helpers"][0]["location"], "cold.py:2");
-    let text = run(dir.path(), &["impact"], 0);
+    let text = run(dir.path(), &["check", "--impact"], 0);
     assert!(text.contains("module initialization"), "{text}");
     assert!(text.contains("1 finding via imports"), "{text}");
 }
@@ -289,7 +302,7 @@ async def main(): a(); b()
     let projected = impact(root, &["--fix", first, "--fix", second], 0);
     assert_eq!(projected["plan"][0]["remaining"], 1);
     assert_eq!(projected["plan"][1]["remaining"], 0);
-    assert!(run(root, &["impact", "--fix", "main.py:2"], 2).contains("main.py:2"));
+    assert!(run(root, &["check", "--impact", "--fix", "main.py:2"], 2).contains("main.py:2"));
 }
 
 #[test]
@@ -362,7 +375,7 @@ async def waived(): noisy()  # noqa: STRATO002
 }
 
 #[test]
-fn impact_mode_matches_the_compatibility_command_and_rejects_mixed_policies() {
+fn impact_mode_supports_both_formats_and_rejects_mixed_policies() {
     let dir = project(OVERLAP);
     let root = dir.path();
     assert!(!run(root, &["--help"], 0).contains("  impact "));
@@ -379,7 +392,13 @@ fn impact_mode_matches_the_compatibility_command_and_rejects_mixed_policies() {
             "main.py:2",
         ];
         let actual = run(root, &[&["check", "--impact"][..], &flags].concat(), 0);
-        assert_eq!(actual, run(root, &[&["impact"][..], &flags].concat(), 0));
+        if format == "json" {
+            let report: Value = serde_json::from_str(&actual).unwrap();
+            assert_eq!(report["plan"].as_array().unwrap().len(), 2);
+            assert_eq!(report["plan"][1]["remaining"], 1);
+        } else {
+            assert!(actual.contains("1 finding remaining"), "{actual}");
+        }
     }
     for args in [
         &["check", "--impact", "--explain-coverage"][..],

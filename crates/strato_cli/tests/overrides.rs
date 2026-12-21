@@ -29,20 +29,17 @@ fn run(root: &TempDir, args: &[&str], code: i32) -> String {
     String::from_utf8(result.stdout).unwrap()
 }
 
-fn scan(root: &TempDir, command: &str, code: i32) -> Value {
-    serde_json::from_str(&run(
-        root,
-        &[
-            command,
-            "--cache",
-            "--site-packages",
-            "site-packages",
-            "--output",
-            "json",
-        ],
-        code,
-    ))
-    .unwrap()
+fn scan(root: &TempDir, flags: &[&str], code: i32) -> Value {
+    let mut args = vec![
+        "check",
+        "--cache",
+        "--site-packages",
+        "site-packages",
+        "--output",
+        "json",
+    ];
+    args.extend_from_slice(flags);
+    serde_json::from_str(&run(root, &args, code)).unwrap()
 }
 
 const SOURCE: &str = r"
@@ -63,20 +60,20 @@ fn matches_exact_releases_and_rechecks_metadata_on_warm_runs() {
     let root = project(SOURCE);
     let dir = root.path().join("site-packages");
     install(&dir, "untracked", "1.2");
-    let before = scan(&root, "check", 0);
+    let before = scan(&root, &[], 0);
     assert!(before["coverage"]["library_overrides"].is_null());
     install(&dir, "AioHTTP", "3.14.5");
-    let active = scan(&root, "check", 1);
+    let active = scan(&root, &[], 1);
     assert_eq!(active["coverage"]["findings"], 2);
     assert_eq!(
         active["coverage"]["library_overrides"]["aiohttp"]["status"],
         "matched"
     );
-    assert_eq!(scan(&root, "impact", 0)["summary"]["findings"], 2);
-    assert_eq!(active, scan(&root, "check", 1));
+    assert_eq!(scan(&root, &["--impact"], 0)["summary"]["findings"], 2);
+    assert_eq!(active, scan(&root, &[], 1));
     fs::remove_dir_all(dir.join("AioHTTP-3.14.5.dist-info")).unwrap();
     install(&dir, "aiohttp", "3.14.5+patched");
-    let after = scan(&root, "check", 0);
+    let after = scan(&root, &[], 0);
     assert_eq!(
         after["coverage"]["library_overrides"]["aiohttp"]["status"],
         "unsupported"
@@ -90,15 +87,15 @@ fn unsupported_installs_are_soft_in_all_reports_even_under_strict() {
     let dir = root.path().join("site-packages");
     install(&dir, "aiohttp", "99.1rc1");
     install(&dir, "requests", "9.9");
-    for cmd in ["check", "impact"] {
-        let mut args = vec![
-            cmd,
+    for cmd in [&["check"][..], &["check", "--impact"]] {
+        let mut args = cmd.to_vec();
+        args.extend([
             "--strict",
             "--python-version",
             "3.12",
             "--site-packages",
             "site-packages",
-        ];
+        ]);
         let text = run(&root, &args, 0);
         assert!(text.contains("aiohttp 99.1rc1"));
         assert!(text.contains("uvx strato@latest overrides aiohttp 99.1rc1 --python-version 3.12"));
@@ -193,7 +190,7 @@ add=[{name="aiohttp.CookieJar.load", category="other", help="Project-specific ac
 "#,
     )
     .unwrap();
-    let policy = scan(&root, "check", 1);
+    let policy = scan(&root, &[], 1);
     assert_eq!(policy["coverage"]["findings"], 1);
     assert!(
         policy["diagnostics"][0]["help"]
@@ -212,7 +209,7 @@ add=[{name="aiohttp.CookieJar.load", category="other", help="Project-specific ac
         "from aiohttp import CookieJar\nasync def app(): CookieJar().save('path')\n",
     )
     .unwrap();
-    scan(&root, "check", 0);
+    scan(&root, &[], 0);
 }
 
 #[test]
@@ -225,7 +222,7 @@ fn bundled_catalog_and_runtime_share_a_revision_and_keep_base_rules() {
     let all: Value = serde_json::from_str(&run(&root, &["overrides"], 0)).unwrap();
     let info: Value =
         serde_json::from_str(&run(&root, &["overrides", "HTTPX", "0.28.1"], 0)).unwrap();
-    let matched = scan(&root, "check", 1);
+    let matched = scan(&root, &[], 1);
     assert_eq!(matched["coverage"]["findings"], 2);
     assert_eq!(info["supported"], true);
     assert_eq!(all["revision"], info["revision"]);
@@ -235,7 +232,7 @@ fn bundled_catalog_and_runtime_share_a_revision_and_keep_base_rules() {
     );
     fs::remove_dir_all(dir.join("httpx-0.28.1.dist-info")).unwrap();
     install(&dir, "httpx", "0.28.2");
-    assert_eq!(scan(&root, "check", 1)["coverage"]["findings"], 1);
+    assert_eq!(scan(&root, &[], 1)["coverage"]["findings"], 1);
     run(&root, &["overrides", "httpx", "oops"], 2);
 }
 
@@ -262,7 +259,7 @@ fn library_context_managers_are_selected_by_qualified_class_name() {
     let root = project(
         "from httpx._client import Client as Web\nfrom other import Client\nasync def run():\n    with Web() as client: client.get('url')\n    with Client() as unrelated: unrelated.get('url')\n",
     );
-    let result = scan(&root, "check", 1);
+    let result = scan(&root, &[], 1);
     assert_eq!(result["coverage"]["findings"], 1);
     assert_eq!(result["diagnostics"][0]["primary_location"]["line"], 4);
 }

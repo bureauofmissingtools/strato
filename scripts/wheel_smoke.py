@@ -61,7 +61,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert report["coverage"]["analyzed_files"] == ["app.py", "helper.py"]
     plan = json.loads(
         subprocess.check_output(
-            [*command, "impact", ".", "--fix", "helper.py:2", "--output", "json"],
+            [
+                *command,
+                "check",
+                "--impact",
+                ".",
+                "--fix",
+                "helper.py:2",
+                "--output",
+                "json",
+            ],
             cwd=root,
         )
     )

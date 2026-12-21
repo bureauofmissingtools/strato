@@ -1,8 +1,10 @@
 # CLI and exit codes
 
-This manual follows `main`. Use the [unstable build](./installation.md#unstable) for Git comparisons, automatic coverage advice and fix projections. On Strato 0.4.0, use `strato doctor .` and `strato impact .` for the separate reports.
+This manual follows `main`. Use the [unstable build](./installation.md#unstable) for Git comparisons, automatic coverage advice and fix projections.
 
 ## CLI interface
+
+Use `strato -h` for the main commands and `strato check -h` for everyday options. Use `strato check --help` for the full list of options grouped by purpose. See `strato overrides --help` for library rules and `strato report --help` for saved recordings.
 
 Pass files or directories that belong to one project. File arguments with a project boundary pull in surrounding source for the call graph. The CLI reports chains touching selected files. See [source selection](./appendix-d-configuration-schema.md#source-selection-and-python-version) for directory and loose-file behavior.
 
@@ -78,7 +80,7 @@ When a file fails analysis, a local definition is omitted or an import is missin
 
 Run `strato check . --explain-coverage` with the same project, environment and selection to inspect the scan even when there are no findings. Check the project root, configuration, Python target and source roots first. Then look for skipped files, missing imports and unresolved calls.
 
-This mode counts findings but only enforces coverage gates. Use it separately from finding policies, baseline creation and display options such as `--details`. Existing scripts can still use `strato doctor`.
+This mode counts findings but only enforces coverage gates. Use it separately from finding policies, baseline creation and display options such as `--details`.
 
 Compare **Import site-packages** with **Metadata** if Strato appears to use the wrong dependency version. `--site-packages DIR` selects installed version metadata for [library overrides](./library-overrides.md#how-selection-works). Import resolution still uses the Python environment. The catalog lists reviewed versions for the target even when Strato detected no installed version.
 
@@ -105,7 +107,7 @@ strato check [PATHS...] --impact [--fix FILE:LINE]... [--limit N] [--output text
 | `--limit N` | Show the top N helpers in text. The default is 10. Use a positive integer. Plans and JSON always include all rows. |
 | `--output FORMAT` | Choose `text` (default) or [`json`](./appendix-c-output-format-specifications.md#impact-json), independently of the configured check format. |
 
-Ordinary text checks [estimate the impact of competing helper fixes](./impact.md) automatically. Use `--impact` for the separate planning report. Keep the same selection, environment, baseline and coverage gates. The report counts findings without failing on them. It cannot be combined with `--explain-coverage`, finding policies, baseline creation or diagnostic display options. A plan never edits source files. Existing scripts can still use `strato impact`.
+Ordinary text checks [estimate the impact of competing helper fixes](./impact.md) automatically. Use `--impact` for the separate planning report. Keep the same selection, environment, baseline and coverage gates. The report counts findings without failing on them. It cannot be combined with `--explain-coverage`, finding policies, baseline creation or diagnostic display options. A plan never edits source files.
 
 ## Diff options
 
@@ -115,22 +117,6 @@ strato diff [BASE|BASE...HEAD] [--staged] [--fail-on-coverage-loss] [--output te
 
 Run from the project root. Compare local edits with HEAD, pass `--staged` for index changes only, or name a target branch to include committed work since the merge base. Use `BASE...HEAD` for committed changes alone. `--staged` and a revision are mutually exclusive. Use `--output github` for annotations and a job summary. See [Git comparisons](./ci.md#compare-two-revisions) and [the reusable workflow](./ci.md#github-actions).
 
-## Starvation options
-
-```text
-strato starvation [PATHS...] [--high-only] [--output text|json] [OPTIONS]
-```
-
-Run this [experimental static check](./starvation.md) separately to look for loops that can keep the event loop busy without suspending. Use the same project selection and Python target as `check`. Use `--output json` for structured loop evidence. Add `--high-only` to report and count only high-priority loops. Coverage policies still apply. The ordinary blocking scan remains unchanged.
-
-## Stress options
-
-```text
-strato stress --filesystem-delay MS [--paired] [--max-lag-ms MS] [--root DIR] [--output FILE] -- python ...
-```
-
-**This executes the supplied command and deliberately delays supported filesystem calls.** Use [a trusted test workload](./stress.md). Specify a positive delay up to 1000 ms per call, such as `5` or `5ms`. The default root is the current directory. Use `--max-lag-ms` to fail if the maximum measured timer lag exceeds a positive budget. With `--paired`, the command runs **three times** in separate processes. Only a new crossing from an in-budget control to an over-budget injected run fails this lag policy. See [paired outcomes](./stress.md#compare-against-a-control). Read the saved recording with `strato report strato-stress.json` or pass the path you chose with `--output`.
-
 ## Record and report options
 
 ```text
@@ -138,20 +124,20 @@ strato record [--output FILE] [--root DIR] [--threshold-ms MS] -- python ...
 strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 ```
 
-`record` **executes the command** following `--`. Its output file defaults to `strato-runtime.json`, the project root to the current directory and the threshold to 10 ms. Supply a positive finite threshold. `report` reads that default file or the named recording and prints text by default. Pass `--check` a JSON report from the same source revision to [compare observed calls with static paths](./runtime.md). Add `--fail-on-unmatched` to reject [observed gaps in analyzed files](./runtime.md#find-operations-the-static-report-missed).
+`record` **executes the command** following `--`. Its output file defaults to `strato-runtime.json`, the project root to the current directory and the threshold to 10 ms. Supply a positive finite threshold. On success, a short summary goes to stderr and the workload keeps stdout. `report` reads that default file or the named recording and prints text by default. Pass `--check` a JSON report from the same source revision to [compare observed calls with static paths](./runtime.md). Add `--fail-on-unmatched` to reject [observed gaps in analyzed files](./runtime.md#find-operations-the-static-report-missed).
 
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Policy passed. Advisory findings and analysis warnings may still be present. |
-| 1 | A coverage gate failed, `check` or `starvation` exceeded its finding budget, `diff` rejected new exposures, `report` rejected unmatched sites or `stress` failed the lag policy. |
+| 1 | A coverage gate failed, `check` exceeded its finding budget, `diff` rejected new exposures or `report` rejected unmatched sites. |
 | 2 | Invalid arguments, invalid configuration or fatal setup, I/O or reporting failure. |
 | 3 | No usable selected sources, including when all selected files fail to parse. |
 
 `check --impact` and `check --explain-coverage` return 0 with findings when the coverage policy passes. Use `--strict` to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.
 
-`diff` exits 0 for coverage losses alone unless the coverage-loss gate is enabled. Missing history, incompatible scans and unusable snapshots exit 2. `report` ignores durations for exit status. Incomplete inputs to `--fail-on-unmatched` exit 2. `record` and `stress` preserve a failing child command's status, which can fall outside this table. If the child succeeds but recording fails, both exit 2. Incomplete loop profiling, mismatched paired workloads or missing timer samples for a pair or budget also make `stress` exit 2.
+`diff` exits 0 for coverage losses alone unless the coverage-loss gate is enabled. Missing history, incompatible scans and unusable snapshots exit 2. `report` ignores durations for exit status. Incomplete inputs to `--fail-on-unmatched` exit 2. `record` preserves a failing child command's status, which can fall outside this table. If the child succeeds but recording fails, `record` exits 2.
 
 A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use `strato check -v` to inspect analysis coverage, particularly after changing import paths.
 

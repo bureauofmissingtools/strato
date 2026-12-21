@@ -14,11 +14,11 @@ use strato_core::{
 };
 
 use crate::{
-    args::{ImpactFormat, Project},
+    args::{Project, ReportFormat},
     output::text::count,
 };
 
-pub(crate) fn run(project: Project, output: ImpactFormat) -> i32 {
+pub(crate) fn run(project: Project, output: ReportFormat) -> i32 {
     let (paths, mut options) = project.into_analysis();
     // The coverage inventory needs no source excerpts.
     options.output_format = Some(strato_core::types::OutputFormat::Json);
@@ -28,8 +28,8 @@ pub(crate) fn run(project: Project, output: ImpactFormat) -> i32 {
     };
     let report = Report::new(&options, &config, &analysis);
     crate::write_output(report.exit_code, |out| match output {
-        ImpactFormat::Text => report.render(out),
-        ImpactFormat::Json => {
+        ReportFormat::Text => report.render(out),
+        ReportFormat::Json => {
             serde_json::to_writer_pretty(&mut *out, &report)?;
             writeln!(out)
         }

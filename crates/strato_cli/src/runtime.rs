@@ -24,38 +24,10 @@ pub(crate) fn record(
     run(&args)
 }
 
-pub(crate) fn stress(
-    output: PathBuf,
-    root: PathBuf,
-    filesystem_delay: f64,
-    max_lag_ms: Option<f64>,
-    paired: bool,
-    command: Vec<OsString>,
-) -> i32 {
-    let mut args = vec![
-        "stress".into(),
-        "--output".into(),
-        output.into_os_string(),
-        "--root".into(),
-        root.into_os_string(),
-        "--filesystem-delay".into(),
-        filesystem_delay.to_string().into(),
-    ];
-    if let Some(budget) = max_lag_ms {
-        args.extend(["--max-lag-ms".into(), budget.to_string().into()]);
-    }
-    if paired {
-        args.push("--paired".into());
-    }
-    args.push("--".into());
-    args.extend(command);
-    run(&args)
-}
-
 pub(crate) fn report(
     file: PathBuf,
     check: Option<PathBuf>,
-    output: args::ImpactFormat,
+    output: args::ReportFormat,
     fail_on_unmatched: bool,
 ) -> i32 {
     let mut args = vec![
@@ -63,8 +35,8 @@ pub(crate) fn report(
         file.into_os_string(),
         "--output".into(),
         match output {
-            args::ImpactFormat::Text => "text",
-            args::ImpactFormat::Json => "json",
+            args::ReportFormat::Text => "text",
+            args::ReportFormat::Json => "json",
         }
         .into(),
     ];

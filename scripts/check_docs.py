@@ -185,96 +185,6 @@ def check_diff(binary, fixture):
     assert "unresolved_calls" in job(1, HEAD_SHA=git("rev-parse", "HEAD"))
 
 
-def check_responsiveness(binary, root):
-    for name in ("stress", "starvation"):
-        shutil.copytree(ROOT / "examples" / name, root / name)
-        assert (
-            f"{{{{#include ../../../examples/{name}/main.py}}}}"
-            in blocks(f"{name}.md")[0]
-        )
-    starvation = root / "starvation"
-    run(binary, starvation, 0)
-    result = run(binary, starvation, 1, "--output", "json", command="starvation")
-    (loop,) = json.loads(result)["diagnostics"]
-    assert (loop["code"], loop["line"], loop["iterations"]) == (
-        "STARVATION001",
-        3,
-        100_000,
-    )
-
-    assert loop["priority"] == "high"
-    run(binary, starvation, 1, "--high-only", command="starvation")
-
-    # Only launch the trusted bundled example. Check the budget and the saved report.
-    project = root / "stress"
-    args = ["--filesystem-delay", "20ms", "--max-lag-ms", "5"]
-    result = subprocess.run(
-        [binary, "stress", *args, "--", sys.executable, "main.py"],
-        check=False,
-        cwd=project,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 1, result
-    data = json.loads(
-        run(
-            binary,
-            project,
-            0,
-            "--output",
-            "json",
-            path="strato-stress.json",
-            command="report",
-        )
-    )
-    assert data["stress"]["injections"] == 1 and data["timer_lag"]["max_ms"] > 5
-    (site,) = data["sites"]
-    assert (site["file"], site["operation"]) == ("main.py", "builtins.open")
-
-    # The control must stay within budget for a new crossing.
-    assert (
-        "--paired --filesystem-delay 100ms --max-lag-ms 60"
-        in blocks("stress.md", "bash")[1]
-    )
-    result = subprocess.run(
-        [
-            binary,
-            "stress",
-            "--paired",
-            "--filesystem-delay",
-            "100ms",
-            "--max-lag-ms",
-            "60",
-            "--",
-            sys.executable,
-            "main.py",
-        ],
-        check=False,
-        cwd=project,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode in (0, 1), result
-    report = run(
-        binary,
-        project,
-        0,
-        "--output",
-        "json",
-        path="strato-stress.json",
-        command="report",
-    )
-    paired = json.loads(report)["paired"]
-    assert paired["matched"] and paired["control_calls"] == 1
-    assert paired["injected_max_ms"] > 60
-    if paired["control_max_ms"] <= 60:
-        assert paired["outcome"] == "injected_over_budget" and result.returncode == 1
-    else:
-        assert paired["outcome"] == "control_over_budget" and result.returncode == 0
-
-
 def check_runtime(binary, root):
     project = shutil.copytree(ROOT / "examples" / "runtime", root / "runtime")
     (example,) = blocks("runtime.md")
@@ -290,9 +200,15 @@ def check_runtime(binary, root):
         data = run(binary, project, status, "--all-paths", "--output", "json")
         (project / "check.json").write_text(data, encoding="utf-8")
         # Only run the bundled sleep demo, never a command parsed from Markdown.
-        subprocess.run(
-            [binary, "record", "--", sys.executable, "main.py"], cwd=project, check=True
+        preview = subprocess.run(
+            [binary, "record", "--", sys.executable, "main.py"],
+            cwd=project,
+            check=True,
+            capture_output=True,
+            text=True,
         )
+        assert "Timer lag" in preview.stderr
+        assert ("main.py:6 time.sleep" in preview.stderr) == (status == 1)
         args = [binary, "report", "--check", "check.json"]
         subprocess.run(args, cwd=project, check=True, capture_output=True)
         output = subprocess.check_output([*args, "--output", "json"], cwd=project)
@@ -340,7 +256,6 @@ def check(binary, root):
         "impact.txt": check_impact(binary, root),
     }
     check_runtime(binary, root)
-    check_responsiveness(binary, root)
     chapter = "conditional-blocking.md"
     queue, client, declared = blocks(chapter)
     settings, sidecar = blocks(chapter, "toml")

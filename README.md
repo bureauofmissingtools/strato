@@ -38,15 +38,11 @@ uvx --refresh --from "git+https://github.com/bureauofmissingtools/strato.git@mai
 
 See [supported platforms and version pinning](https://missingtools.dev/strato/installation.html), [source builds](https://missingtools.dev/strato/installation.html#build-from-source) and [Python decorators](https://missingtools.dev/strato/installation.html#python-installation).
 
-## Choose what to fix first
+## Choose a fix and measure it
 
-Strato groups blocking sites by function and operation type, separates tests and examples, and shows up to three candidates. Run `strato check . --details` for all groups. Use [diff](https://missingtools.dev/strato/ci.html#compare-two-revisions) to catch new callers in CI and [record and report](https://missingtools.dev/strato/runtime.html) to measure a trusted asyncio workload.
+Strato groups blocking sites by function and operation, separates tests and examples, and shows up to three candidates. Run `strato check . --details` for all groups.
 
-On [main](#unstable), `check` suggests how to fix significant gaps in analysis. Run [`strato check . --explain-coverage`](https://missingtools.dev/strato/supporting-systems.html#inspect-coverage) to inspect the Python environment, skipped files and unresolved calls.
-
-When several fixes are possible, the default text report on `main` estimates how many async entries would lose their last finding if you offloaded each helper. Run `strato check . --impact` to compare helpers or add `--fix FILE:LINE` to simulate a change at a helper definition. The simulation leaves source unchanged. Verify the actual edit with `strato check .`.
-
-[Try a migration with two routes to the same blocker](https://missingtools.dev/strato/impact.html).
+To see how often supported calls run, [record a trusted asyncio workload](https://missingtools.dev/strato/runtime.html) before and after your change. For example, if your project has a representative benchmark, run `strato record -- python benchmark.py`. This executes your program. Compare throughput or latency under the same load and rerun `strato check .` to verify the fix.
 
 ## Catch regressions in a pull request
 
@@ -63,12 +59,6 @@ jobs:
   strato:
     uses: bureauofmissingtools/strato/.github/workflows/diff.yml@main
 ```
-
-## Test responsiveness on the unstable build
-
-- **Find long loops.** Use `strato starvation . --high-only` to start with the [highest-priority loops](https://missingtools.dev/strato/starvation.html). Omit the flag to review all candidates and ranking evidence.
-- **Test slow I/O.** For a trusted workload that's safe to run **three times**, use `strato stress --paired --filesystem-delay 5ms -- python -m pytest`. Compare the [control and injected timer lag](https://missingtools.dev/strato/stress.html#compare-against-a-control).
-- **Find gaps.** Run `strato report strato-stress.json --check check.json` to [review observed operations missing from the scan](https://missingtools.dev/strato/runtime.html#find-operations-the-static-report-missed). Generate `check.json` with `strato check . --all-paths --output json > check.json` from the same project and revision.
 
 ## Documentation
 

@@ -23,7 +23,6 @@ pub mod propagator;
 pub mod reporter;
 mod rules;
 pub mod semantics;
-pub mod starvation;
 pub mod types;
 
 pub use impact::analyze_impact;
@@ -309,9 +308,8 @@ struct AnalysisRun<'a> {
     limited: bool,
 }
 
-// Keep the Ruff/ty query phase shared, while letting each analysis extract
-// its own run-local facts before releasing the facade.
 struct ProjectGraph {
+    filter: policy::Filter,
     manifest: types::FileManifest,
     syntax_by_path: BTreeMap<Utf8PathBuf, FileSyntax>,
     graph: graph::CallGraph,
@@ -319,15 +317,10 @@ struct ProjectGraph {
     coverage: coverage::Coverage,
 }
 
-fn prepare_project<T>(
+fn prepare_project(
     paths: &[impl AsRef<std::path::Path>],
     options: &AnalysisOptions,
-    collect: impl FnOnce(
-        &types::FileManifest,
-        &parser::ParsedProject,
-        &mut Vec<AnalysisWarning>,
-    ) -> Result<T, AnalysisError>,
-) -> Result<(ProjectGraph, T), AnalysisError> {
+) -> Result<ProjectGraph, AnalysisError> {
     let mut manifest = discovery::discover_paths(paths, options)?;
     apply_overrides(&mut manifest.config, options)?;
     if options.clear_cache {
@@ -349,9 +342,11 @@ fn prepare_project<T>(
         &site_packages,
     )?;
     let mut semantics = semantics::analyze_semantics(&parsed)?;
-    // The remaining stages use only Strato facts. Release Salsa before building
-    // potentially large graph explanations and output.
-    let extra = collect(&manifest, &parsed, &mut warnings)?;
+    let filter = if options.comparison {
+        policy::Filter::default()
+    } else {
+        policy::Filter::new(&manifest, &parsed, options, &mut warnings)?
+    };
     let dependencies = dependencies::load(
         &mut parsed,
         &mut manifest,
@@ -359,6 +354,7 @@ fn prepare_project<T>(
         site_packages.as_deref().unwrap_or_default(),
         &mut warnings,
     );
+    // Release Salsa before building the graph and explanations.
     drop(parsed.facade);
     warnings.extend(parsed.warnings);
     warnings.extend(semantics.warnings.clone());
@@ -401,16 +397,14 @@ fn prepare_project<T>(
             &manifest.config.property_dispatch,
         )?;
     }
-    Ok((
-        ProjectGraph {
-            manifest,
-            syntax_by_path: parsed.syntax_by_path,
-            graph,
-            warnings,
-            coverage,
-        },
-        extra,
-    ))
+    Ok(ProjectGraph {
+        filter,
+        manifest,
+        syntax_by_path: parsed.syntax_by_path,
+        graph,
+        warnings,
+        coverage,
+    })
 }
 
 fn with_analysis<T>(
@@ -418,22 +412,14 @@ fn with_analysis<T>(
     options: &AnalysisOptions,
     consume: impl FnOnce(AnalysisRun<'_>) -> Result<T, AnalysisError>,
 ) -> Result<T, AnalysisError> {
-    let (
-        ProjectGraph {
-            manifest,
-            syntax_by_path,
-            mut graph,
-            warnings,
-            coverage,
-        },
+    let ProjectGraph {
+        manifest,
+        syntax_by_path,
+        mut graph,
+        warnings,
+        coverage,
         filter,
-    ) = prepare_project(paths, options, |manifest, parsed, warnings| {
-        if options.comparison {
-            Ok(policy::Filter::default())
-        } else {
-            policy::Filter::new(manifest, parsed, options, warnings)
-        }
-    })?;
+    } = prepare_project(paths, options)?;
     let propagation = propagator::propagate_for_project(
         &mut graph,
         &syntax_by_path,
