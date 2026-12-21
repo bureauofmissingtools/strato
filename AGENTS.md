@@ -58,6 +58,6 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 ## Infrastructure
 
 - Keep site infrastructure definitions in `infra/`.
-- The domain repository `bureauofmissingtools/missingtools.dev` owns the production infrastructure, state and routing. Keep deployment credentials out of this public repository.
+- The domain repository `bureauofmissingtools/missingtools.dev` owns the production infrastructure, state and routing. Keep Cloudflare, state and Infisical credentials out of this public repository.
 - Release the site only from `main` through the production workflow. Require the plan guard, a clean follow-up plan and passing live checks.
-- `Publish manual` publishes only tested files on `docs-static`. Never edit that branch by hand. The domain workflow picks up new builds automatically. Revert the source change on main to roll back.
+- `Publish manual` publishes only tested files on `docs-static`. Never edit that branch by hand. The isolated `docs-publisher` job pins the published revision in the domain repository, triggering its production workflow. Never expose its write key to builds, PRs or application code. Revert the source change on main to roll back.

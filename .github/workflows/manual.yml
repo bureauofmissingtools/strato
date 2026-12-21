@@ -43,6 +43,8 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      revision: ${{ steps.publish.outputs.revision }}
     permissions:
       contents: write
     steps:
@@ -52,6 +54,7 @@ jobs:
           name: manual
           path: public
       - name: Publish files only, without the source history or deployment credentials
+        id: publish
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -67,3 +70,48 @@ jobs:
           tree=$(git write-tree)
           commit=$(git commit-tree "$tree" "${parents[@]}" -m "Manual from $GITHUB_SHA")
           git push origin "$commit:refs/heads/docs-static"
+          echo "revision=$commit" >> "$GITHUB_OUTPUT"
+
+  notify:
+    needs: publish
+    if: github.repository == 'bureauofmissingtools/strato' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    environment: docs-publisher
+    steps:
+      # No source checkout, downloaded artifacts or third-party actions in this job.
+      - name: Pin the published build in the domain repository
+        shell: bash
+        env:
+          REVISION: ${{ needs.publish.outputs.revision }}
+          PUBLISH_KEY: ${{ secrets.MISSINGTOOLS_PUBLISH_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          umask 077
+          printf '%s\n' "${PUBLISH_KEY:?Missing publisher key}" > "$RUNNER_TEMP/publish-key"
+          unset PUBLISH_KEY
+          trap 'rm -f "$RUNNER_TEMP/publish-key"' EXIT
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/publish-key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          git init -q --bare domain.git
+          cd domain.git
+          git remote add origin git@github.com:bureauofmissingtools/missingtools.dev.git
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          blob=$(echo "$REVISION" | git hash-object -w --stdin)
+          for attempt in 1 2 3; do
+            git fetch -q --depth=1 --filter=blob:none origin refs/heads/main
+            parent=$(git rev-parse FETCH_HEAD)
+            # A rerun must never move the pin backwards.
+            test "$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/docs-static | cut -f1)" = "$REVISION"
+            git read-tree "$parent"
+            git update-index --cacheinfo "100644,$blob,infra/revisions/strato"
+            tree=$(git write-tree)
+            if [[ "$tree" == "$(git rev-parse "$parent^{tree}")" ]]; then exit 0; fi
+            commit=$(git commit-tree "$tree" -p "$parent" -m "Publish Strato manual $REVISION")
+            # A concurrent domain push requires rebuilding the commit on its new parent.
+            if git push -q origin "$commit:refs/heads/main"; then exit 0; fi
+          done
+          exit 1
