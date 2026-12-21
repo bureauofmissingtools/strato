@@ -5,7 +5,6 @@ mod coverage;
 mod diff;
 mod output;
 mod runtime;
-mod starvation;
 
 use args::{Cli, Command};
 use clap::Parser;
@@ -21,19 +20,6 @@ fn main() {
 
 fn run(cli: Cli) -> i32 {
     match cli.command {
-        Command::Starvation {
-            project,
-            output,
-            high_only,
-        } => starvation::run(project, output, high_only),
-        Command::Stress {
-            output,
-            root,
-            filesystem_delay,
-            max_lag_ms,
-            paired,
-            command,
-        } => runtime::stress(output, root, filesystem_delay, max_lag_ms, paired, command),
         Command::Record {
             output,
             root,
@@ -46,7 +32,6 @@ fn run(cli: Cli) -> i32 {
             output,
             fail_on_unmatched,
         } => runtime::report(file, check, output, fail_on_unmatched),
-        Command::Doctor { project, output } => coverage::run(project, output),
         Command::Diff {
             revision,
             staged,
@@ -64,12 +49,6 @@ fn run(cli: Cli) -> i32 {
             &python_version,
             profile.as_deref(),
         ),
-        Command::Impact {
-            project,
-            fixes,
-            limit,
-            output,
-        } => run_impact(project, &fixes, limit.get(), output),
         Command::Check {
             project,
             output,
@@ -149,35 +128,21 @@ fn run_report(
     limit: Option<std::num::NonZeroUsize>,
 ) -> i32 {
     let format = match output {
-        None | Some(args::OutputFormat::Text) => args::ImpactFormat::Text,
-        Some(args::OutputFormat::Json) => args::ImpactFormat::Json,
+        None | Some(args::OutputFormat::Text) => args::ReportFormat::Text,
+        Some(args::OutputFormat::Json) => args::ReportFormat::Json,
         Some(args::OutputFormat::Sarif) => {
             eprintln!("--explain-coverage and --impact support --output text or json");
             return 2;
         }
     };
     if explain_coverage {
-        coverage::run(project, format)
-    } else {
-        run_impact(
-            project,
-            fixes,
-            limit.map_or(10, std::num::NonZeroUsize::get),
-            format,
-        )
+        return coverage::run(project, format);
     }
-}
-
-fn run_impact(
-    project: args::Project,
-    fixes: &[String],
-    limit: usize,
-    output: args::ImpactFormat,
-) -> i32 {
+    let limit = limit.map_or(10, std::num::NonZeroUsize::get);
     let (paths, options) = project.into_analysis();
     match strato_core::analyze_impact(&paths, &options, fixes) {
         Ok(impact) => write_output(impact.exit_code, |out| {
-            output::impact::render(out, &impact, output, limit)
+            output::impact::render(out, &impact, format, limit)
         }),
         Err(error) => handle_error(error),
     }

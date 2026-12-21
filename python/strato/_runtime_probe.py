@@ -25,7 +25,7 @@ def _restore_startup():
         sys.modules.setdefault("sitecustomize", bootstrap)
 
 
-def _operation_selector(operations, stress):
+def _operation_selector(operations):
     """Select operations without importing a workload's optional dependencies."""
     import io
     from inspect import CO_ASYNC_GENERATOR, CO_COROUTINE, CO_GENERATOR
@@ -46,22 +46,6 @@ def _operation_selector(operations, stress):
             "open stat exists is_file is_dir resolve read_text read_bytes write_text write_bytes mkdir unlink rename replace",
         ),
     ]
-    if stress:
-        import glob
-        import time
-
-        del operations[time.sleep]
-        # Keep stress injection confined to its documented filesystem subset.
-        files = [
-            (os, "os", "open stat listdir scandir"),
-            (os.path, "os.path", "exists isfile isdir"),
-            (glob, "glob", "glob"),
-            (
-                Path,
-                "pathlib.Path",
-                "open stat exists is_file is_dir read_text read_bytes write_text write_bytes",
-            ),
-        ]
     for owner, label, methods in files:
         for method in methods.split():
             function = getattr(owner, method)
@@ -99,8 +83,6 @@ def _operation_selector(operations, stress):
     def c_operation(function):
         if id(function) in native:
             return native[id(function)][1]
-        if stress:
-            return None
         name = function.__name__
         if name not in stream_methods and name not in db_methods:
             return None
@@ -170,8 +152,6 @@ def _operation_selector(operations, stress):
         code = frame.f_code
         if id(code) in helpers:
             return helpers[id(code)][1]
-        if stress:
-            return None
         modules = targets.get(code.co_name)
         if modules and not code.co_flags & (
             CO_ASYNC_GENERATOR | CO_COROUTINE | CO_GENERATOR
@@ -196,7 +176,7 @@ def _operation_selector(operations, stress):
     return select
 
 
-def _monitor(selector, observe, delay):
+def _monitor(selector, observe):
     # Record one outermost operation, including nested work. A Path.read_text()
     # may call Path.open(), builtins.open() and TextIOWrapper.read().
     import time
@@ -223,13 +203,12 @@ def _monitor(selector, observe, delay):
         key = (caller.f_code.co_filename, caller.f_lineno, operation)
         ends = ("c_return", "c_exception") if c_call else ("return",)
         started = time.perf_counter_ns()
-        if delay is None or delay(key[0]):
-            active = (frame, ends, key, started)
+        active = (frame, ends, key, started)
 
     return profile
 
 
-def _install(root, destination, threshold_ms, stress=None):
+def _install(root, destination, threshold_ms):
     import asyncio
     import atexit
     import builtins
@@ -249,8 +228,8 @@ def _install(root, destination, threshold_ms, stress=None):
         os.write: "os.write",
         os.fsync: "os.fsync",
     }
-    select = _operation_selector(operations, stress)
-    interval = 0.001 if stress else 0.010
+    select = _operation_selector(operations)
+    interval = 0.010
 
     @functools.lru_cache(maxsize=4096)
     def project_file(filename):
@@ -272,8 +251,6 @@ def _install(root, destination, threshold_ms, stress=None):
         "timer_lag": lag,
         "dropped_calls": 0,
     }
-    if stress:
-        data["stress"] = stress
 
     def observe(key, elapsed):
         with lock:
@@ -294,38 +271,18 @@ def _install(root, destination, threshold_ms, stress=None):
             stats["max_ms"] = max(stats["max_ms"], elapsed)
             stats["over_threshold"] += elapsed >= threshold_ms
 
-    delay = None
-    if stress:
-        sleep = time.sleep
-        seconds = stress["filesystem_delay_ms"] / 1000
-
-        def delay(filename):
-            # Only delay direct project calls on the recorded loop thread.
-            if os.getpid() != pid or project_file(filename) is None:
-                return False
-            # Paired controls observe the same sites without sleeping. Even a
-            # zero-second sleep can yield to another thread and affect timing.
-            if seconds:
-                with lock:
-                    stress["injections"] += 1
-                sleep(seconds)
-            return True
-
     def record(loop):
         # A loop can run on any thread. Do not profile executor workers or
         # replace an application's own profiler. A loop may be restarted.
-        profile = _monitor(select, observe, delay)
+        profile = _monitor(select, observe)
 
-        def sample(deadline):
+        def tick(deadline):
+            nonlocal handle
             delay = max(0, loop.time() - deadline) * 1000
             with lock:
                 lag["ticks"] += 1
                 lag["max_ms"] = max(lag["max_ms"], delay)
                 lag["over_threshold"] += delay >= threshold_ms
-
-        def tick(deadline):
-            nonlocal handle
-            sample(deadline)
             # Reschedule from now, without catch-up bursts after a stall.
             handle = schedule()
 
@@ -347,13 +304,6 @@ def _install(root, destination, threshold_ms, stress=None):
         finally:
             if sys.getprofile() is profile:
                 sys.setprofile(None)
-            elif stress and enabled:
-                with lock:
-                    stress["interrupted_runs"] += 1
-            # A blocking callback can stop a loop before it dispatches the
-            # delayed timer. Count that overdue deadline exactly once.
-            if stress and loop.time() >= handle.when():
-                sample(handle.when())
             handle.cancel()
 
     def finish():

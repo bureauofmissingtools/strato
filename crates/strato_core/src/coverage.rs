@@ -71,7 +71,7 @@ pub struct Coverage {
     /// Installed distributions with version-specific rules in this build.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub library_overrides: BTreeMap<String, crate::overrides::Selection>,
-    /// Resolver paths for doctor. Keep machine-specific paths out of check and impact reports.
+    /// Resolver paths for coverage inspection. Keep machine-specific paths out of check and impact reports.
     #[serde(skip)]
     pub site_packages: Option<Vec<camino::Utf8PathBuf>>,
     /// Number of recoverable warnings.

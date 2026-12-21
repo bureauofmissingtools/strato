@@ -218,20 +218,17 @@ fn automatic_selection_uses_the_resolver_environment_and_rechecks_installs() {
 }
 
 #[test]
-fn check_owns_coverage_and_the_old_command_still_works() {
+fn coverage_supports_text_and_json_and_rejects_mixed_policies() {
     let dir = project("import missing_dependency\n");
     assert!(!run(&dir, &["--help"], 0).contains("doctor"));
     assert!(run(&dir, &["check", "--help"], 0).contains("--explain-coverage"));
-    for format in ["text", "json"] {
-        assert_eq!(
-            run(&dir, &["doctor", "--output", format], 0),
-            run(
-                &dir,
-                &["check", "--explain-coverage", "--output", format],
-                0
-            )
-        );
-    }
+    let text = run(
+        &dir,
+        &["check", "--explain-coverage", "--output", "text"],
+        0,
+    );
+    assert!(text.contains("missing_dependency"), "{text}");
+    assert_eq!(explain(&dir, &[], 0)["coverage"]["warning_count"], 1);
     run(
         &dir,
         &["check", "--explain-coverage", "--output", "sarif"],

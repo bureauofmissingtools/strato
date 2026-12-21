@@ -361,184 +361,44 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual((self.root / "count").read_text(), "x")
         self.assertFalse((self.root / "strato-runtime.json").exists())
 
-    def test_stress_injects_at_project_calls_only_and_reports_the_sites(self):
+    def test_record_previews_top_sites_without_mixing_in_child_stdout(self):
         self.script("""
-            import asyncio, glob, os, pathlib, time
-            def load():
-                with open(__file__, 'rb') as source:
-                    assert source.read()
-                assert os.path.exists(__file__)
-                assert glob.glob('*.py') == ['app.py']
-                assert pathlib.Path(__file__).read_text()
-            async def main():
-                load()
-                time.sleep(0)
-                await asyncio.get_running_loop().run_in_executor(None, load)
-            load()
-            asyncio.run(main())
-            load()
-        """)
-        result = self.cli(
-            "stress",
-            "--filesystem-delay",
-            "5ms",
-            "--max-lag-ms",
-            "2",
-            "--",
-            sys.executable,
-            "app.py",
-            status=1,
-        )
-        self.assertIn("lag budget", result.stderr)
-        self.assertFalse((self.root / "strato-runtime.json").exists())
-        report = json.loads(
-            self.cli("report", "strato-stress.json", "--output", "json").stdout
-        )
-        self.assertEqual(report["stress"]["injections"], 4)
-        self.assertEqual(report["stress"]["filesystem_delay_ms"], 5)
-        self.assertGreater(report["timer_lag"]["max_ms"], 10)
-        self.assertEqual(
-            {row["operation"] for row in report["sites"]},
-            {"builtins.open", "os.path.exists", "glob.glob", "pathlib.Path.read_text"},
-        )
-        for row in report["sites"]:
-            self.assertEqual(row["file"], "app.py")
-            self.assertEqual(row["calls"], 1)
-            self.assertGreaterEqual(row["total_ms"], 4)
-        text = self.cli("report", "strato-stress.json").stdout
-        self.assertIn("Timings include injected delays", text)
-        self.assertIn("1 ms interval", text)
-
-    def test_record_only_operations_never_receive_stress_delays(self):
-        self.script("""
-            import asyncio, sqlite3
-            async def run(db, stream):
-                db.execute("select 1").fetchone()
-                stream.read()
-            db = sqlite3.connect(":memory:")
-            with open(__file__) as stream:
-                asyncio.run(run(db, stream))
-            db.close()
-        """)
-        self.cli("stress", "--filesystem-delay", "5", "--", sys.executable, "app.py")
-        data = json.loads((self.root / "strato-stress.json").read_text())
-        self.assertEqual(data["stress"]["injections"], 0)
-        self.assertEqual(data["observations"], [])
-
-    def test_stress_no_injections_is_explicit(self):
-        (self.root / "project").mkdir()
-        self.script("""
-            import asyncio
+            import asyncio, time
             async def run():
-                open(__file__).close()
-                await asyncio.sleep(.01)
+                print("payload")
+                time.sleep(0.02)
+                time.sleep(0.01)
+                time.sleep(0.01)
+                time.sleep(0.01)
             asyncio.run(run())
         """)
-        result = self.cli(
-            "stress",
-            "--root",
-            "project",
-            "--filesystem-delay",
-            "10",
-            "--max-lag-ms",
-            "10000",
-            "--output",
-            "test.json",
-            "--",
-            sys.executable,
-            "app.py",
-        )
-        self.assertIn("no delays injected", result.stderr)
-        data = json.loads((self.root / "test.json").read_text())
-        self.assertEqual(data["stress"]["injections"], 0)
-        self.assertEqual(data["observations"], [])
+        result = self.cli("record", "--", sys.executable, "app.py")
+        self.assertEqual(result.stdout.strip(), "payload")
+        self.assertIn("Timer lag", result.stderr)
+        self.assertEqual(result.stderr.count("time.sleep"), 3)
+        self.assertIn("strato-runtime.json", result.stderr)
+        self.assertEqual(self.cli("report").stdout.count("time.sleep"), 4)
 
-    def test_stress_counts_a_deadline_missed_when_loop_stops_immediately(self):
-        self.script("""
-            import asyncio
-            loop = asyncio.new_event_loop()
-            def stop():
-                loop.stop()
-                open(__file__).close()
-            loop.call_soon(stop)
-            loop.run_forever()
-            loop.close()
-        """)
+    def test_record_reports_missing_loop_and_rejects_injected_timings(self):
+        self.script("pass")
+        result = self.cli("record", "--", sys.executable, "app.py")
+        self.assertIn("No asyncio loop was profiled", result.stderr)
+        (self.root / "old.json").write_text('{"version":"1.0","stress":{}}')
+        self.assertIn(
+            "injected timings", self.cli("report", "old.json", status=2).stderr
+        )
+
+    def test_removed_injection_command_never_runs_a_workload(self):
+        self.script("open('ran', 'w').close()")
         self.cli(
             "stress",
             "--filesystem-delay",
-            "20",
-            "--max-lag-ms",
-            "5",
-            "--",
-            sys.executable,
-            "app.py",
-            status=1,
-        )
-        data = json.loads((self.root / "strato-stress.json").read_text())
-        self.assertEqual(data["timer_lag"]["ticks"], 1)
-        self.assertGreater(data["timer_lag"]["max_ms"], 10)
-
-    def test_stress_rejects_missing_loop_and_interrupted_profiler(self):
-        for script in (
-            "pass",
-            """
-            import asyncio, sys
-            async def run():
-                sys.setprofile(None)
-                open(__file__).close()
-            asyncio.run(run())
-        """,
-        ):
-            self.script(script)
-            result = self.cli(
-                "stress",
-                "--filesystem-delay",
-                "1",
-                "--",
-                sys.executable,
-                "app.py",
-                status=2,
-            )
-            self.assertIn("incomplete loop profiling", result.stderr)
-
-    def test_stress_preserves_the_command_status_and_failed_operations(self):
-        self.script("""
-            import asyncio, os, sys
-            async def run():
-                try:
-                    os.stat('does-not-exist')
-                except FileNotFoundError:
-                    return 17
-            sys.exit(asyncio.run(run()))
-        """)
-        self.cli(
-            "stress",
-            "--filesystem-delay",
-            "15",
-            "--max-lag-ms",
             "1",
             "--",
             sys.executable,
             "app.py",
-            status=17,
+            status=2,
         )
-        data = json.loads((self.root / "strato-stress.json").read_text())
-        self.assertEqual(data["stress"]["injections"], 1)
-        self.assertEqual(data["observations"][0]["operation"], "os.stat")
-        self.assertNotIn("does-not-exist", str(data))
-
-    def test_invalid_stress_parameters_never_execute_the_workload(self):
-        self.script("open('ran', 'w').close()")
-        for args in (
-            [],
-            ["--filesystem-delay", "0"],
-            ["--filesystem-delay", "1001ms"],
-            ["--filesystem-delay", "nan"],
-            ["--filesystem-delay", "1", "--max-lag-ms", "inf"],
-            ["--filesystem-delay", "1", "--max-lag-ms", "0"],
-        ):
-            self.cli("stress", *args, "--", sys.executable, "app.py", status=2)
         self.assertFalse((self.root / "ran").exists())
 
     def test_invalid_inputs(self):

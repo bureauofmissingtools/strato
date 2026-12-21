@@ -23,6 +23,53 @@ fn stdout_json(output: &std::process::Output) -> Value {
 }
 
 #[test]
+fn short_help_focuses_on_everyday_commands_and_options() {
+    let short = run_strato(&["-h"]);
+    let long = run_strato(&["--help"]);
+    assert!(short.status.success() && long.status.success());
+    let short = String::from_utf8_lossy(&short.stdout);
+    let long = String::from_utf8_lossy(&long.stdout);
+    for name in ["check", "diff", "record"] {
+        assert!(short.contains(&format!("  {name} ")), "{short}");
+    }
+    for (name, parent) in [("report", "record"), ("overrides", "check")] {
+        assert!(!short.contains(&format!("  {name} ")), "{short}");
+        assert!(!long.contains(&format!("  {name} ")), "{long}");
+        let help = run_strato(&[parent, "--help"]);
+        assert!(String::from_utf8_lossy(&help.stdout).contains(&format!("strato {name} --help")));
+        assert!(run_strato(&[name, "--help"]).status.success());
+    }
+    let check = run_strato(&["check", "-h"]);
+    assert!(check.status.success());
+    let text = String::from_utf8_lossy(&check.stdout);
+    let options: Vec<_> = text
+        .split_whitespace()
+        .filter(|s| s.starts_with("--"))
+        .collect();
+    assert_eq!(
+        options,
+        [
+            "--config",
+            "--output",
+            "--severity",
+            "--all-paths",
+            "--details",
+            "--help"
+        ]
+    );
+}
+
+#[test]
+fn retired_commands_are_rejected_even_with_help() {
+    for name in ["starvation", "stress", "doctor", "impact"] {
+        let output = run_strato(&[name, "--help"]);
+        assert_eq!(output.status.code(), Some(2), "{name}: {output:?}");
+        assert_eq!(output.stdout, [] as [u8; 0]);
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unrecognized subcommand"));
+    }
+}
+
+#[test]
 fn help_documents_check_options() {
     let output = run_strato(&["check", "--help"]);
 
@@ -32,6 +79,12 @@ fn help_documents_check_options() {
         "--config",
         "--output",
         "--intervention-strategy",
+        "--impact",
+        "--explain-coverage",
+        "--fix",
+        "--limit",
+        "--strict",
+        "--baseline",
         "--severity",
         "--no-cache",
         "--clear-cache",

@@ -1,6 +1,6 @@
 # Measure an asyncio workload
 
-Use `strato check` to find paths that could block. Use `strato record` to see how often a supported operation ran on the event loop and how long it took. Then join those observations to the static paths with `strato report`.
+Use `strato check` to find paths that could block. Use `strato record` to see how often a supported operation ran on the event loop and how long it took. The [unstable build](./installation.md#unstable) prints a summary after a successful run. Use `strato report` to review all sites or compare them with static paths.
 
 **Only record commands you trust.** Recording executes the command with your permissions and environment. Choose a controlled workload and test data. The static check and the report reader do not run the application.
 
@@ -12,7 +12,11 @@ Save this as `main.py` in an empty directory or work in [`examples/runtime`](htt
 {{#include ../../../examples/runtime/main.py}}
 ```
 
-First capture the static paths from that directory.
+From that directory, run `strato record -- python main.py` for a quick measurement. Expect exit 0. The summary on stderr shows loop coverage, timer lag and up to three sites ranked by total elapsed time. Your program keeps stdout. Each run replaces the previous recording at the same path. Use `--output FILE` to keep separate runs.
+
+## Compare a recording with static paths
+
+Capture the static paths from the same directory.
 
 ```bash
 strato check . --all-paths --output json > check.json
@@ -31,7 +35,7 @@ On Python 3.9 or newer, replace `load()` inside `preview` with `await asyncio.to
 
 ## Interpret a recording
 
-Run `strato report` alone to rank observed sites by total elapsed time. Use the [recording options](./supporting-systems.md#record-and-report-options) to choose a different filename, project root or threshold. The threshold applies to **individual calls** and **timer delays**. Short calls still contribute to the count, total and maximum at each site.
+Run `strato report` alone to rank observed sites by total elapsed time. If an older recording contains injected delays, capture a fresh measurement with `strato record`. Use the [recording options](./supporting-systems.md#record-and-report-options) to choose a different filename, project root or threshold. The threshold applies to **individual calls** and **timer delays**. Short calls still contribute to the count, total and maximum at each site.
 
 The timer measures how late an asyncio callback runs, scheduled at 10 ms intervals. A delayed callback can reflect blocking work, scheduling pressure or profiling overhead. Strato measures lag separately from call times. A short loop run can end before the first tick.
 
@@ -82,7 +86,7 @@ A duration includes processing inside the client, callbacks and profiler overhea
 
 - **Startup.** Strato uses a temporary `sitecustomize` on `PYTHONPATH`. Run the Python interpreter directly without `-I`, `-E` or `-S`. The target environment does not need Strato installed. Let the program exit normally so it can save the recording.
 - **Loops.** The probe watches the thread running the standard `asyncio.BaseEventLoop.run_forever` method. It skips call profiling if another profiler is already active. Check the profiled run count before interpreting an empty report. Worker threads, child processes and alternative loop implementations can escape observation.
-- **Operations.** The probe covers selected implementations. Different drivers, patched methods, async clients, import machinery and native calls without profiler events can escape detection. An inherited method may use its defining class name, leaving the static site unmatched. [Stress testing](./stress.md#what-receives-a-delay) has a separate, narrower set of operations.
+- **Operations.** The probe covers selected implementations. Different drivers, patched methods, async clients, import machinery and native calls without profiler events can escape detection. An inherited method may use its defining class name, leaving the static site unmatched.
 - **Data.** The recording contains project-relative locations, operation names and aggregate measurements. It omits arguments such as query text, URLs and file paths passed to operations, along with locals and source text. External or unknown paths have no file or line. After 4,096 distinct sites the probe counts calls at additional sites in `dropped_calls`.
 
 Repeat the measurement with representative inputs. A quiet run covers only the operations and paths exercised under those conditions.

@@ -10,7 +10,8 @@ use strato_core::{AnalysisOptions, ConfigSource};
 #[command(
     name = "strato",
     version,
-    about = "Detect blocking calls in Python async contexts"
+    about = "Detect blocking calls in Python async contexts",
+    after_help = "Use strato <COMMAND> --help for advanced options."
 )]
 pub(crate) struct Cli {
     /// Command to execute.
@@ -21,7 +22,10 @@ pub(crate) struct Cli {
 /// Supported top-level commands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Analyze Python files under a path.
+    /// Find blocking calls in async Python.
+    #[command(
+        after_long_help = "Use strato overrides --help to inspect the library rules used by check."
+    )]
     Check {
         #[command(flatten)]
         project: Project,
@@ -29,104 +33,83 @@ pub(crate) enum Command {
         #[arg(long, value_enum)]
         output: Option<OutputFormat>,
         /// Show only coverage and environment details (text or JSON). Only coverage gates apply.
-        #[arg(long, conflicts_with_all = [
+        #[arg(hide_short_help = true, help_heading = "Coverage", long, conflicts_with_all = [
             "intervention_strategy", "severity", "write_baseline", "fail_on",
             "max_findings", "all_paths", "details", "quiet", "verbose",
         ])]
         explain_coverage: bool,
         /// Compare all helper fixes separately. Only coverage gates apply (text or JSON).
-        #[arg(long, conflicts_with_all = [
+        #[arg(hide_short_help = true, help_heading = "Migration planning", long, conflicts_with_all = [
             "explain_coverage", "intervention_strategy", "severity", "write_baseline",
             "fail_on", "max_findings", "all_paths", "details", "quiet", "verbose",
         ])]
         impact: bool,
         /// With --impact, simulate offloading a helper by definition. Repeat in plan order.
         #[arg(
+            hide_short_help = true,
+            help_heading = "Migration planning",
             long = "fix",
             requires = "impact",
-            hide_short_help = true,
             value_name = "FILE:LINE"
         )]
         fixes: Vec<String>,
         /// With --impact, show at most N helpers in text (default 10).
-        #[arg(long, requires = "impact", hide_short_help = true, value_name = "N")]
+        #[arg(
+            hide_short_help = true,
+            help_heading = "Migration planning",
+            long,
+            requires = "impact",
+            value_name = "N"
+        )]
         limit: Option<NonZeroUsize>,
         /// Override intervention point strategy.
-        #[arg(long, value_enum)]
+        #[arg(
+            hide_short_help = true,
+            help_heading = "Finding policy",
+            long,
+            value_enum
+        )]
         intervention_strategy: Option<InterventionStrategy>,
-        /// Override diagnostic severity.
+        /// Set finding severity. Warnings are advisory by default.
         #[arg(long, value_enum)]
         severity: Option<Severity>,
         /// Record current interventions and allow existing findings.
-        #[arg(long, value_name = "PATH", conflicts_with = "baseline")]
+        #[arg(
+            hide_short_help = true,
+            help_heading = "Finding policy",
+            long,
+            value_name = "PATH",
+            conflicts_with = "baseline"
+        )]
         write_baseline: Option<PathBuf>,
         /// Count findings of at least this severity toward failure (default error).
-        #[arg(long, value_enum)]
+        #[arg(
+            hide_short_help = true,
+            help_heading = "Finding policy",
+            long,
+            value_enum
+        )]
         fail_on: Option<Severity>,
         /// Allow up to this many ungrouped findings of qualifying severity.
-        #[arg(long)]
+        #[arg(hide_short_help = true, help_heading = "Finding policy", long)]
         max_findings: Option<usize>,
-        /// Show individual async interventions even when several share the same blocking site.
+        /// Show individual async callers for each blocking site.
         #[arg(long)]
         all_paths: bool,
-        /// Print every grouped diagnostic and warning instead of the top fixes.
+        /// Show every group and warning in text.
         #[arg(long)]
         details: bool,
         /// Suppress non-diagnostic output.
-        #[arg(short, long)]
+        #[arg(hide_short_help = true, help_heading = "Display", short, long)]
         quiet: bool,
         /// Show detailed analysis progress.
-        #[arg(short, long, action = ArgAction::Count)]
+        #[arg(hide_short_help = true, help_heading = "Display", short, long, action = ArgAction::Count)]
         verbose: u8,
     },
-    /// Compatibility spelling for check --impact.
-    #[command(hide = true)]
-    Impact {
-        #[command(flatten)]
-        project: Project,
-        /// Simulate offloading a helper at its project-relative definition. Include the column if shown. Repeat in plan order.
-        #[arg(long = "fix", value_name = "FILE:LINE")]
-        fixes: Vec<String>,
-        /// Maximum helpers in the text ranking. JSON and the cumulative plan always include all rows.
-        #[arg(long, default_value = "10", value_name = "N")]
-        limit: NonZeroUsize,
-        /// Impact report format, independent of the configured check format.
-        #[arg(long, value_enum, default_value = "text")]
-        output: ImpactFormat,
-    },
-    /// Look for loops that may starve other asyncio tasks (experimental).
-    Starvation {
-        #[command(flatten)]
-        project: Project,
-        /// Report and apply finding policy only to high-priority loops.
-        #[arg(long)]
-        high_only: bool,
-        /// Loop report format.
-        #[arg(long, value_enum, default_value = "text")]
-        output: ImpactFormat,
-    },
-    /// Simulate slow filesystem calls on the asyncio loop in a trusted Python workload.
-    Stress {
-        /// Milliseconds added per supported call, e.g. 5 or 5ms (maximum 1000).
-        #[arg(long, value_parser = milliseconds, value_name = "MS")]
-        filesystem_delay: f64,
-        /// Maximum lag in ms. In paired mode, fail on a new budget crossing.
-        #[arg(long, value_parser = milliseconds, value_name = "MS")]
-        max_lag_ms: Option<f64>,
-        /// Run the trusted command three times (warm-up, control, injected).
-        #[arg(long)]
-        paired: bool,
-        /// Path for the recording. Replaces the file on success.
-        #[arg(long, default_value = "strato-stress.json")]
-        output: PathBuf,
-        /// Limit injection to supported calls in files under this directory.
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        /// Python command and arguments after -- (e.g. -- python -m pytest).
-        #[arg(last = true, required = true, num_args = 1..)]
-        command: Vec<std::ffi::OsString>,
-    },
-    /// Run a trusted Python workload with opt-in local asyncio instrumentation.
+    /// Measure blocking calls and timer lag in a trusted Python workload.
+    #[command(
+        after_help = "Use strato report --help to review saved timings or compare them with static findings."
+    )]
     Record {
         /// Path for the recording. Replaces the file on success.
         #[arg(long, default_value = "strato-runtime.json")]
@@ -142,8 +125,9 @@ pub(crate) enum Command {
         command: Vec<std::ffi::OsString>,
     },
     /// Review an asyncio recording and optionally join it with static findings.
+    #[command(hide = true)]
     Report {
-        /// A local recording made with strato record or strato stress.
+        /// A local recording made with strato record.
         #[arg(default_value = "strato-runtime.json")]
         file: PathBuf,
         /// JSON from strato check . --all-paths --output json.
@@ -154,16 +138,7 @@ pub(crate) enum Command {
         fail_on_unmatched: bool,
         /// Observation report format.
         #[arg(long, value_enum, default_value = "text")]
-        output: ImpactFormat,
-    },
-    /// Compatibility spelling for check --explain-coverage.
-    #[command(hide = true)]
-    Doctor {
-        #[command(flatten)]
-        project: Project,
-        /// Diagnostic report format.
-        #[arg(long, value_enum, default_value = "text")]
-        output: ImpactFormat,
+        output: ReportFormat,
     },
     /// Find new blocking paths in Git changes, ignoring existing debt.
     #[command(
@@ -184,6 +159,7 @@ pub(crate) enum Command {
         output: DiffFormat,
     },
     /// Print the bundled library catalog or check an installed version (JSON).
+    #[command(hide = true)]
     Overrides {
         /// Python distribution name.
         distribution: Option<String>,
@@ -198,17 +174,7 @@ pub(crate) enum Command {
     },
 }
 
-fn milliseconds(value: &str) -> Result<f64, String> {
-    value
-        .strip_suffix("ms")
-        .unwrap_or(value)
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .ok_or_else(|| "expected a positive, finite duration in milliseconds".into())
-}
-
-/// Project scope, cache settings and coverage policy shared by analysis commands.
+/// Project scope, cache settings and coverage policy for check and its reports.
 #[derive(Debug, Args)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Project {
@@ -219,43 +185,69 @@ pub(crate) struct Project {
     #[arg(long, value_name = "PATH")]
     config: Option<PathBuf>,
     /// Analyze public async APIs as entry points even when called from other application code.
-    #[arg(long)]
+    #[arg(hide_short_help = true, help_heading = "Project scope", long)]
     public_api: bool,
     /// Analyze only the supplied files, without surrounding project sources.
-    #[arg(long)]
+    #[arg(hide_short_help = true, help_heading = "Project scope", long)]
     selected_only: bool,
     /// Include Git-ignored Python files.
-    #[arg(long)]
+    #[arg(hide_short_help = true, help_heading = "Project scope", long)]
     no_gitignore: bool,
-    /// Report only interventions absent from this Strato baseline (unavailable for starvation).
-    #[arg(long, value_name = "PATH")]
+    /// Report only interventions absent from this Strato baseline.
+    #[arg(
+        hide_short_help = true,
+        help_heading = "Finding policy",
+        long,
+        value_name = "PATH"
+    )]
     baseline: Option<PathBuf>,
     /// Fail on analysis warnings, including missing imports.
-    #[arg(long)]
+    #[arg(hide_short_help = true, help_heading = "Coverage", long)]
     fail_on_warning: bool,
     /// Fail on calls without a proven target.
-    #[arg(long)]
+    #[arg(hide_short_help = true, help_heading = "Coverage", long)]
     fail_on_unresolved: bool,
     /// Require both warning-free analysis and resolved calls.
-    #[arg(long)]
+    #[arg(hide_short_help = true, help_heading = "Coverage", long)]
     strict: bool,
     /// Enable the opt-in source-bearing syntax cache.
-    #[arg(long, conflicts_with = "no_cache")]
+    #[arg(
+        hide_short_help = true,
+        help_heading = "Cache",
+        long,
+        conflicts_with = "no_cache"
+    )]
     cache: bool,
     /// Disable caching for this run.
-    #[arg(long)]
+    #[arg(hide_short_help = true, help_heading = "Cache", long)]
     no_cache: bool,
     /// Clear the cache before analysis.
-    #[arg(long)]
+    #[arg(hide_short_help = true, help_heading = "Cache", long)]
     clear_cache: bool,
     /// Limit first-party source analysis to these dotted module prefixes.
-    #[arg(long, value_name = "MODULES", value_delimiter = ',')]
+    #[arg(
+        hide_short_help = true,
+        help_heading = "Project scope",
+        long,
+        value_name = "MODULES",
+        value_delimiter = ','
+    )]
     first_party: Vec<String>,
     /// Read installed versions from this metadata directory instead of auto-discovery (repeatable).
-    #[arg(long, value_name = "DIR")]
+    #[arg(
+        hide_short_help = true,
+        help_heading = "Project scope",
+        long,
+        value_name = "DIR"
+    )]
     site_packages: Vec<PathBuf>,
     /// Override Python version.
-    #[arg(long, value_name = "VER")]
+    #[arg(
+        hide_short_help = true,
+        help_heading = "Project scope",
+        long,
+        value_name = "VER"
+    )]
     python_version: Option<String>,
 }
 
@@ -283,7 +275,7 @@ impl Project {
 }
 
 #[derive(Copy, Clone, Debug, ValueEnum)]
-pub(crate) enum ImpactFormat {
+pub(crate) enum ReportFormat {
     Text,
     Json,
 }
