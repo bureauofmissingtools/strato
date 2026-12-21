@@ -84,6 +84,10 @@ Opt in to persistent syntax artifacts that can contain source code. Override wit
 
 Directory for those artifacts.
 
+## Git comparison policy
+
+Set `fail_on_coverage_loss = true` under `[tool.strato.diff]` to fail when [coverage declines](./ci.md#read-a-comparison). The default is false. Comparison policy is independent of the check budget.
+
 ## Blocking rules
 
 Put these keys in `[tool.strato.blocking]`.

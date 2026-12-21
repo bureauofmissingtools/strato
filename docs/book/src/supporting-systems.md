@@ -1,6 +1,6 @@
 # CLI and exit codes
 
-This manual follows `main`. Use the [unstable build](./installation.md#unstable) for automatic coverage advice and fix projections. On Strato 0.4.0, use `strato doctor .` and `strato impact .` for the separate reports.
+This manual follows `main`. Use the [unstable build](./installation.md#unstable) for Git comparisons, automatic coverage advice and fix projections. On Strato 0.4.0, use `strato doctor .` and `strato impact .` for the separate reports.
 
 ## CLI interface
 
@@ -110,10 +110,10 @@ Ordinary text checks [estimate the impact of competing helper fixes](./impact.md
 ## Diff options
 
 ```text
-strato diff BASE.json HEAD.json [--only-new] [--fail-on-coverage-loss] [--output text|json]
+strato diff [BASE|BASE...HEAD] [--staged] [--fail-on-coverage-loss] [--output text|json|github]
 ```
 
-Compare two full, expanded `check` reports in base-to-head order. Text groups paths at the async boundary and explains likely causes. The default policy rejects every added exposure. Use `--only-new` to keep likely refactors and resolution changes advisory. Review those groups for real behavior changes. Use `--output json` to inspect every chain, including paths that disappeared. Add `--fail-on-coverage-loss` to reject [reported coverage losses](./ci.md#read-a-comparison) even when no new path appears. See [how to generate compatible reports](./ci.md#compare-two-revisions).
+Run from the project root. Compare local edits with HEAD, pass `--staged` for index changes only, or name a target branch to include committed work since the merge base. Use `BASE...HEAD` for committed changes alone. `--staged` and a revision are mutually exclusive. Use `--output github` for annotations and a job summary. See [Git comparisons](./ci.md#compare-two-revisions) and [the reusable workflow](./ci.md#github-actions).
 
 ## Starvation options
 
@@ -151,7 +151,7 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 
 `check --impact` and `check --explain-coverage` return 0 with findings when the coverage policy passes. Use `--strict` to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.
 
-`diff` exits 0 for coverage losses alone unless `--fail-on-coverage-loss` is set. Incompatible reports exit 2. `report` ignores durations for exit status. Incomplete inputs to `--fail-on-unmatched` exit 2. `record` and `stress` preserve a failing child command's status, which can fall outside this table. If the child succeeds but recording fails, both exit 2. Incomplete loop profiling, mismatched paired workloads or missing timer samples for a pair or budget also make `stress` exit 2.
+`diff` exits 0 for coverage losses alone unless the coverage-loss gate is enabled. Missing history, incompatible scans and unusable snapshots exit 2. `report` ignores durations for exit status. Incomplete inputs to `--fail-on-unmatched` exit 2. `record` and `stress` preserve a failing child command's status, which can fall outside this table. If the child succeeds but recording fails, both exit 2. Incomplete loop profiling, mismatched paired workloads or missing timer samples for a pair or budget also make `stress` exit 2.
 
 A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use `strato check -v` to inspect analysis coverage, particularly after changing import paths.
 

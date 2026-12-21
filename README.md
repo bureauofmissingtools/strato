@@ -48,9 +48,24 @@ When several fixes are possible, the default text report on `main` estimates how
 
 [Try a migration with two routes to the same blocker](https://missingtools.dev/strato/impact.html).
 
+## Catch regressions in a pull request
+
+The [unstable build](https://missingtools.dev/strato/installation.html#unstable) compares Git snapshots directly. Run `strato diff` for local edits, `strato diff --staged` for the next commit or `strato diff origin/main` for the whole branch including your edits. Use `strato diff origin/main...HEAD` to compare committed changes only.
+
+Save this as `.github/workflows/strato.yml`. The [reusable workflow](https://missingtools.dev/strato/ci.html#github-actions) annotates new blocking paths and ignores existing debt. Pin a reviewed SHA in place of `main` for a stable rollout.
+
+```yaml
+name: Strato
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  strato:
+    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@main
+```
+
 ## Test responsiveness on the unstable build
 
-- **Review a PR.** [Compare expanded reports](https://missingtools.dev/strato/ci.html#compare-two-revisions) with `strato diff base.json head.json`. Inspect groups of callers and add `--only-new` to keep likely refactors and resolution changes advisory.
 - **Find long loops.** Use `strato starvation . --high-only` to start with the [highest-priority loops](https://missingtools.dev/strato/starvation.html). Omit the flag to review all candidates and ranking evidence.
 - **Test slow I/O.** For a trusted workload that's safe to run **three times**, use `strato stress --paired --filesystem-delay 5ms -- python -m pytest`. Compare the [control and injected timer lag](https://missingtools.dev/strato/stress.html#compare-against-a-control).
 - **Find gaps.** Run `strato report strato-stress.json --check check.json` to [review observed operations missing from the scan](https://missingtools.dev/strato/runtime.html#find-operations-the-static-report-missed). Generate `check.json` with `strato check . --all-paths --output json > check.json` from the same project and revision.

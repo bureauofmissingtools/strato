@@ -96,67 +96,93 @@ def check_impact(binary, root):
     return capture
 
 
-def check_diff(binary, project):
+def check_diff(binary, fixture):
+    project = shutil.copytree(fixture, fixture.parent / "PR example")
     source = project / "main.py"
     head = source.read_text(encoding="utf-8")
     base = head.split("async def handler_b")[0]
-    _, before, after = blocks("ci.md", "bash")
-    for snippet, name, contents in [(before, "base", base), (after, "head", head)]:
-        assert f"strato check . --all-paths --output json > {name}.json" in snippet
-        source.write_text(contents, encoding="utf-8")
-        data = run(binary, project, 1, "--all-paths", "--output", "json")
-        (project / f"{name}.json").write_text(data, encoding="utf-8")
-    assert "strato diff base.json head.json" in after
-    args = ("head.json", "--output", "json")
-    result = run(binary, project, 1, *args, path="base.json", command="diff")
-    diff = json.loads(result)
+    commands = "\n".join(blocks("ci.md", "bash"))
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+             "-c", "commit.gpgsign=false", *args],
+            cwd=project, text=True,
+        ).strip()
+
+    def compare(expected, *args):
+        result = subprocess.run(
+            [binary, "diff", *args], cwd=project, env=dict(os.environ, CI="false"),
+            text=True, capture_output=True, check=False,
+        )
+        assert result.returncode == expected, result
+        return result.stdout
+
+    git("init", "-q", "-b", "main")
+    source.write_text(base, encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "original caller")
+    original = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", original)
+    source.write_text(head, encoding="utf-8")
+    assert "handler_b" in compare(1)
+    compare(0, "--staged")
+    git("add", "main.py")
+    compare(1, "--staged")
+    compare(1, "origin/main")
+    compare(0, "origin/main...HEAD")
+    git("commit", "-qm", "second caller")
+    proposed = git("rev-parse", "HEAD")
+    compare(0)
+    for args in ("--staged", "origin/main", "origin/main...HEAD"):
+        assert f"strato diff {args}" in commands
+    diff = json.loads(compare(1, "origin/main...HEAD", "--output", "json"))
     (new,) = diff["new_exposures"]
     assert new["entry"]["function"] == "handler_b" and new["existing_terminal"]
     assert new["change"] == "new_intervention"
     assert new["chain"][-1]["function"] == "time.sleep"
     assert len(diff["groups"]) == diff["gated_exposures"] == 1
-    run(binary, project, 1, *args, "--only-new", path="base.json", command="diff")
     assert diff["unchanged"] == 1 and not diff["no_longer_observed"]
-    run(binary, project, 0, "head.json", path="head.json", command="diff")
-    if sys.platform.startswith("linux"):
-        check_comparison_action(binary, project, base, head)
+    assert diff["base"] == original and diff["head"] == proposed
+    if not sys.platform.startswith("linux"):
+        return
 
+    # Exercise the actual job step with a local CLI and a disposable repository.
+    workflow = (ROOT / ".github/workflows/diff.yml").read_text(encoding="utf-8")
+    script = workflow.split("      - name: Compare pull request\n")[1].split("        run: |\n")[1]
+    (project.parent / "strato-bin").mkdir()
+    (project.parent / "strato-bin/strato").symlink_to(binary)
+    summary = project.parent / "summary.md"
+    env = dict(os.environ, GITHUB_WORKSPACE=str(project), RUNNER_TEMP=str(project.parent),
+               GITHUB_STEP_SUMMARY=str(summary), BASE=original, HEAD_SHA=proposed,
+               STRATO_ADVISORY="false", PROJECT=".", CI="true")
 
-def check_comparison_action(binary, project, base, head):
-    earlier = shutil.copytree(project, project.parent / "earlier version")
-    (earlier / "main.py").write_text(base, encoding="utf-8")
-    env = dict(
-        os.environ,
-        PATH=str(binary.parent) + os.pathsep + os.environ["PATH"],
-        RUNNER_TEMP=str(project.parent),
-        BASE_PATH=str(earlier),
-        SCAN_PATH=str(project),
-        STRICT="false",
-    )
-
-    def compare(expected, fail="false", only_new="false"):
+    def job(expected, **overrides):
         result = subprocess.run(
-            ["bash", ROOT / "scripts/compare-projects.sh"],
-            check=False,
-            env=dict(env, FAIL_ON_COVERAGE_LOSS=fail, ONLY_NEW=only_new),
-            capture_output=True,
-            text=True,
+            ["bash", "-eo", "pipefail", "-c", script], cwd=project,
+            env=dict(env, **overrides), check=False, text=True, capture_output=True,
         )
         assert result.returncode == expected, result
         return result.stdout
 
-    assert "handler_b" in compare(1)
-    assert "handler_b" in compare(1, only_new="true")
-    compare(2, only_new="invalid")
-    source = project / "main.py"
+    assert "::error file=main.py" in job(1)
+    assert "handler_b" in summary.read_text() and diff["reproduce"] in summary.read_text()
+    assert "::warning file=main.py" in job(0, STRATO_ADVISORY="true")
+    job(0, HEAD_SHA=original)
+    job(2, HEAD_SHA="0" * 40, STRATO_ADVISORY="true")
+    job(2, BASE="", STRATO_ADVISORY="true")
+    job(2, PROJECT="..", STRATO_ADVISORY="true")
+    job(2, PROJECT="missing")
     source.write_text(base + "\ndef call(f): f()\n", encoding="utf-8")
-    assert "unresolved_calls" in compare(0)
-    assert "unresolved_calls" in compare(1, "true")
-    env["STRICT"] = "true"
-    assert "Coverage gate failed  unresolved_calls" in compare(1)
-    source.write_text(base, encoding="utf-8")
-    assert "1 finding" in compare(0)
-    source.write_text(head, encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "coverage change")
+    assert "unresolved_calls" in job(0, HEAD_SHA=git("rev-parse", "HEAD"))
+    (project / "pyproject.toml").write_text(
+        "[tool.strato.diff]\nfail_on_coverage_loss=true\n", encoding="utf-8"
+    )
+    git("add", ".")
+    git("commit", "-qm", "gate coverage")
+    assert "unresolved_calls" in job(1, HEAD_SHA=git("rev-parse", "HEAD"))
 
 
 def check_responsiveness(binary, root):
