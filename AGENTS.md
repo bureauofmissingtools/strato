@@ -10,14 +10,14 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 ## Work tracking
 
 - For projects tracked in Linear, search for matching issues and projects before creating records. Track exploration separately from delivery commitments.
-- Keep statuses, blockers and milestones current. On completion, record the outcome, date and links to relevant commits, pull requests or experiments. If Linear is unavailable, report what remains to sync.
+- Automatically update issue and project statuses, blockers and milestones as work progresses. On completion, record the outcome, date and links to relevant commits, pull requests or experiments. If Linear is unavailable, report what remains to sync.
 
 ## Engineering and interfaces
 
 - Preserve strict type checks. Fix compiler and linter errors. Avoid suppressions and justify any necessary exception at the narrowest scope.
 - Test behavior changes, including error paths and edge cases. Never weaken tests, coverage requirements or lint rules just to pass CI.
 - Prefer event-driven updates for real-time progress and state changes. Restore current state on reconnect.
-- Keep interfaces keyboard accessible, make focus visible and expose meaningful names, roles and states to assistive technology. Check web layouts at phone and desktop widths.
+- Keep interfaces keyboard accessible, make focus visible and expose meaningful names, roles, values, states and actions to assistive technology. Check web layouts at phone and desktop widths.
 
 ## Infrastructure and releases
 
