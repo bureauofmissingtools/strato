@@ -5,23 +5,23 @@ on:
 permissions:
   contents: read
 jobs:
-  reusable:
-    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@15f48417907e9dca897be75d15e8553b1e36d54c
-    with:
-      path: services/catalog
-  advisory:
+  enforce:
     runs-on: ubuntu-24.04
     steps:
-      - uses: bureauofmissingtools/strato@15f48417907e9dca897be75d15e8553b1e36d54c
+      - uses: bureauofmissingtools/strato@v1
         id: scan
-        with:
-          advisory: true
-      - name: Verify advisory status
+      - name: Verify raw exit code
+        if: always()
         run: test "${{ steps.scan.outputs.exit-code }}" = 1
+  advisory:
+    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@v1.0.0
+    with:
+      path: services/catalog
+      advisory: true
   invalid-project:
     runs-on: ubuntu-24.04
     steps:
-      - uses: bureauofmissingtools/strato@15f48417907e9dca897be75d15e8553b1e36d54c
+      - uses: bureauofmissingtools/strato@v1.0.0
         id: scan
         with:
           path: does-not-exist
