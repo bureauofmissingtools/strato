@@ -1,41 +1,77 @@
 name: Strato
-description: Check an asyncio project and save SARIF
+description: Find new blocking calls in asyncio pull requests
 inputs:
   path:
-    description: Path to check within the checked-out repository
+    description: Project directory relative to the repository root
     default: '.'
-  strict:
-    description: Also reject warnings and unresolved calls
+  advisory:
+    description: Warn on regressions. Setup and analysis errors still fail.
     default: 'false'
 outputs:
   exit-code:
-    description: Strato exit code
-    value: ${{ steps.check.outputs.exit-code }}
-  sarif:
-    description: Absolute path to the SARIF file, if produced
-    value: ${{ steps.check.outputs.sarif }}
+    description: Strato exit code before applying advisory mode
+    value: ${{ steps.diff.outputs.exit-code }}
 runs:
   using: composite
   steps:
-    - name: Analyze project
-      id: check
+    - name: Prepare Strato
+      id: setup
       shell: bash
       env:
-        SCAN_PATH: ${{ inputs.path }}
-        STRICT: ${{ inputs.strict }}
+        ADVISORY: ${{ inputs.advisory }}
       run: |
-        args=()
-        case "$STRICT" in
-          true) args+=(--strict) ;;
-          false) ;;
-          *) echo "strict must be true or false" >&2; exit 2 ;;
-        esac
-        report=$(mktemp "$RUNNER_TEMP/strato.XXXXXX")
-        status=0
-        strato check --all-paths --output sarif "${args[@]}" -- "$SCAN_PATH" >"$report" || status=$?
-        echo "exit-code=$status" >> "$GITHUB_OUTPUT"
-        if [[ -s "$report" ]]; then
-          mv "$report" "$report.sarif"
-          echo "sarif=$report.sarif" >> "$GITHUB_OUTPUT"
+        if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+          echo "::error::Run Strato on a pull_request event."
+          exit 2
         fi
-        exit "$status"
+        if [[ "$ADVISORY" != true && "$ADVISORY" != false ]]; then
+          echo "::error::advisory must be true or false."
+          exit 2
+        fi
+        revision=5020d619659fa3a77b375f8199b7edbb77a4eeb6
+        echo "revision=$revision" >> "$GITHUB_OUTPUT"
+        echo "bin=$RUNNER_TEMP/strato-bin-$revision" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      id: cli
+      with:
+        path: ${{ steps.setup.outputs.bin }}
+        key: strato-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup.outputs.revision }}
+    # Build only trusted sources until the Git comparison ships on PyPI.
+    - name: Install pinned Strato
+      if: steps.cli.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        STRATO_REV: ${{ steps.setup.outputs.revision }}
+        BIN: ${{ steps.setup.outputs.bin }}
+        CARGO_PROFILE_DEV_DEBUG: '0'
+        CARGO_INCREMENTAL: '0'
+      run: |
+        source_dir=$(mktemp -d)
+        trap 'rm -rf -- "$source_dir"' EXIT
+        cd "$source_dir"
+        git init -q
+        git fetch --depth=1 https://github.com/bureauofmissingtools/strato.git "$STRATO_REV"
+        git checkout --detach "$STRATO_REV"
+        git submodule update --init --depth=1 vendor/ruff
+        cargo build --locked -p strato_cli --target-dir target
+        install -D target/debug/strato "$BIN/strato"
+    # Save before the comparison so a rejected PR can reuse the build on its next push.
+    - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      if: steps.cli.outputs.cache-hit != 'true'
+      with:
+        path: ${{ steps.setup.outputs.bin }}
+        key: ${{ steps.cli.outputs.cache-primary-key }}
+    - name: Compare pull request
+      id: diff
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPOSITORY: ${{ github.server_url }}/${{ github.repository }}.git
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        PROJECT: ${{ inputs.path }}
+        STRATO_ADVISORY: ${{ inputs.advisory }}
+        STRATO: ${{ steps.setup.outputs.bin }}/strato
+      run: bash "$GITHUB_ACTION_PATH/scripts/compare-pr.sh"

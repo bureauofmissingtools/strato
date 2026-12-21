@@ -147,32 +147,39 @@ def check_diff(binary, fixture):
     if not sys.platform.startswith("linux"):
         return
 
-    # Exercise the actual job step with a local CLI and a disposable repository.
-    workflow = (ROOT / ".github/workflows/diff.yml").read_text(encoding="utf-8")
-    script = workflow.split("      - name: Compare pull request\n")[1].split("        run: |\n")[1]
-    (project.parent / "strato-bin").mkdir()
-    (project.parent / "strato-bin/strato").symlink_to(binary)
+    # Use the same script as the composite Action against local Git objects.
+    script = ROOT / "scripts/compare-pr.sh"
+    output = project.parent / "action-output"
     summary = project.parent / "summary.md"
-    env = dict(os.environ, GITHUB_WORKSPACE=str(project), RUNNER_TEMP=str(project.parent),
+    env = dict(os.environ, REPOSITORY=str(project), RUNNER_TEMP=str(project.parent),
+               GITHUB_OUTPUT=str(output), STRATO=str(binary),
                GITHUB_STEP_SUMMARY=str(summary), BASE=original, HEAD_SHA=proposed,
                STRATO_ADVISORY="false", PROJECT=".", CI="true")
 
     def job(expected, **overrides):
+        output.write_text("")
         result = subprocess.run(
-            ["bash", "-eo", "pipefail", "-c", script], cwd=project,
+            ["bash", script], cwd=project.parent,
             env=dict(env, **overrides), check=False, text=True, capture_output=True,
         )
         assert result.returncode == expected, result
+        assert not list(project.parent.glob("strato-pr.*"))
         return result.stdout
 
     assert "::error file=main.py" in job(1)
     assert "handler_b" in summary.read_text() and diff["reproduce"] in summary.read_text()
     assert "::warning file=main.py" in job(0, STRATO_ADVISORY="true")
+    assert output.read_text().strip() == "exit-code=1"
     job(0, HEAD_SHA=original)
+    assert output.read_text().strip() == "exit-code=0"
     job(2, HEAD_SHA="0" * 40, STRATO_ADVISORY="true")
     job(2, BASE="", STRATO_ADVISORY="true")
     job(2, PROJECT="..", STRATO_ADVISORY="true")
-    job(2, PROJECT="missing")
+    job(2, PROJECT="nested/../../outside")
+    job(2, PROJECT=".git/objects")
+    job(2, PROJECT="/")
+    job(2, PROJECT="missing", STRATO_ADVISORY="true")
+    assert output.read_text().strip() == "exit-code=2"
     source.write_text(base + "\ndef call(f): f()\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-qm", "coverage change")
