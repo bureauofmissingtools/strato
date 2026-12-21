@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-3870537f.js";
+            window.path_to_searchindex_js = "searchindex-edeea343.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3d0c383d.js"></script>
@@ -222,6 +222,8 @@ exclude = ["generated/**"]
 <p>Opt in to persistent syntax artifacts that can contain source code. Override with <code>--cache</code> or <code>--no-cache</code>.</p>
 <p><strong><code>cache_dir</code></strong> (<code>str</code>, default <code>".strato_cache"</code>)</p>
 <p>Directory for those artifacts.</p>
+<h2 id="git-comparison-policy"><a class="header" href="#git-comparison-policy">Git comparison policy</a></h2>
+<p>Set <code>fail_on_coverage_loss = true</code> under <code>[tool.strato.diff]</code> to fail when <a href="./ci.html#read-a-comparison">coverage declines</a>. The default is false. Comparison policy is independent of the check budget.</p>
 <h2 id="blocking-rules"><a class="header" href="#blocking-rules">Blocking rules</a></h2>
 <p>Put these keys in <code>[tool.strato.blocking]</code>.</p>
 <p><strong><code>add</code></strong> (list, default <code>[]</code>)</p>

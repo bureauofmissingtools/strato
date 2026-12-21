@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-3870537f.js";
+            window.path_to_searchindex_js = "searchindex-edeea343.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3d0c383d.js"></script>
@@ -783,6 +783,8 @@ exclude = ["generated/**"]
 <p>Opt in to persistent syntax artifacts that can contain source code. Override with <code>--cache</code> or <code>--no-cache</code>.</p>
 <p><strong><code>cache_dir</code></strong> (<code>str</code>, default <code>".strato_cache"</code>)</p>
 <p>Directory for those artifacts.</p>
+<h2 id="git-comparison-policy"><a class="header" href="#git-comparison-policy">Git comparison policy</a></h2>
+<p>Set <code>fail_on_coverage_loss = true</code> under <code>[tool.strato.diff]</code> to fail when <a href="#read-a-comparison">coverage declines</a>. The default is false. Comparison policy is independent of the check budget.</p>
 <h2 id="blocking-rules"><a class="header" href="#blocking-rules">Blocking rules</a></h2>
 <p>Put these keys in <code>[tool.strato.blocking]</code>.</p>
 <p><strong><code>add</code></strong> (list, default <code>[]</code>)</p>
@@ -1143,7 +1145,82 @@ if [ "$status" -gt 1 ]; then exit "$status"; fi
 <p>Moving a call down the file usually preserves its identity. Editing an expression, renaming its enclosing function or moving it between files may invalidate an entry. Review repeated identical calls carefully because their occurrence numbers distinguish them. Keep separate baselines for independent projects.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="run-in-ci"><a class="header" href="#run-in-ci">Run in CI</a></h1>
-<p>Pin the CLI revision, project dependencies, stubs and Python target consistently. Run at the project root. For a monorepo, check each independently configured service with its own baseline and SARIF category.</p>
+<p>Use <code>strato diff</code> to stop a pull request from introducing blocking paths. Existing paths can stay in the project. No baseline, report files or second checkout are required. For the Git interface, use the <a href="#unstable">development build</a> until the next release.</p>
+<h2 id="github-actions"><a class="header" href="#github-actions">GitHub Actions</a></h2>
+<p>Save this as <code>.github/workflows/strato.yml</code> in the project you want to check.</p>
+<pre><code class="language-yaml">name: Strato
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  strato:
+    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@main
+</code></pre>
+<p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/diff.yml">reusable workflow</a> checks out the pull request head with full history. It compares the common ancestor of the event’s base and head commits with the head commit. It annotates the changed calls and writes a job summary with an exact local reproduction command. It uses read-only repository permissions and runs no project code or dependency installation. It builds a pinned Strato executable on a cache miss, so cold jobs take longer. Pin the workflow to a reviewed commit SHA for a stable rollout.</p>
+<p>To try it without blocking merges, add <code>with</code> under the calling job. Set <code>path</code> to a service root in a monorepo. Both inputs are optional.</p>
+<pre><code class="language-yaml">jobs:
+  strato:
+    uses: bureauofmissingtools/strato/.github/workflows/diff.yml@main
+    with:
+      path: services/catalog
+      advisory: true
+</code></pre>
+<p>Advisory mode shows warnings and allows exit 1. An invalid path, missing commit or failed comparison still fails the job. Use a separate job for each independently configured service. For projects that need installed libraries or stubs, run the CLI in your own prepared environment.</p>
+<h3 id="compare-pull-request-checkouts"><a class="header" href="#compare-pull-request-checkouts">Compare pull request checkouts</a></h3>
+<p>In other CI systems, install the same Strato revision used by your team and fetch both commits and their history into one checkout. Run from the project root. Replace <code>origin/main</code> and <code>HEAD</code> with the target and actual proposal SHAs when the runner checks out a synthetic merge.</p>
+<pre><code class="language-bash">strato diff origin/main...HEAD
+</code></pre>
+<p>Exit <strong>0</strong> permits the change, <strong>1</strong> rejects a regression or configured coverage loss and <strong>2</strong> means the comparison failed. With <code>CI=true</code> or <code>CI=1</code>, bare <code>strato diff</code> returns 2 to avoid accidentally testing a clean checkout. If history is missing, fetch the refs and deepen the clone. For GitHub’s checkout action, use <code>fetch-depth: 0</code>.</p>
+<h3 id="upload-a-full-scan"><a class="header" href="#upload-a-full-scan">Upload a full scan</a></h3>
+<p>For SARIF, the <a href="https://github.com/bureauofmissingtools/strato/blob/main/action.yml">composite Action</a> runs a separate full <code>check</code> with the installed Strato binary. It accepts <code>path</code> and <code>strict</code>, uses <code>--all-paths</code> and returns <code>exit-code</code> and <code>sarif</code>. The <a href="https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/ci.yml">scan job</a> demonstrates uploading a full report after a policy rejection.</p>
+<h2 id="compare-two-revisions"><a class="header" href="#compare-two-revisions">Compare two revisions</a></h2>
+<p>Work from the service directory containing its <code>pyproject.toml</code>, or the directory containing the complete project if it has no configuration.</p>
+<pre><code class="language-bash">strato diff
+strato diff --staged
+strato diff origin/main
+strato diff origin/main...HEAD
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Command</th><th>What Strato compares</th></tr>
+</thead>
+<tbody>
+<tr><td><code>strato diff</code></td><td>HEAD against local files, including staged, unstaged and nonignored untracked files</td></tr>
+<tr><td><code>strato diff --staged</code></td><td>HEAD against the Git index, including staged deletions</td></tr>
+<tr><td><code>strato diff origin/main</code></td><td>The merge base of origin/main and HEAD against local files</td></tr>
+<tr><td><code>strato diff A...B</code></td><td>The merge base of A and B against commit B, ignoring local edits</td></tr>
+</tbody>
+</table>
+</div>
+<p>The merge base is the last common ancestor. If the target branch fixed an old blocker after you branched, the unchanged path on your branch does not count as a regression. Strato uses local Git objects and never switches branches, stashes changes or fetches history.</p>
+<p>Try <a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a12_multiple_callers">A12</a> in a fresh repository. Commit the example without <code>handler_b</code>, then restore that function. Expect <code>strato diff</code> to exit 1 with a new path through <code>handler_b</code> and one unchanged path. Before staging, <code>strato diff --staged</code> exits 0. Stage the file and it exits 1.</p>
+<h3 id="what-is-analyzed"><a class="header" href="#what-is-analyzed">What is analyzed</a></h3>
+<p>Both snapshots include Python sources, stubs, TOML files and Git ignore rules. Strato analyzes the entire selected service on each side, including unchanged callers of edited helpers. The project directory is the configuration root. Use repository-relative project layouts and keep source roots, stub roots and TOML library rules inside the repository. Linked sources, unmerged index entries, incompatible analysis settings and snapshots with no analyzable sources can prevent comparison. Submodule contents are outside the parent Git tree.</p>
+<p>Both scans share the current Python environment. For reproducibility, pin the CLI and dependencies. Python targets, source roots, library selections and analysis rules must match. Strato bypasses the syntax cache, baselines and inline waivers for comparisons. A baseline accepts a blocking intervention. A new caller of an accepted intervention can still introduce a regression.</p>
+<h2 id="read-a-comparison"><a class="header" href="#read-a-comparison">Read a comparison</a></h2>
+<p>Review each regression once. Several operations behind the same async boundary can appear in one group. Strato highlights a changed call on a representative chain when available, otherwise the async boundary. Follow the chain to the terminal operation. A path count does not measure latency or frequency.</p>
+<p>Use <code>strato diff origin/main...HEAD --output json</code> for structured results. Version <code>2.0</code> includes the resolved <code>base</code> and <code>head</code>, project prefix, <code>reproduce</code> command, <code>regressions</code>, <code>groups</code>, <code>new_exposures</code>, <code>unchanged</code>, <code>no_longer_observed</code>, <code>coverage_losses</code> and <code>exit_code</code>. Each group has a representative <code>location</code>, a <code>changed_line</code> flag, a chain and remediation help. The number of individual gated paths is <code>gated_exposures</code>.</p>
+<p>Exposure identity includes the entry file, async function and <a href="#fingerprints">intervention fingerprint</a>. Moving a function down the file preserves identity. Renaming it can produce a removal and an addition.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Change</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>new_entry</code></td><td>A new caller reaches an existing async boundary and blocking site.</td></tr>
+<tr><td><code>new_intervention</code></td><td>A new async boundary reaches an existing blocking site.</td></tr>
+<tr><td><code>new_terminal</code></td><td>The blocking site or its identity is new.</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="review-likely-refactors-and-resolution-changes"><a class="header" href="#review-likely-refactors-and-resolution-changes">Review likely refactors and resolution changes</a></h3>
+<p>Only <code>new_exposure</code> fails by default. Strato keeps <code>boundary_changed</code>, <code>possible_refactor</code> and <code>newly_resolved</code> paths advisory. Refactor attribution requires a unique pairing within the same entry. A matching callee can still receive different arguments, so review the advisory groups too.</p>
+<p>Coverage losses include missing files or stubs, failed sources, additional unresolved calls, newly missing imports and new warnings. A deletion can be intentional. Unresolved calls are compared by count per file. Investigate unexpected changes with <a href="#inspect-coverage">coverage details</a>. Disappearing paths alone cannot prove a fix.</p>
+<p>Use <code>--fail-on-coverage-loss</code> to gate losses, or commit the following setting. The policy applies if enabled on either side. Existing gaps shared by both scans do not fail it.</p>
+<pre><code class="language-toml">[tool.strato.diff]
+fail_on_coverage_loss = true
+</code></pre>
 <h2 id="choose-a-policy"><a class="header" href="#choose-a-policy">Choose a policy</a></h2>
 <p>Start with <code>strato check . --severity warning -v</code> to review findings without failing on them under the default policy. Check <a href="#what-a-clean-run-means">coverage</a> before enabling a gate.</p>
 <ul>
@@ -1158,85 +1235,11 @@ if [ "$status" -gt 1 ]; then exit "$status"; fi
 <pre><code class="language-bash">strato check . --baseline .strato-baseline.json --fail-on-warning --output json &gt; report.json
 </code></pre>
 <p>Preserve the command’s status. A failed policy can still produce a usable report. Handle <a href="#when-is-there-a-report">missing output</a> before parsing. To use the same policy in a hook or Action, set <code>baseline</code> and <code>fail_on_warning</code> under <code>[tool.strato]</code>.</p>
-<h2 id="compare-two-revisions"><a class="header" href="#compare-two-revisions">Compare two revisions</a></h2>
-<p>Use <code>strato diff</code> to fail a pull request when a new async entry reaches a known blocker or a change introduces a new blocking site. A <a href="#baseline-format">baseline</a> accepts an intervention by fingerprint. A comparison also tracks <strong>which async entry can reach it</strong>.</p>
-<p>Generate a full report at the project root of the base revision. Omit <code>--selected-only</code> and <code>--first-party</code>. Use a configuration without a baseline. Keep <code>base.json</code> as a build artifact.</p>
-<pre><code class="language-bash">status=0
-strato check . --all-paths --output json &gt; base.json || status=$?
-if [ "$status" -gt 1 ]; then exit "$status"; fi
-</code></pre>
-<p>Repeat on the proposed revision with the same Strato version, Python target, source roots, analysis settings and library overrides. Bring <code>base.json</code> into this job before running the comparison.</p>
-<pre><code class="language-bash">status=0
-strato check . --all-paths --output json &gt; head.json || status=$?
-if [ "$status" -gt 1 ]; then exit "$status"; fi
-strato diff base.json head.json
-</code></pre>
-<p>Both <code>check</code> commands can exit 1 and still produce valid reports. The snippets let <code>diff</code> decide whether the change should fail the job. A grouped report, partial scan, active baseline or waived finding can hide callers. Strato rejects these inputs and incompatible reports with exit 2.</p>
-<p>Add <code>--fail-on-coverage-loss</code> to the <code>diff</code> command to fail with exit 1 when the comparison detects a coverage loss, even if no new exposure appears. Existing gaps shared by both revisions do not trigger this option. Use the <a href="#choose-a-policy">check policies</a> to reject existing gaps too.</p>
-<p>To reproduce, copy <a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a12_multiple_callers">A12</a> into an empty directory. Remove <code>handler_b</code> for the base scan and restore it for the second scan. Expect <strong>exit 1</strong>, one unchanged exposure and one new exposure. Both handlers reach the same <code>time.sleep</code>. The call to <code>helper()</code> in <code>handler_b</code> is a new async boundary, so the change is <code>new_intervention</code>. Repeating the comparison with identical reports exits 0.</p>
-<h3 id="read-a-comparison"><a class="header" href="#read-a-comparison">Read a comparison</a></h3>
-<p>Strato groups new paths by the async function that calls synchronous code, the kind of change and its likely cause. Suppose four callers each upload two files through the same async helper. If the helper checks and opens each file inline, the comparison can show all 16 paths as a single group. The text view gives a shortest example chain and counts callers, boundary calls and blocking sites. Use <code>strato diff base.json head.json --output json</code> to inspect every path. Each exposure combines the entry’s file and function name with the <a href="#fingerprints">intervention fingerprint</a>. Moving a function down a few lines preserves its identity. Renaming it can produce a removal and an addition.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th><code>change</code> in <code>new_exposures</code></th><th>What to review</th></tr>
-</thead>
-<tbody>
-<tr><td><code>new_entry</code></td><td>A different async caller reaches an existing intervention. Check the caller even if a baseline already accepts that intervention.</td></tr>
-<tr><td><code>new_intervention</code></td><td>A different async boundary reaches an existing blocking site. Inspect the call at <code>intervention_location</code>.</td></tr>
-<tr><td><code>new_terminal</code></td><td>The base scan had no matching blocking site. Check <code>terminal_location</code> for a new operation or a change to its identity.</td></tr>
-</tbody>
-</table>
-</div>
-<ul>
-<li><code>groups</code> lists the boundary <code>owner</code>, distinct <code>entries</code>, <code>interventions</code>, <code>terminals</code>, operation <code>targets</code>, a representative <code>chain</code> and the number of <code>paths</code>. Grouping leaves the individual exposures and exit status intact.</li>
-<li><code>new_exposures</code> lists the entry, <code>chain</code>, intervention and terminal locations, fingerprints and target for each addition. <code>existing_terminal</code> is true when the base report already contained the blocking site.</li>
-<li><code>unchanged</code> counts matches. <code>no_longer_observed</code> lists missing paths with their original chains. Check why they disappeared before counting them as fixes.</li>
-<li><code>coverage_losses</code> flags missing sources or stubs, failed files, newly missing imports, omitted local definitions, extra unresolved calls and new warnings. A deliberately deleted file can appear here. Unresolved calls are compared by count per file, so one newly unresolved call can replace another undetected. Review unexpected changes with <a href="#inspect-coverage"><code>strato check --explain-coverage</code></a>.</li>
-<li><code>gated_exposures</code> counts paths with <code>gated</code> set to true. A positive count or a coverage loss with <code>fail_on_coverage_loss</code> enabled gives <code>exit_code</code> 1. Otherwise it is 0.</li>
-</ul>
-<h3 id="review-likely-refactors-and-resolution-changes"><a class="header" href="#review-likely-refactors-and-resolution-changes">Review likely refactors and resolution changes</a></h3>
-<p>By default every new path counts. To make likely refactors and improved resolution advisory, run <code>strato diff base.json head.json --only-new</code>. Expect exit 0 if every new path is advisory and any separate coverage policy passes. In the A12 example above, the new caller still gives exit 1. The JSON flag <code>only_new</code> records the policy. Each group and new exposure has an <code>attribution</code> and a <code>gated</code> flag.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Attribution</th><th>Evidence</th><th>Counts with <code>--only-new</code></th></tr>
-</thead>
-<tbody>
-<tr><td><code>new_exposure</code></td><td>A new caller, a new operation or insufficient evidence to pair the addition</td><td>Yes</td></tr>
-<tr><td><code>boundary_changed</code></td><td>The same async entry lost a path to the same terminal fingerprint and gained one through a different boundary</td><td>No</td></tr>
-<tr><td><code>possible_refactor</code></td><td>The same async entry lost a path with the same operation and identical call expression, for example after moving code to another helper</td><td>No</td></tr>
-<tr><td><code>newly_resolved</code></td><td>A direct call to the same unique callee in the same async definition and file was unresolved in the base</td><td>No</td></tr>
-</tbody>
-</table>
-</div>
-<p>After removing exact matches, Strato assigns <code>boundary_changed</code> or <code>possible_refactor</code> only when the evidence pairs one removed path with one addition. The new path includes <code>previous_location</code> for the earlier boundary. The removed path stays visible in <code>no_longer_observed</code>. Expanded JSON checks can include <code>coverage.call_origins</code> with source positions and hashes of the call expression or the enclosing name and callee. Older reports without these hints can still match terminal fingerprints.</p>
-<p>Review advisory paths too. New argument values, a change in receiver type or a loop around an existing call can make an operation much more expensive. The callee match ignores arguments, so use the default gate if you need to review every new path. Neither policy measures runtime frequency.</p>
-<h2 id="github-actions"><a class="header" href="#github-actions">GitHub Actions</a></h2>
-<p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/ci.yml#L12">working scan job</a> downloads the tested Linux wheel, installs it, checks a directory and uploads SARIF. It grants <code>contents: read</code>, <code>actions: read</code> and <code>security-events: write</code> on pushes to main.</p>
-<p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/action.yml">composite Action</a> expects <code>strato</code> on PATH. Pin the Action and binary together. It accepts <code>path</code> and <code>strict</code>, uses <code>--all-paths</code> and returns <code>exit-code</code> and, when available, <code>sarif</code>. Run the upload even on a policy rejection if the SARIF output exists. The scan step preserves failure status.</p>
-<h3 id="compare-pull-request-checkouts"><a class="header" href="#compare-pull-request-checkouts">Compare pull request checkouts</a></h3>
-<p>To gate new exposures, check out the base and proposed revisions side by side. With a matching <a href="#unstable">unstable CLI</a> already on PATH, add these steps to a <code>pull_request</code> job. This example uses the Action from the base checkout of Strato itself. In another repository, replace <code>./base</code> in the <code>uses</code> field with <code>bureauofmissingtools/strato@&lt;pinned-commit&gt;</code>.</p>
-<pre><code class="language-yaml">- uses: actions/checkout@v7.0.1
-  with:
-    ref: ${{ github.event.pull_request.base.sha }}
-    path: base
-- uses: actions/checkout@v7.0.1
-  with:
-    ref: ${{ github.event.pull_request.head.sha }}
-    path: proposed
-- uses: ./base
-  with:
-    base-path: base
-    path: proposed
-    fail-on-coverage-loss: 'true'
-</code></pre>
-<p>Use the two project roots as the paths. With <code>base-path</code>, the Action runs two uncached full scans, prints the comparison and returns its status in <code>exit-code</code>. This mode produces no SARIF. Expect exit 0 for unchanged exposures and coverage, 1 for a new exposure or a coverage loss with the option above, and 2 for incompatible reports. Set <code>only-new: 'true'</code> for the advisory policy above. Set <code>strict: 'true'</code> to also run <code>strato check . --explain-coverage --strict</code> on the proposed revision if the comparison passes.</p>
 <h2 id="pre-commit"><a class="header" href="#pre-commit">Pre-commit</a></h2>
 <p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/.pre-commit-hooks.yaml">hook</a> runs <code>strato check .</code> using the installed binary when Python, stub or TOML files trigger it. It checks the whole project so changes in a helper can affect callers elsewhere. Pin its revision with the CLI.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="cli-and-exit-codes"><a class="header" href="#cli-and-exit-codes">CLI and exit codes</a></h1>
-<p>This manual follows <code>main</code>. Use the <a href="#unstable">unstable build</a> for automatic coverage advice and fix projections. On Strato 0.4.0, use <code>strato doctor .</code> and <code>strato impact .</code> for the separate reports.</p>
+<p>This manual follows <code>main</code>. Use the <a href="#unstable">unstable build</a> for Git comparisons, automatic coverage advice and fix projections. On Strato 0.4.0, use <code>strato doctor .</code> and <code>strato impact .</code> for the separate reports.</p>
 <h2 id="cli-interface"><a class="header" href="#cli-interface">CLI interface</a></h2>
 <p>Pass files or directories that belong to one project. File arguments with a project boundary pull in surrounding source for the call graph. The CLI reports chains touching selected files. See <a href="#source-selection-and-python-version">source selection</a> for directory and loose-file behavior.</p>
 <p>Use <code>strato check</code> to report blocking calls and enforce a finding budget. Use <a href="#inspect-coverage"><code>--explain-coverage</code></a> to investigate coverage, <a href="#prioritize-blocking-fixes"><code>--impact</code></a> to compare fixes and <a href="#compare-two-revisions"><code>diff</code></a> to catch new paths. To measure a trusted Python workload, see <a href="#measure-an-asyncio-workload"><code>record</code> and <code>report</code></a>.</p>
@@ -1324,9 +1327,9 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 </div>
 <p>Ordinary text checks <a href="#prioritize-blocking-fixes">estimate the impact of competing helper fixes</a> automatically. Use <code>--impact</code> for the separate planning report. Keep the same selection, environment, baseline and coverage gates. The report counts findings without failing on them. It cannot be combined with <code>--explain-coverage</code>, finding policies, baseline creation or diagnostic display options. A plan never edits source files. Existing scripts can still use <code>strato impact</code>.</p>
 <h2 id="diff-options"><a class="header" href="#diff-options">Diff options</a></h2>
-<pre><code class="language-text">strato diff BASE.json HEAD.json [--only-new] [--fail-on-coverage-loss] [--output text|json]
+<pre><code class="language-text">strato diff [BASE|BASE...HEAD] [--staged] [--fail-on-coverage-loss] [--output text|json|github]
 </code></pre>
-<p>Compare two full, expanded <code>check</code> reports in base-to-head order. Text groups paths at the async boundary and explains likely causes. The default policy rejects every added exposure. Use <code>--only-new</code> to keep likely refactors and resolution changes advisory. Review those groups for real behavior changes. Use <code>--output json</code> to inspect every chain, including paths that disappeared. Add <code>--fail-on-coverage-loss</code> to reject <a href="#read-a-comparison">reported coverage losses</a> even when no new path appears. See <a href="#compare-two-revisions">how to generate compatible reports</a>.</p>
+<p>Run from the project root. Compare local edits with HEAD, pass <code>--staged</code> for index changes only, or name a target branch to include committed work since the merge base. Use <code>BASE...HEAD</code> for committed changes alone. <code>--staged</code> and a revision are mutually exclusive. Use <code>--output github</code> for annotations and a job summary. See <a href="#compare-two-revisions">Git comparisons</a> and <a href="#github-actions">the reusable workflow</a>.</p>
 <h2 id="starvation-options"><a class="header" href="#starvation-options">Starvation options</a></h2>
 <pre><code class="language-text">strato starvation [PATHS...] [--high-only] [--output text|json] [OPTIONS]
 </code></pre>
@@ -1355,7 +1358,7 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 </table>
 </div>
 <p><code>check --impact</code> and <code>check --explain-coverage</code> return 0 with findings when the coverage policy passes. Use <code>--strict</code> to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.</p>
-<p><code>diff</code> exits 0 for coverage losses alone unless <code>--fail-on-coverage-loss</code> is set. Incompatible reports exit 2. <code>report</code> ignores durations for exit status. Incomplete inputs to <code>--fail-on-unmatched</code> exit 2. <code>record</code> and <code>stress</code> preserve a failing child command’s status, which can fall outside this table. If the child succeeds but recording fails, both exit 2. Incomplete loop profiling, mismatched paired workloads or missing timer samples for a pair or budget also make <code>stress</code> exit 2.</p>
+<p><code>diff</code> exits 0 for coverage losses alone unless the coverage-loss gate is enabled. Missing history, incompatible scans and unusable snapshots exit 2. <code>report</code> ignores durations for exit status. Incomplete inputs to <code>--fail-on-unmatched</code> exit 2. <code>record</code> and <code>stress</code> preserve a failing child command’s status, which can fall outside this table. If the child succeeds but recording fails, both exit 2. Incomplete loop profiling, mismatched paired workloads or missing timer samples for a pair or budget also make <code>stress</code> exit 2.</p>
 <p>A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use <code>strato check -v</code> to inspect analysis coverage, particularly after changing import paths.</p>
 <p>See <a href="#run-in-ci">policy and baselines</a>, <a href="#json-and-sarif">machine-readable reports</a> and <a href="#performance-targets">performance targets</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
