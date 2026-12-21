@@ -34,6 +34,23 @@ pub(crate) enum Command {
             "max_findings", "all_paths", "details", "quiet", "verbose",
         ])]
         explain_coverage: bool,
+        /// Compare all helper fixes separately. Only coverage gates apply (text or JSON).
+        #[arg(long, conflicts_with_all = [
+            "explain_coverage", "intervention_strategy", "severity", "write_baseline",
+            "fail_on", "max_findings", "all_paths", "details", "quiet", "verbose",
+        ])]
+        impact: bool,
+        /// With --impact, simulate offloading a helper by definition. Repeat in plan order.
+        #[arg(
+            long = "fix",
+            requires = "impact",
+            hide_short_help = true,
+            value_name = "FILE:LINE"
+        )]
+        fixes: Vec<String>,
+        /// With --impact, show at most N helpers in text (default 10).
+        #[arg(long, requires = "impact", hide_short_help = true, value_name = "N")]
+        limit: Option<NonZeroUsize>,
         /// Override intervention point strategy.
         #[arg(long, value_enum)]
         intervention_strategy: Option<InterventionStrategy>,
@@ -62,7 +79,8 @@ pub(crate) enum Command {
         #[arg(short, long, action = ArgAction::Count)]
         verbose: u8,
     },
-    /// Rank synchronous helpers and project which async entries a migration would clear.
+    /// Compatibility spelling for check --impact.
+    #[command(hide = true)]
     Impact {
         #[command(flatten)]
         project: Project,

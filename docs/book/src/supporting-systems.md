@@ -1,12 +1,12 @@
 # CLI and exit codes
 
-This manual follows `main`. Use the [unstable build](./installation.md#unstable) for automatic coverage advice and `check --explain-coverage`. On Strato 0.4.0, use `strato doctor .` for the same detailed coverage report.
+This manual follows `main`. Use the [unstable build](./installation.md#unstable) for automatic coverage advice and fix projections. On Strato 0.4.0, use `strato doctor .` and `strato impact .` for the separate reports.
 
 ## CLI interface
 
 Pass files or directories that belong to one project. File arguments with a project boundary pull in surrounding source for the call graph. The CLI reports chains touching selected files. See [source selection](./appendix-d-configuration-schema.md#source-selection-and-python-version) for directory and loose-file behavior.
 
-Use `strato check` to report blocking calls and enforce a finding budget. Use [`--explain-coverage`](#inspect-coverage) to investigate coverage, [`impact`](./impact.md) to compare fixes and [`diff`](./ci.md#compare-two-revisions) to catch new paths. To measure a trusted Python workload, see [`record` and `report`](./runtime.md).
+Use `strato check` to report blocking calls and enforce a finding budget. Use [`--explain-coverage`](#inspect-coverage) to investigate coverage, [`--impact`](./impact.md) to compare fixes and [`diff`](./ci.md#compare-two-revisions) to catch new paths. To measure a trusted Python workload, see [`record` and `report`](./runtime.md).
 
 ## Check options
 
@@ -36,6 +36,7 @@ strato check [PATHS...] [OPTIONS]
 | `--first-party MODULES` | Restrict first-party analysis to comma-separated dotted module prefixes. |
 | `--site-packages DIR` | Supply [installed library metadata](./library-overrides.md#how-selection-works). Repeat to combine directories. |
 | `--python-version VER` | Target Python 3.7 through 3.15. Defaults to the lowest compatible minor in `project.requires-python`, falling back to 3.9. |
+| `--impact` | Compare [helper fixes](#impact-options) without applying the finding budget. |
 | `--explain-coverage` | Show only the [coverage report](#inspect-coverage). Only coverage gates apply. |
 | `--details` | Print every grouped diagnostic and warning in text. |
 | `--all-paths` | Expand grouped findings to show each selected async entry path. |
@@ -67,7 +68,7 @@ async def fast():
 
 `strato check .` follows the call from `fast`. Its argument rules out the blocking branch, so the check exits 0. Run `strato check . --public-api` and expect exit 1. Strato now also considers `send` on its own and reports the path to `time.sleep`.
 
-The function and any enclosing classes must have names without leading underscores. Functions nested inside other functions do not qualify. Public application functions already remain independent when their only callers are tests or examples. The option extends this behavior to callers in application code. It applies to `check` and `impact`. Use the same setting for both sides of a [comparison](./ci.md#compare-two-revisions).
+The function and any enclosing classes must have names without leading underscores. Functions nested inside other functions do not qualify. Public application functions already remain independent when their only callers are tests or examples. The option extends this behavior to callers in application code. It applies to ordinary checks and both report modes. Use the same setting for both sides of a [comparison](./ci.md#compare-two-revisions).
 
 <a id="doctor-options"></a>
 
@@ -95,7 +96,7 @@ The first command exits 0 and shows the missing import from `does_not_exist` and
 ## Impact options
 
 ```text
-strato impact [PATHS...] [OPTIONS]
+strato check [PATHS...] --impact [--fix FILE:LINE]... [--limit N] [--output text|json]
 ```
 
 | Option | Behavior |
@@ -104,7 +105,7 @@ strato impact [PATHS...] [OPTIONS]
 | `--limit N` | Show the top N helpers in text. The default is 10. Use a positive integer. Plans and JSON always include all rows. |
 | `--output FORMAT` | Choose `text` (default) or [`json`](./appendix-c-output-format-specifications.md#impact-json), independently of the configured check format. |
 
-The command shares project selection, `--config`, Python version, cache options, `--baseline` and analysis coverage checks with `check`. Run `strato impact --help` for the full list. A plan changes the projection only. It never edits the selected files.
+Ordinary text checks [estimate the impact of competing helper fixes](./impact.md) automatically. Use `--impact` for the separate planning report. Keep the same selection, environment, baseline and coverage gates. The report counts findings without failing on them. It cannot be combined with `--explain-coverage`, finding policies, baseline creation or diagnostic display options. A plan never edits source files. Existing scripts can still use `strato impact`.
 
 ## Diff options
 
@@ -148,7 +149,7 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 | 2 | Invalid arguments, invalid configuration or fatal setup, I/O or reporting failure. |
 | 3 | No usable selected sources, including when all selected files fail to parse. |
 
-`impact` and `check --explain-coverage` return 0 with findings when the coverage policy passes. Use `--strict` to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.
+`check --impact` and `check --explain-coverage` return 0 with findings when the coverage policy passes. Use `--strict` to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.
 
 `diff` exits 0 for coverage losses alone unless `--fail-on-coverage-loss` is set. Incompatible reports exit 2. `report` ignores durations for exit status. Incomplete inputs to `--fail-on-unmatched` exit 2. `record` and `stress` preserve a failing child command's status, which can fall outside this table. If the child succeeds but recording fails, both exit 2. Incomplete loop profiling, mismatched paired workloads or missing timer samples for a pair or budget also make `stress` exit 2.
 

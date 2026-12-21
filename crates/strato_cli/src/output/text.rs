@@ -1,9 +1,14 @@
 //! Human-readable diagnostics with source context.
 
-use std::io::{self, Write};
+use super::summary::Summary;
+use std::{
+    collections::BTreeSet,
+    io::{self, Write},
+};
 use strato_core::{
     AnalysisOutput,
-    reporter::{Diagnostic, ReportSeverity},
+    impact::Projections,
+    reporter::{Diagnostic, ReportChainLink, ReportSeverity},
 };
 
 pub(crate) fn count(value: usize, noun: &str) -> String {
@@ -16,6 +21,7 @@ pub(crate) fn render(
     analysis: &AnalysisOutput,
     quiet: bool,
     details: bool,
+    projections: &Projections,
 ) -> io::Result<()> {
     let report = &analysis.report;
     let coverage = &analysis.coverage;
@@ -47,7 +53,7 @@ pub(crate) fn render(
         }
     }
     if !quiet && !details && !report.diagnostics.is_empty() {
-        render_priorities(out, analysis)?;
+        render_priorities(out, analysis, projections)?;
     } else {
         for diagnostic in &report.diagnostics {
             render_diagnostic(out, analysis, diagnostic)?;
@@ -86,8 +92,25 @@ pub(crate) fn render(
     Ok(())
 }
 
-fn render_priorities(out: &mut impl Write, analysis: &AnalysisOutput) -> io::Result<()> {
-    use super::summary::{Summary, role};
+pub(crate) fn candidates(diagnostics: &[Diagnostic]) -> BTreeSet<ReportChainLink> {
+    let summary = Summary::new(diagnostics);
+    if summary.visible().take(2).count() < 2 {
+        return BTreeSet::new();
+    }
+    summary
+        .visible()
+        .map(|c| c.owner)
+        .filter(|owner| owner.is_first_party && !owner.is_async)
+        .cloned()
+        .collect()
+}
+
+fn render_priorities(
+    out: &mut impl Write,
+    analysis: &AnalysisOutput,
+    projections: &Projections,
+) -> io::Result<()> {
+    use super::summary::role;
     use strato_core::propagator::SourceContext;
 
     let summary = Summary::new(&analysis.report.diagnostics);
@@ -111,14 +134,20 @@ fn render_priorities(out: &mut impl Write, analysis: &AnalysisOutput) -> io::Res
             "Only tests or examples start these paths. Verify application callers before optimizing."
         )?;
     }
-    let has_application = summary.origins.contains_key(&SourceContext::Application);
-    let candidates = summary
-        .candidates
-        .iter()
-        .take_while(|c| !has_application || c.application_paths > 0)
-        .take(3);
+    let candidates = summary.ranked(projections);
+    if !projections.is_empty() {
+        let scope = if summary.origins.contains_key(&SourceContext::Application) {
+            "application entries"
+        } else {
+            "tests and examples"
+        };
+        writeln!(
+            out,
+            "\nProjected impact on {scope}, one helper at a time. Use --impact to compare helpers."
+        )?;
+    }
     let mut shown = 0;
-    for c in candidates {
+    for c in candidates.into_iter().take(3) {
         shown += 1;
         let ctx = c.context;
         let framework = ctx.framework.map_or(String::new(), |f| format!("{f} "));
@@ -139,6 +168,16 @@ fn render_priorities(out: &mut impl Write, analysis: &AnalysisOutput) -> io::Res
             role(ctx),
             count(c.sites, "site")
         )?;
+        if let Some(p) = projections.get(c.owner) {
+            writeln!(
+                out,
+                "  Offloading {} would clear {} of {} and remove {}.",
+                p.location,
+                p.cleared,
+                super::impact::entries(p.affected),
+                count(p.removed, "finding")
+            )?;
+        }
         writeln!(out, "  priority: {}", c.rationale)?;
         if c.operations.len() > 1 {
             writeln!(

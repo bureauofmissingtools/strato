@@ -291,3 +291,127 @@ async def main(): a(); b()
     assert_eq!(projected["plan"][1]["remaining"], 0);
     assert!(run(root, &["impact", "--fix", "main.py:2"], 2).contains("main.py:2"));
 }
+
+#[test]
+fn ordinary_check_projects_only_competing_candidates_and_keeps_the_finding_gate() {
+    let dir = project(OVERLAP);
+    let root = dir.path();
+    let text = run(root, &["check"], 1);
+    assert!(text.contains("1. common"), "{text}");
+    assert!(
+        text.contains("clear 2 of 4 async entries and remove 4 findings"),
+        "{text}"
+    );
+    assert!(
+        text.contains("clear 0 of 1 async entry and remove 1 finding"),
+        "{text}"
+    );
+    assert!(text.contains("2. mixed"), "{text}");
+    assert_eq!(text.matches("Offloading main.py:").count(), 2);
+    assert_eq!(text, run(root, &["check", "--max-findings", "6"], 0));
+    for args in [
+        &["check", "--details"][..],
+        &["check", "--quiet"],
+        &["check", "--all-paths"],
+        &["check", "--output", "json"],
+        &["check", "--output", "sarif"],
+    ] {
+        let output = run(root, args, 1);
+        assert!(!output.contains("Projected impact"));
+        assert!(!output.contains("--impact"));
+    }
+    let single =
+        project("import time\ndef wait(): time.sleep(1); time.sleep(2)\nasync def go(): wait()\n");
+    let text = run(single.path(), &["check"], 1);
+    assert!(text.contains("2 findings"));
+    assert!(!text.contains("Projected impact"));
+}
+
+#[test]
+fn cleared_entries_outrank_path_volume_and_test_only_callers() {
+    let dir = project(
+        "import time
+def noisy(): time.sleep(1); time.sleep(2); time.sleep(3)
+def shared(): time.sleep(1)
+def extra(): time.sleep(1)
+async def busy(): noisy(); extra()
+async def a(): shared()
+async def b(): shared()
+async def waived(): noisy()  # noqa: STRATO002
+",
+    );
+    let root = dir.path();
+    fs::write(root.join("test_app.py"), "from main import noisy\nasync def test_a(): noisy()\nasync def test_b(): noisy()\nasync def test_c(): noisy()\n").unwrap();
+    let text = run(root, &["check"], 1);
+    assert!(text.contains("1. shared"), "{text}");
+    assert!(
+        text.contains("clear 2 of 2 async entries and remove 2 findings"),
+        "{text}"
+    );
+    assert!(
+        text.contains("clear 0 of 1 async entry and remove 3 findings"),
+        "{text}"
+    );
+    assert!(text.contains("3 waived"), "{text}");
+    let partial = run(root, &["check", "main.py", "--no-cache"], 1);
+    assert_eq!(partial, run(root, &["check", "main.py", "--cache"], 1));
+    assert!(partial.contains("1. shared"));
+    run(root, &["check", "--write-baseline", "accepted.json"], 0);
+    let accepted = run(root, &["check", "--baseline", "accepted.json"], 0);
+    assert!(!accepted.contains("Projected impact"));
+}
+
+#[test]
+fn impact_mode_matches_the_compatibility_command_and_rejects_mixed_policies() {
+    let dir = project(OVERLAP);
+    let root = dir.path();
+    assert!(!run(root, &["--help"], 0).contains("  impact "));
+    assert!(run(root, &["check", "--help"], 0).contains("--impact"));
+    for format in ["text", "json"] {
+        let flags = [
+            "--output",
+            format,
+            "--limit",
+            "1",
+            "--fix",
+            "main.py:3",
+            "--fix",
+            "main.py:2",
+        ];
+        let actual = run(root, &[&["check", "--impact"][..], &flags].concat(), 0);
+        assert_eq!(actual, run(root, &[&["impact"][..], &flags].concat(), 0));
+    }
+    for args in [
+        &["check", "--impact", "--explain-coverage"][..],
+        &["check", "--impact", "--write-baseline", "debt.json"],
+        &["check", "--impact", "--output", "sarif"],
+        &["check", "--impact", "--limit", "0"],
+        &["check", "--impact", "--max-findings", "1"],
+        &["check", "--fix", "main.py:2"],
+        &["check", "--limit", "3"],
+    ] {
+        run(root, args, 2);
+    }
+    assert!(!root.join("debt.json").exists());
+}
+
+#[test]
+fn helper_projections_do_not_bury_a_direct_wait_behind_partial_fixes() {
+    let dir = project(
+        "import time, os
+def a(): os.stat('a')
+def b(): os.stat('b')
+def c(): os.stat('c')
+async def serve():
+    a()
+    b()
+    c()
+    time.sleep(1)
+",
+    );
+    let text = run(dir.path(), &["check"], 1);
+    assert!(text.contains("1. serve"), "{text}");
+    assert!(text.contains("STRATO001"));
+    assert_eq!(text.matches("clear 0 of 1 async entry").count(), 2);
+    assert!(text.contains("3 examples from 4 candidates"));
+}

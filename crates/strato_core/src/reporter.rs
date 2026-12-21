@@ -825,7 +825,7 @@ fn report_chain(
     entries
 }
 
-fn chain_entry(
+pub(crate) fn chain_entry(
     function_name: &str,
     fallback_async: bool,
     fallback_first_party: bool,

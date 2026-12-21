@@ -14,20 +14,9 @@ use strato_core::{
 };
 
 use crate::{
-    args::{ImpactFormat, OutputFormat, Project},
+    args::{ImpactFormat, Project},
     output::text::count,
 };
-
-pub(crate) fn explain(project: Project, output: Option<OutputFormat>) -> i32 {
-    match output {
-        None | Some(OutputFormat::Text) => run(project, ImpactFormat::Text),
-        Some(OutputFormat::Json) => run(project, ImpactFormat::Json),
-        Some(OutputFormat::Sarif) => {
-            eprintln!("--explain-coverage supports --output text or json");
-            2
-        }
-    }
-}
 
 pub(crate) fn run(project: Project, output: ImpactFormat) -> i32 {
     let (paths, mut options) = project.into_analysis();

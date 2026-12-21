@@ -44,7 +44,7 @@ Strato groups blocking sites by function and operation type, separates tests and
 
 On [main](#unstable), `check` suggests how to fix significant gaps in analysis. Run [`strato check . --explain-coverage`](https://missingtools.dev/strato/supporting-systems.html#inspect-coverage) to inspect the Python environment, skipped files and unresolved calls.
 
-Run `strato impact .` to rank synchronous helpers by how many async entries would lose their last finding. Use `--fix FILE:LINE` at a helper definition to simulate offloading it. Repeat the flag to check how several fixes work together. The command leaves source unchanged. After making a change, verify it with `strato check .`.
+When several fixes are possible, the default text report on `main` estimates how many async entries would lose their last finding if you offloaded each helper. Run `strato check . --impact` to compare helpers or add `--fix FILE:LINE` to simulate a change at a helper definition. The simulation leaves source unchanged. Verify the actual edit with `strato check .`.
 
 [Try a migration with two routes to the same blocker](https://missingtools.dev/strato/impact.html).
 

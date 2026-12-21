@@ -10,8 +10,8 @@ mod starvation;
 use args::{Cli, Command};
 use clap::Parser;
 use std::io::{self, Write};
-use strato_core::types::OutputFormat;
 use strato_core::{AnalysisError, AnalysisOptions, discovery::DiscoverError};
+use strato_core::{impact::Projections, types::OutputFormat};
 
 fn main() {
     let cli = Cli::parse();
@@ -75,6 +75,9 @@ fn run(cli: Cli) -> i32 {
             project,
             output,
             explain_coverage,
+            impact,
+            fixes,
+            limit,
             intervention_strategy,
             severity,
             write_baseline,
@@ -85,8 +88,8 @@ fn run(cli: Cli) -> i32 {
             quiet,
             verbose,
         } => {
-            if explain_coverage {
-                return coverage::explain(project, output);
+            if explain_coverage || impact {
+                return run_report(project, output, explain_coverage, &fixes, limit);
             }
             let (paths, common) = project.into_analysis();
             let options = AnalysisOptions {
@@ -116,18 +119,53 @@ fn run_check(
             eprintln!("Analyzing {}", path.display());
         }
     }
-    match strato_core::analyze_paths_with_options(paths, options) {
-        Ok(analysis) => {
+    let result = if quiet || details {
+        strato_core::analyze_paths_with_options(paths, options)
+            .map(|check| (check, Projections::new()))
+    } else {
+        strato_core::impact::check_with_impact(paths, options, output::text::candidates)
+    };
+    match result {
+        Ok((analysis, projections)) => {
             if !quiet {
                 print_progress(&analysis, verbose);
             }
             write_output(analysis.exit_code, |out| match analysis.output_format {
-                OutputFormat::Text => output::text::render(out, &analysis, quiet, details),
+                OutputFormat::Text => {
+                    output::text::render(out, &analysis, quiet, details, &projections)
+                }
                 OutputFormat::Json => output::json::render(out, &analysis),
                 OutputFormat::Sarif => output::sarif::render(out, &analysis),
             })
         }
         Err(error) => handle_error(error),
+    }
+}
+
+fn run_report(
+    project: args::Project,
+    output: Option<args::OutputFormat>,
+    explain_coverage: bool,
+    fixes: &[String],
+    limit: Option<std::num::NonZeroUsize>,
+) -> i32 {
+    let format = match output {
+        None | Some(args::OutputFormat::Text) => args::ImpactFormat::Text,
+        Some(args::OutputFormat::Json) => args::ImpactFormat::Json,
+        Some(args::OutputFormat::Sarif) => {
+            eprintln!("--explain-coverage and --impact support --output text or json");
+            return 2;
+        }
+    };
+    if explain_coverage {
+        coverage::run(project, format)
+    } else {
+        run_impact(
+            project,
+            fixes,
+            limit.map_or(10, std::num::NonZeroUsize::get),
+            format,
+        )
     }
 }
 

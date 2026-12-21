@@ -2,7 +2,7 @@
 
 Use `strato check . --output json` or `strato check . --output sarif`. Read stdout separately from progress and errors on stderr. Use the process exit status even when the report is empty.
 
-For the separate `strato impact . --output json` report, see [Impact JSON](#impact-json).
+For the separate `strato check . --impact --output json` report, see [Impact JSON](#impact-json).
 
 ## When is there a report?
 
@@ -74,7 +74,7 @@ A51 with `--strict --output json` fails the coverage policy without a blocking d
 
 ## Impact JSON
 
-Run `strato impact . --output json` to get the full [migration ranking](./impact.md). The top-level object contains `version` (currently `"1.0"`), `summary`, `helpers`, `plan`, `warnings`, `coverage` and `exit_code`. The [coverage fields](#warnings-and-coverage) describe the original scan.
+Run `strato check . --impact --output json` to get the full [migration ranking](./impact.md). The top-level object contains `version` (currently `"1.0"`), `summary`, `helpers`, `plan`, `warnings`, `coverage` and `exit_code`. The [coverage fields](#warnings-and-coverage) describe the original scan.
 
 - `summary` counts async `entries` with findings, expanded `findings`, distinct `terminal_sites`, `findings_without_helper` and `module_findings` involving module initialization.
 - Each `helpers` row identifies a synchronous helper by `name` and `location` (`FILE:LINE`, or `FILE:LINE:COLUMN` for definitions sharing a line). It reports `affected` and `cleared` entries, `removed` and `remaining` findings, and the count `via_module` of original findings through the helper that involved module initialization.

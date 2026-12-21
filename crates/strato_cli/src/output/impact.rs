@@ -73,7 +73,7 @@ pub(crate) fn render(
     coverage(out, report)
 }
 
-fn entries(n: usize) -> String {
+pub(super) fn entries(n: usize) -> String {
     let noun = if n == 1 { "entry" } else { "entries" };
     format!("{n} async {noun}")
 }

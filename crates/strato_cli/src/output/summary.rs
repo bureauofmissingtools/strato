@@ -6,6 +6,7 @@ use std::{
 };
 use strato_core::{
     context::{EntryKind, ExecutionContext},
+    impact::Projections,
     propagator::SourceContext,
     reporter::{Confidence, ConfidenceLevel, Diagnostic, ReportChainLink, ReportLocation},
     types::BlockingCategory,
@@ -29,6 +30,8 @@ pub(super) struct Counts {
 /// promise that changing one line would remove every reported path.
 #[derive(Serialize)]
 pub(super) struct Candidate<'a> {
+    #[serde(skip)]
+    pub owner: &'a ReportChainLink,
     pub function: &'a str,
     pub category: BlockingCategory,
     pub categories: BTreeSet<BlockingCategory>,
@@ -201,6 +204,41 @@ fn common_helpers(
 }
 
 impl<'a> Summary<'a> {
+    pub fn visible(&self) -> impl Iterator<Item = &Candidate<'a>> {
+        let has_application = self.origins.contains_key(&SourceContext::Application);
+        self.candidates
+            .iter()
+            .filter(move |c| !has_application || c.application_paths > 0)
+    }
+
+    pub fn ranked(&self, projections: &Projections) -> Vec<&Candidate<'a>> {
+        let mut candidates: Vec<_> = self.visible().collect();
+        if projections.is_empty() {
+            return candidates;
+        }
+        // Rank helpers against one another. A direct call has no simulation,
+        // so keep its review priority relative to fixes that clear no entries.
+        let mut helpers: Vec<_> = candidates
+            .iter()
+            .copied()
+            .filter(|c| projections.contains_key(c.owner))
+            .collect();
+        helpers.sort_by_key(|c| {
+            let p = &projections[c.owner];
+            Reverse((p.cleared, p.affected, p.removed))
+        });
+        for (slot, helper) in candidates
+            .iter_mut()
+            .filter(|c| projections.contains_key(c.owner))
+            .zip(helpers)
+        {
+            *slot = helper;
+        }
+        candidates
+            .sort_by_key(|c| Reverse(projections.get(c.owner).is_some_and(|p| p.cleared > 0)));
+        candidates
+    }
+
     pub fn new(diagnostics: &'a [Diagnostic]) -> Self {
         let owners = common_helpers(diagnostics);
         let mut sites = BTreeSet::new();
@@ -233,6 +271,7 @@ impl<'a> Summary<'a> {
             let (candidate, locations) = groups.entry(key).or_insert_with(|| {
                 (
                     Candidate {
+                        owner,
                         function: &owner.function,
                         category: d.category,
                         categories: BTreeSet::new(),

@@ -2,7 +2,7 @@
 
 For a one-off check, follow the [quickstart](./intro.md#quickstart). Prebuilt wheels support Linux x86-64 (glibc 2.28+), macOS 11+ on Apple silicon and Windows x86-64. To use the commands in the rest of the manual without installing Strato, replace `strato` with `uvx strato`.
 
-This manual follows `main`. Use the [unstable build](./installation.md#unstable) for automatic coverage advice and `check --explain-coverage`. On Strato 0.4.0, use `strato check . --explain-coverage` for the same detailed coverage report.
+This manual follows `main`. Use the [unstable build](./installation.md#unstable) for automatic coverage advice and fix projections. On Strato 0.4.0, use `strato doctor .` and `strato impact .` for the separate reports.
 
 ## Unstable
 

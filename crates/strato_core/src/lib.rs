@@ -220,8 +220,8 @@ pub fn analyze_paths_with_options(
     paths: &[impl AsRef<std::path::Path>],
     options: &AnalysisOptions,
 ) -> Result<AnalysisOutput, AnalysisError> {
-    with_analysis(paths, options, |run| {
-        check(run, options, options.write_baseline.is_none(), paths)
+    with_analysis(paths, options, |mut run| {
+        check(&mut run, options, options.write_baseline.is_none(), paths)
     })
 }
 
@@ -237,25 +237,23 @@ pub fn diagnose_paths(
         }
         .into());
     }
-    with_analysis(paths, options, |run| {
+    with_analysis(paths, options, |mut run| {
         let config = run.config.clone();
-        Ok((config, check(run, options, false, paths)?))
+        Ok((config, check(&mut run, options, false, paths)?))
     })
 }
 
 fn check(
-    run: AnalysisRun<'_>,
+    run: &mut AnalysisRun<'_>,
     options: &AnalysisOptions,
     gate_findings: bool,
     paths: &[impl AsRef<std::path::Path>],
 ) -> Result<AnalysisOutput, AnalysisError> {
-    let AnalysisRun {
-        input,
-        config,
-        mut filter,
-        mut coverage,
-        limited,
-    } = run;
+    let input = run.input;
+    let config = run.config;
+    let limited = run.limited;
+    let filter = &mut run.filter;
+    let mut coverage = std::mem::take(&mut run.coverage);
     let unresolved_calls = coverage.unresolved_calls;
     let filtering = filter.active();
     let mut keep = |d: &reporter::Diagnostic| filter.include(d);

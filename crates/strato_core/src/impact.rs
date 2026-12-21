@@ -18,8 +18,11 @@ use crate::{
     discovery::DiscoverError,
     graph::{CallGraph, NodeId},
     policy::Filter,
-    propagator::{BlockingReason, RouteIndex},
-    reporter::{ReportContext, ReportInput, ReportWarning, diagnostic_for_reason, report_warnings},
+    propagator::{BlockingReason, RouteIndex, SourceContext},
+    reporter::{
+        Diagnostic, ReportChainLink, ReportContext, ReportInput, ReportWarning, chain_entry,
+        diagnostic_for_reason, report_warnings,
+    },
     with_analysis,
 };
 
@@ -119,6 +122,47 @@ pub fn analyze_impact(
     with_analysis(paths, options, |run| analyze(run, fixes))
 }
 
+/// Independent projections for the synchronous definitions shown in a check summary.
+pub type Projections = BTreeMap<ReportChainLink, HelperImpact>;
+
+/// Check once, then score the chosen text candidates on the same graph. Selection
+/// runs after grouping and suppressions. Simulations cannot change the check gate.
+pub fn check_with_impact(
+    paths: &[impl AsRef<Path>],
+    options: &AnalysisOptions,
+    select: impl FnOnce(&[Diagnostic]) -> BTreeSet<ReportChainLink>,
+) -> Result<(crate::AnalysisOutput, Projections), AnalysisError> {
+    with_analysis(paths, options, |mut run| {
+        let check = crate::check(&mut run, options, options.write_baseline.is_none(), paths)?;
+        let diagnostics = &check.report.diagnostics;
+        if check.output_format != crate::types::OutputFormat::Text || diagnostics.len() < 2 {
+            return Ok((check, Projections::new()));
+        }
+        let candidates = select(diagnostics);
+        if candidates.is_empty() {
+            return Ok((check, Projections::new()));
+        }
+        let app_only = diagnostics
+            .iter()
+            .any(|d| d.context.source == SourceContext::Application);
+        let selection = run.limited.then_some(&check.coverage.selected_files);
+        let mut search = Search::new(run.input, run.filter, selection);
+        let baseline = Baseline::collect(&mut search, app_only);
+        let mut projections = Projections::new();
+        for (&id, helper) in &baseline.helpers {
+            if helper.entries.is_empty() {
+                continue;
+            }
+            let name = &run.input.graph.nodes()[id.0].identity;
+            let link = chain_entry(name, false, true, &search.context);
+            if candidates.contains(&link) {
+                projections.insert(link, baseline.project(&mut search, id, helper));
+            }
+        }
+        Ok((check, projections))
+    })
+}
+
 struct Helper {
     name: String,
     location: String,
@@ -170,7 +214,19 @@ struct Search<'a> {
     filter: Filter,
 }
 
-impl Search<'_> {
+impl<'a> Search<'a> {
+    fn new(input: ReportInput<'a>, filter: Filter, selection: Option<&BTreeSet<String>>) -> Self {
+        let context = ReportContext::new(&input);
+        let selected = context.selection(&input, selection);
+        Self {
+            input,
+            context,
+            selected,
+            routes: RouteIndex::new(input.graph, input.propagation),
+            filter,
+        }
+    }
+
     // Reuse check's exact policy for both the initial pass and any replacement
     // paths. Save the original counters before running any simulations.
     fn visit(
@@ -205,14 +261,34 @@ struct Baseline {
 }
 
 impl Baseline {
-    fn collect(search: &mut Search<'_>) -> Self {
+    fn collect(search: &mut Search<'_>, app_only: bool) -> Self {
         let graph = search.input.graph;
         let mut data = Self {
             helpers: definitions(graph, &search.context),
             ..Self::default()
         };
         let mut sites = BTreeSet::new();
-        search.visit(&BTreeSet::new(), None, |entry, reason| {
+        let context = &search.context;
+        let allowed = app_only.then(|| {
+            graph
+                .nodes()
+                .iter()
+                .filter(|node| {
+                    node.is_async
+                        && context.definition(&node.identity).is_some_and(|(_, site)| {
+                            SourceContext::from_path(&site.file) == SourceContext::Application
+                        })
+                })
+                .map(|node| node.id)
+                .collect::<BTreeSet<_>>()
+        });
+        search.visit(&BTreeSet::new(), allowed.as_ref(), |entry, reason| {
+            if allowed
+                .as_ref()
+                .is_some_and(|entries| !entries.contains(&entry))
+            {
+                return;
+            }
             let Some(last) = reason.chain_links.last() else {
                 return;
             };
@@ -301,22 +377,26 @@ impl Baseline {
         }
     }
 
+    fn project(&self, search: &mut Search<'_>, id: NodeId, h: &Helper) -> HelperImpact {
+        let p = self.simulate(search, &BTreeSet::from([id]), &h.entries, false);
+        HelperImpact {
+            name: h.name.clone(),
+            location: h.location.clone(),
+            affected: h.entries.len(),
+            cleared: p.cleared,
+            removed: p.removed,
+            remaining: p.remaining,
+            via_module: h.via_module,
+        }
+    }
+
     fn ranking(&self, search: &mut Search<'_>) -> Vec<HelperImpact> {
         let mut rows = Vec::new();
         for (&id, h) in &self.helpers {
             if h.entries.is_empty() {
                 continue;
             }
-            let p = self.simulate(search, &BTreeSet::from([id]), &h.entries, false);
-            rows.push(HelperImpact {
-                name: h.name.clone(),
-                location: h.location.clone(),
-                affected: h.entries.len(),
-                cleared: p.cleared,
-                removed: p.removed,
-                remaining: p.remaining,
-                via_module: h.via_module,
-            });
+            rows.push(self.project(search, id, h));
         }
         rows.sort_by(|a, b| {
             let scores = |r: &HelperImpact| Reverse((r.cleared, r.affected, r.removed));
@@ -342,7 +422,7 @@ impl Baseline {
             let mut matches = self.helpers.iter().filter(|(_, h)| h.location == selector);
             let Some((&id, h)) = matches.next() else {
                 return Err(invalid(format!(
-                    "Unknown synchronous helper '{fix}'. Use a project-relative definition from strato impact (FILE:LINE)"
+                    "Unknown synchronous helper '{fix}'. Use a project-relative definition from strato check --impact (FILE:LINE)"
                 )));
             };
             if matches.next().is_some() {
@@ -384,16 +464,8 @@ fn analyze(run: AnalysisRun<'_>, fixes: &[String]) -> Result<ImpactOutput, Analy
         mut coverage,
         limited,
     } = run;
-    let context = ReportContext::new(&input);
-    let selected = context.selection(&input, limited.then_some(&coverage.selected_files));
-    let mut search = Search {
-        input,
-        context,
-        selected,
-        routes: RouteIndex::new(input.graph, input.propagation),
-        filter,
-    };
-    let baseline = Baseline::collect(&mut search);
+    let mut search = Search::new(input, filter, limited.then_some(&coverage.selected_files));
+    let baseline = Baseline::collect(&mut search, false);
     let warnings = report_warnings(&input);
     coverage.waived = search.filter.waived;
     coverage.baselined = search.filter.baselined;

@@ -56,9 +56,13 @@ def check_impact(binary, root):
     assert len(chains) == 3 and sum("article" in chain for chain in chains) == 2
     assert all("sidebar" not in chain for chain in chains)
 
+    shortlist = run(binary, project, 1)
+    assert "1. render_page" in shortlist
+    assert "clear 1 of 2 async entries and remove 2 findings" in shortlist
     (example,) = blocks("impact.md", "bash")
     tool, command, path, *args = example.split()
-    assert (tool, command, path) == ("strato", "impact", ".")
+    assert (tool, command, path) == ("strato", "check", ".")
+    assert args[0] == "--impact"
     capture = run(binary, project, 0, *args, command=command)
 
     def simulate(*options):
@@ -79,9 +83,9 @@ def check_impact(binary, root):
     assert [step["newly_cleared"] for step in plan] == [0, 1, 1]
     assert [step["remaining"] for step in plan] == [3, 1, 0]
     assert any("sidebar" in link for link in plan[0]["remaining_example"])
-    overlap = simulate("--fix", "main.py:16", "--fix", "main.py:4")["plan"]
+    overlap = simulate("--impact", "--fix", "main.py:16", "--fix", "main.py:4")["plan"]
     assert [step["removed"] for step in overlap] == [2, 2]
-    shorter = simulate("--fix", "main.py:16", "--fix", "main.py:20")["plan"]
+    shorter = simulate("--impact", "--fix", "main.py:16", "--fix", "main.py:20")["plan"]
     assert shorter[-1]["cleared"] == 2 and not shorter[-1]["remaining"]
 
     _, fixed = blocks("impact.md")

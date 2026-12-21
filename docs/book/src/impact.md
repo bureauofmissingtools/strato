@@ -1,6 +1,8 @@
 # Prioritize blocking fixes
 
-Use `strato impact .` at the project root to compare synchronous helpers. The command simulates moving all blocking work in a helper off the event loop for **every caller**. It leaves the source unchanged.
+Start with `strato check .`. On the [development build](./installation.md#unstable), when several candidates compete for the shortlist, Strato estimates the effect of offloading each synchronous helper on its own. It checks for other routes to the same blocker and leaves the source unchanged.
+
+An async entry **clears** when it loses its last reported finding. The default text view ranks helper fixes by entries cleared, then entries affected, then findings removed. It counts only application and library callers when present. Direct calls have no helper projection. The finding budget still counts every unsuppressed path.
 
 ## Compare helpers
 
@@ -10,9 +12,9 @@ Run the examples from [`examples/impact`](https://github.com/bureauofmissingtool
 {{#include ../../../examples/impact/main.py}}
 ```
 
-Run `strato check . --all-paths`. Expect exit 1 and **three findings**. Both `preview` and `dashboard` reach the shared fragment reader. Only `dashboard` reads the counter.
+Run `strato check .`. Expect exit 1 and **three findings**. The first suggestion is `render_page` at `main.py:16`. Offloading it would clear one of two async entries and remove two findings. Both `preview` and `dashboard` reach the shared fragment reader. Only `dashboard` reads the counter.
 
-Run `strato impact .` to see the ranking. Expect **exit 0** even with findings. Use [`check` for a CI finding budget](./ci.md).
+Run `strato check . --impact` to compare all helpers on the reported paths, including intermediate helpers and calls from tests and examples. Expect **exit 0** even with findings. Use [`check` for a CI finding budget](./ci.md).
 
 - **Affected** counts distinct async entries whose reported explanations pass through the helper. An entry is the first async function in a chain.
 - **Cleared** counts entries that would lose their last reported finding. Strato checks for other routes in the call graph.
@@ -27,7 +29,7 @@ Moving `render_page` to a worker would remove two findings and clear one entry. 
 Use `--fix` with the helper's project-relative **definition** path and one-based line number. If several definitions share a line, copy the location including its column from the ranking. Repeat the flag in the order you intend to make the changes.
 
 ```bash
-strato impact . --fix main.py:8 --fix main.py:12 --fix main.py:20
+strato check . --impact --fix main.py:8 --fix main.py:12 --fix main.py:20
 ```
 
 ```text
@@ -42,7 +44,7 @@ Expect exit 0. The ranking scores each helper separately. The plan combines fixe
 
 ## Verify a smaller change
 
-For this code, offloading the shared rendering step covers both fragment reads at once. Try `strato impact . --fix main.py:16 --fix main.py:20` on the original file. Expect exit 0 and two cleared entries after two steps.
+For this code, offloading the shared rendering step covers both fragment reads at once. Try `strato check . --impact --fix main.py:16 --fix main.py:20` on the original file. Expect exit 0 and two cleared entries after two steps.
 
 On Python 3.9 or later, add `import asyncio` at the top and replace the two async functions with these definitions.
 
@@ -62,7 +64,7 @@ Run `strato check . --strict` again. Expect exit 0. In a real migration, also te
 
 Start with the whole project. [Selecting files](./appendix-d-configuration-schema.md#source-selection-and-python-version) limits the findings to paths touching those files. [Waivers and baselines](./suppressions.md) can hide additional blockers. A cleared entry has no remaining findings **within this analysis**. Unknown targets, omitted dependencies or a partial selection can leave work invisible.
 
-Check the coverage line and use `strato impact . --strict` to fail on warnings or unresolved calls.
+Check the coverage line and use `strato check . --impact --strict` to fail on warnings or unresolved calls.
 
 An async function can also call a blocker directly, leaving a finding even when no helper appears in the ranking. Inspect such calls with `strato check . --all-paths`. Review module initialization separately. A first import may perform I/O once during startup, while another helper runs on every request. Counts measure reachability. Profile the application to measure frequency and latency.
 
