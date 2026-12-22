@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-2cd8d449.js";
+            window.path_to_searchindex_js = "searchindex-18563d66.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -190,7 +190,7 @@ cargo clippy --workspace --all-targets --locked --no-deps -- -D warnings
 cargo test --workspace --locked
 python -m pip install .
 python tests/test_annotations.py
-python scripts/pipeline_probes.py target/debug/strato
+python tests/pipeline_probes.py target/debug/strato
 </code></pre>
 <p>For performance work, <a href="./validation.html">measure the release binary</a>.</p>
 <h2 id="update-library-rules"><a class="header" href="#update-library-rules">Update library rules</a></h2>
@@ -201,8 +201,8 @@ python scripts/pipeline_probes.py target/debug/strato
 <li>Test the affected call, a safe case and a neighboring unsupported version in the <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_cli/tests/overrides.rs">CLI regression tests</a>. Run the workspace checks above and inspect the result with <a href="./library-overrides.html#inspect-a-release"><code>strato check --explain-coverage</code></a>. Update the <a href="./validation.html#reviewed-asyncio-examples">reviewed corpus</a> if applicable.</li>
 </ol>
 <h2 id="publishing-wheels"><a class="header" href="#publishing-wheels">Publishing wheels</a></h2>
-<p><a href="./installation.html#python-installation">Build and install the wheel</a> in a clean environment. Run <code>python scripts/wheel_smoke.py</code> and, with uv installed, <code>python scripts/wheel_smoke.py --uvx</code>. The second command resolves the wheel from <code>dist</code> with public indexes disabled.</p>
-<p>Pushes to <code>main</code> run checks and upload SARIF. To ship a version, <a href="https://github.com/bureauofmissingtools/strato/releases/new">create a GitHub release</a>.</p>
+<p><a href="./installation.html#python-installation">Build and install the wheel</a> in a clean environment. Run <code>python tests/wheel_smoke.py</code> and, with uv installed, <code>python tests/wheel_smoke.py --uvx</code>. The second command resolves the wheel from <code>dist</code> with public indexes disabled.</p>
+<p>CI runs on pull requests and pushes to <code>main</code>. Pushes to <code>main</code> also upload SARIF. To ship a version, <a href="https://github.com/bureauofmissingtools/strato/releases/new">create a GitHub release</a>.</p>
 <ol>
 <li>Target a commit on <code>main</code>. Create a unique descriptive tag such as <code>release-2027-01</code> for automatic versioning. To choose an exact version, use a newer three-part tag such as <code>v0.3.0</code>. An exact tag overrides the automatic rules.</li>
 <li>Leave the title and notes blank to generate both, or supply either one yourself. Click <strong>Publish release</strong>. Saving a draft, publishing a prerelease or pushing a tag alone skips distribution.</li>

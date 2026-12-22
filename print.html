@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-2cd8d449.js";
+            window.path_to_searchindex_js = "searchindex-18563d66.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -2143,19 +2143,20 @@ python3 scripts/benchmark.py target/release/strato --fanout 800 --max-rss-mib 20
 <h3 id="compare-matched-inputs"><a class="header" href="#compare-matched-inputs">Compare matched inputs</a></h3>
 <p>Compare <code>cached</code> against <code>unchanged_disabled</code> for the original, clean tree. Compare <code>edit</code> against <code>edited_disabled</code> for the changed tree with 499 findings. The script checks the edited diagnostics for equality. The <code>fresh</code> run creates an empty cache and populates it. Compare repeated runs on the same hardware. The default CLI leaves caching off.</p>
 <h2 id="whole-project-comparisons"><a class="header" href="#whole-project-comparisons">Whole-project comparisons</a></h2>
-<p>The <a href="https://github.com/bureauofmissingtools/strato/tree/main/experiments/accuracy">accuracy benchmark</a> checks 540 source-reviewed entry and operation pairs across 37 repositories. It downloads each pinned commit into a temporary directory on demand and deletes the checkout after scoring. The 24 held-out projects measure how often the first three application recommendations are feasible and how many independently selected blocking paths Strato finds. These are separate questions. A short, accurate list can still miss a frequent stall. The benchmark measures neither runtime cost nor traffic.</p>
-<p>Use the <a href="https://github.com/bureauofmissingtools/strato/tree/main/experiments/audits">pinned audit experiment</a> to compare two binaries on 13 Python repositories. It scans applications, libraries, tests and examples without installing dependencies. Check the inventory and unresolved calls alongside changes in sites and paths. Its 25 manually reviewed entry and terminal pairs are regression cases. They cannot predict the false alarm rate on a new project.</p>
+<p>CI tests both tools and validates their review data offline. Run the comparisons locally to scan the pinned repositories.</p>
+<p>The <a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/accuracy">accuracy benchmark</a> checks 540 source-reviewed entry and operation pairs across 37 repositories. It downloads each pinned commit into a temporary directory on demand and deletes the checkout after scoring. The 24 held-out projects measure how often the first three application recommendations are feasible and how many independently selected blocking paths Strato finds. These are separate questions. A short, accurate list can still miss a frequent stall. The benchmark measures neither runtime cost nor traffic.</p>
+<p>Use the <a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/audits">pinned audit suite</a> to compare two binaries on 13 Python repositories. It scans applications, libraries, tests and examples without installing dependencies. Check the inventory and unresolved calls alongside changes in sites and paths. Its 25 manually reviewed entry and terminal pairs are regression cases. They cannot predict the false alarm rate on a new project.</p>
 <h2 id="reviewed-asyncio-examples"><a class="header" href="#reviewed-asyncio-examples">Reviewed asyncio examples</a></h2>
 <p>The runtime probes replace <code>time.sleep</code> with a recorder in 21 small Python examples. Two compare a file-backed getter and method with in-memory overrides on the same <a href="#instance-fields-and-overrides">instance field</a>. Two pass a concrete receiver through async helpers and check that only the subclass satisfying an <code>isinstance</code> guard reaches the sleep. The other probes cover guards, generators, context managers, constructors, callbacks and direct and transitive calls. The corpus script checks hand-reviewed sites in seven pinned trees. It rejects changed source hashes, new misses, unexpected paths, findings at negative sites, incomplete source inventories and non-reproducible reports. The HTTPX checks distinguish feasible request construction from two impossible response constructors and a redirect. Tornado covers the thread join, nonblocking wake-up socket and static file generator. The samples do not estimate accuracy on arbitrary projects.</p>
-<p>Across all seven trees including CPython, the unconfigured scan found 28 of 29 labelled positive sites and stayed clear at 19 negative terminal sites. The six-package CI subset accounts for 21 of 22 positives and 15 negative sites. The known miss is <code>aiohttp/payload.py:560</code>. At <code>web_response.py:828</code>, <code>Response._start</code> reads the size of a payload supplied by a runtime registry. The metadata call depends on the concrete subtype. Strato follows the property on a known or narrowed receiver and skips speculative subclass dispatch. The script also checks <a href="#runtime-property-dispatch">explicit runtime dispatch</a> using <code>scripts/aiohttp-file-payload.toml</code> and requires the missing file operation in that run.</p>
+<p>Across all seven trees including CPython, the unconfigured scan found 28 of 29 labelled positive sites and stayed clear at 19 negative terminal sites. The six-package CI subset accounts for 21 of 22 positives and 15 negative sites. The known miss is <code>aiohttp/payload.py:560</code>. At <code>web_response.py:828</code>, <code>Response._start</code> reads the size of a payload supplied by a runtime registry. The metadata call depends on the concrete subtype. Strato follows the property on a known or narrowed receiver and skips speculative subclass dispatch. The script also checks <a href="#runtime-property-dispatch">explicit runtime dispatch</a> using <code>tests/corpus/aiohttp-file-payload.toml</code> and requires the missing file operation in that run.</p>
 <p>A separate check adds four small callers alongside the original aiohttp source. Each stores a payload in the same field and reads its size through the same async method. Only the <code>BufferedReaderPayload</code> caller should reach <code>IOBasePayload.size</code> and <code>os.fstat</code>. The <code>BytesIOPayload</code> override returns a stored size. An unknown payload and a registry result supply insufficient evidence for that file operation. These added callers have no dispatch configuration and do not contribute to the counts above.</p>
 <p>Run with Python 3.12. CI checks the six packages from wheels in isolated trees. To include CPython, supply Ubuntu’s <code>libpython3.12-stdlib</code> version <code>3.12.3-1ubuntu0.18</code> as the optional asyncio path.</p>
-<pre><code class="language-bash">python3 scripts/pipeline_probes.py target/release/strato
+<pre><code class="language-bash">python3 tests/pipeline_probes.py target/release/strato
 packages=$(mktemp -d)
-python3 -m pip install --only-binary=:all: --no-deps -r scripts/corpus-requirements.txt --target "$packages"
-python3 scripts/review_corpus.py target/release/strato --packages "$packages"
+python3 -m pip install --only-binary=:all: --no-deps -r tests/corpus/requirements.txt --target "$packages"
+python3 tests/corpus/review.py target/release/strato --packages "$packages"
 # Optional, with the exact CPython tree described above
-python3 scripts/review_corpus.py target/release/strato /usr/lib/python3.12/asyncio --packages "$packages"
+python3 tests/corpus/review.py target/release/strato /usr/lib/python3.12/asyncio --packages "$packages"
 </code></pre>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="acceptance-fixtures"><a class="header" href="#acceptance-fixtures">Acceptance fixtures</a></h1>
@@ -2265,7 +2266,7 @@ cargo clippy --workspace --all-targets --locked --no-deps -- -D warnings
 cargo test --workspace --locked
 python -m pip install .
 python tests/test_annotations.py
-python scripts/pipeline_probes.py target/debug/strato
+python tests/pipeline_probes.py target/debug/strato
 </code></pre>
 <p>For performance work, <a href="#performance-and-validation">measure the release binary</a>.</p>
 <h2 id="update-library-rules"><a class="header" href="#update-library-rules">Update library rules</a></h2>
@@ -2276,8 +2277,8 @@ python scripts/pipeline_probes.py target/debug/strato
 <li>Test the affected call, a safe case and a neighboring unsupported version in the <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_cli/tests/overrides.rs">CLI regression tests</a>. Run the workspace checks above and inspect the result with <a href="#inspect-a-release"><code>strato check --explain-coverage</code></a>. Update the <a href="#reviewed-asyncio-examples">reviewed corpus</a> if applicable.</li>
 </ol>
 <h2 id="publishing-wheels"><a class="header" href="#publishing-wheels">Publishing wheels</a></h2>
-<p><a href="#python-installation">Build and install the wheel</a> in a clean environment. Run <code>python scripts/wheel_smoke.py</code> and, with uv installed, <code>python scripts/wheel_smoke.py --uvx</code>. The second command resolves the wheel from <code>dist</code> with public indexes disabled.</p>
-<p>Pushes to <code>main</code> run checks and upload SARIF. To ship a version, <a href="https://github.com/bureauofmissingtools/strato/releases/new">create a GitHub release</a>.</p>
+<p><a href="#python-installation">Build and install the wheel</a> in a clean environment. Run <code>python tests/wheel_smoke.py</code> and, with uv installed, <code>python tests/wheel_smoke.py --uvx</code>. The second command resolves the wheel from <code>dist</code> with public indexes disabled.</p>
+<p>CI runs on pull requests and pushes to <code>main</code>. Pushes to <code>main</code> also upload SARIF. To ship a version, <a href="https://github.com/bureauofmissingtools/strato/releases/new">create a GitHub release</a>.</p>
 <ol>
 <li>Target a commit on <code>main</code>. Create a unique descriptive tag such as <code>release-2027-01</code> for automatic versioning. To choose an exact version, use a newer three-part tag such as <code>v0.3.0</code>. An exact tag overrides the automatic rules.</li>
 <li>Leave the title and notes blank to generate both, or supply either one yourself. Click <strong>Publish release</strong>. Saving a draft, publishing a prerelease or pushing a tag alone skips distribution.</li>
