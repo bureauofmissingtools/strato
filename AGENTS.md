@@ -29,7 +29,7 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 # Strato Agent Notes
 
 ## Linear roadmap
-- Track planned, active and completed work under the [Strato initiative](https://linear.app/penukonda/initiative/strato-49c612127b53) in the Penukonda Linear workspace (team `PEN`). Create missing projects and issues there.
+- Track planned, active and completed work under the [Strato initiative](https://linear.app/missing-tools/initiative/strato-31dbe28410f4) in the `missing-tools` Linear workspace (team `BUE`). Create missing projects and issues there.
 
 ## Acceptance Fixtures
 - Production-style fixture cases live in `tests/fixtures/a01_*` through `a55_*` (A27 and A28 are covered by A38 and A39). Fixtures can include multiple modules, stubs, configuration and `expected.json`.
