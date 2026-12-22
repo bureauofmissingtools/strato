@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-26a96a5e.js";
+            window.path_to_searchindex_js = "searchindex-2cd8d449.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -198,14 +198,14 @@
 </div>
 <p>Fatal setup failures can precede serialization. A write failure can leave partial data. Check for a complete document before parsing. Use <a href="./supporting-systems.html#exit-codes">the CLI reference</a> for policy semantics.</p>
 <h2 id="json-format"><a class="header" href="#json-format">JSON format</a></h2>
-<p>The CLI emits one object with <code>version</code> (currently the string <code>"1.1"</code>), <code>diagnostics</code>, <code>warnings</code>, <code>scan</code>, <code>summary</code>, <code>coverage</code> and integer <code>exit_code</code>. The <a href="./architecture-overview.html#public-api-contract-strato_core">Rust report</a> supplies only the first three. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.</p>
+<p>The CLI emits one object with <code>version</code> (currently the string <code>"2.0"</code>), <code>diagnostics</code>, <code>warnings</code>, <code>scan</code>, <code>summary</code>, <code>coverage</code> and integer <code>exit_code</code>. The <a href="./architecture-overview.html#public-api-contract-strato_core">Rust report</a> supplies only the first three. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.</p>
 <h3 id="scan-and-summary"><a class="header" href="#scan-and-summary">Scan and summary</a></h3>
 <p>Since version 0.2.0, <code>scan</code> records the Strato version, full-project selection, path expansion, baseline and public API settings and a configuration fingerprint. <a href="./ci.html#compare-two-revisions">Diff</a> checks compatibility before comparing callers.</p>
 <p><code>summary.paths</code> equals <code>coverage.findings</code>. <code>summary.sites</code> counts distinct terminal positions. <code>origins</code> gives both counts for each source category present. A shared site can appear in multiple categories. <code>candidates</code> contains the full <a href="./error-reporting-diagnostics.html#choose-what-to-review">ranked list</a>, including tests and examples. Each candidate supplies an example terminal location and context, the function to review, category, operations, counts of paths, application paths and sites, and review guidance.</p>
 <p>The <a href="./installation.html#unstable">development build</a> adds <code>entry</code> (the example’s first chain frame), <code>confidence</code> and a priority <code>rationale</code>. When the function is a shared helper, <code>categories</code> lists all operation families and <code>category</code> describes the chosen example. Confidence applies to that example. Check each diagnostic before generalizing to the whole group.</p>
 <h3 id="diagnostic-fields"><a class="header" href="#diagnostic-fields">Diagnostic fields</a></h3>
 <ul>
-<li><code>code</code> is STRATO001 through STRATO004. <code>severity</code> is <code>error</code> or <code>warning</code>. <code>message</code> and <code>help</code> are strings. <code>intervention_strategy</code> records the selected strategy.</li>
+<li><code>code</code> is STRATO001 through STRATO004. <code>severity</code> is <code>error</code> or <code>warning</code>. <code>message</code> and <code>help</code> are strings.</li>
 <li><code>category</code> describes the operation. <code>context</code> includes the entry file’s <code>source</code> (<code>application</code>, <code>test</code> or <code>example</code>), an <code>entry</code> role or <code>unknown</code>, an optional <code>framework</code> and a <code>repeated</code> flag for a loop or comprehension.</li>
 <li>On the development build, <code>confidence.level</code> is <code>high</code> or <code>conditional</code>. Read <code>confidence.reason</code> for the static evidence. SARIF includes the same object in <code>result.properties.confidence</code>. An optional <code>context.cached</code> marks potential cache misses or first imports.</li>
 <li><code>primary_location</code> is displayed. <code>intervention_location</code> and <code>terminal_location</code> determine <a href="./suppressions.html#choose-the-line">waivers</a>. Each has project-relative <code>file</code>, one-based <code>line</code> and Unicode code point <code>column</code>. Optional <code>end_line</code> and <code>end_column</code> describe an exclusive end.</li>
@@ -225,7 +225,7 @@
 <h3 id="grouped-report"><a class="header" href="#grouped-report">Grouped report</a></h3>
 <p>This is the <a href="./suppressions.html#how-many-findings-count">two-caller example</a> with <code>--output json</code>. Use <code>--all-paths</code> to expand it.</p>
 <pre><code class="language-json">{
-  "version": "1.1",
+  "version": "2.0",
   "diagnostics": [
     {
       "fingerprint": "1b2aa15411d6c0c26299bbc9b7c9cc3ecc8892cafc90a4df414baa1ae0f88fbb",
@@ -314,8 +314,7 @@
           "is_first_party": false
         }
       ],
-      "help": "Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()",
-      "intervention_strategy": "first-party-deepest"
+      "help": "Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()"
     }
   ],
   "warnings": [],
@@ -410,7 +409,7 @@
 <h3 id="missing-import"><a class="header" href="#missing-import">Missing import</a></h3>
 <p>A51 with <code>--strict --output json</code> fails the coverage policy without a blocking diagnostic.</p>
 <pre><code class="language-json">{
-  "version": "1.1",
+  "version": "2.0",
   "diagnostics": [],
   "warnings": [
     {

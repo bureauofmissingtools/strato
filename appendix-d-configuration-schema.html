@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-26a96a5e.js";
+            window.path_to_searchindex_js = "searchindex-2cd8d449.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -187,9 +187,9 @@ exclude = ["generated/**"]
 </code></pre>
 <h2 id="source-selection-and-python-version"><a class="header" href="#source-selection-and-python-version">Source selection and Python version</a></h2>
 <p>Automatic import roots include both the project directory and a detected <code>src</code> directory or setuptools package search paths. This covers workers and scripts alongside the package. A regular package may need its parent on the import path. Use <code>-vv</code> to see the effective roots and skipped paths.</p>
-<p>When supplied individual files, Strato uses a project boundary from configuration, a Python project, a Git repository or a regular package to include surrounding callers and helpers. It reports chains touching the requested files. Loose files without a boundary need an explicit directory or additional paths for cross-file analysis. Directory arguments expand to the surrounding project when the project has Strato settings or <code>--config</code> supplies them. Use <code>--selected-only</code> to restrict discovery to the requested paths. Exclusions and explicit <code>src_roots</code> still apply. A skipped explicit input generates a warning when other source files remain. An empty selection of analyzable source files exits with code 3.</p>
+<p>When supplied individual files, Strato uses a project boundary from configuration, a Python project, a Git repository or a regular package to include surrounding callers and helpers. It reports chains touching the requested files. Loose files without a boundary need an explicit directory or additional paths for cross-file analysis. Directory arguments expand to the surrounding project when the project has Strato settings or <code>--config</code> supplies them. Exclusions and explicit <code>src_roots</code> still apply. A skipped explicit input generates a warning when other source files remain. An empty selection of analyzable source files exits with code 3.</p>
 <p><code>--python-version</code> takes precedence over <code>python_version</code>. In their absence, Strato uses the lowest supported Python minor admitting a stable release under <code>[project].requires-python</code>. For example, <code>"&gt;=3.11.4,&lt;3.13"</code> selects Python 3.11. Without a requirement, the fallback is 3.9.</p>
-<p>For example, suppose a repository with one <code>[tool.strato]</code> contains <code>pkg_a/main.py</code> importing <code>slow</code> from <code>pkg_b/utils.py</code>. Both packages have an <code>__init__.py</code>. If <code>slow</code> calls <code>time.sleep</code> from an async path, both <code>strato check .</code> and <code>strato check pkg_a</code> can report the path into <code>pkg_b</code>. Adding <code>--selected-only</code> to the latter drops the implementation and can produce a skipped-definition warning. Inspect <code>coverage.omitted_local_files</code>.</p>
+<p>For example, suppose a repository with one <code>[tool.strato]</code> contains <code>pkg_a/main.py</code> importing <code>slow</code> from <code>pkg_b/utils.py</code>. Both packages have an <code>__init__.py</code>. If <code>slow</code> calls <code>time.sleep</code> from an async path, both <code>strato check .</code> and <code>strato check pkg_a</code> can report the path into <code>pkg_b</code>. Ignoring <code>pkg_b/</code> in <code>.gitignore</code> drops the implementation and can produce a skipped-definition warning. Inspect <code>coverage.omitted_local_files</code>.</p>
 <h2 id="core-settings"><a class="header" href="#core-settings">Core settings</a></h2>
 <p>CLI options take precedence. Use <a href="./ci.html">the CI guide</a> for policy examples.</p>
 <p><strong><code>src_roots</code></strong> (<code>list[str]</code>, default auto-detected)</p>
@@ -202,8 +202,6 @@ exclude = ["generated/**"]
 <p>Apply repository and nested <code>.gitignore</code> rules. Use <code>--no-gitignore</code> to include ignored paths for one run.</p>
 <p><strong><code>stub_paths</code></strong> (<code>list[str]</code>, default <code>[]</code>)</p>
 <p>Directories containing third-party <code>.pyi</code> files. Sibling directories such as <code>"../types"</code> are supported.</p>
-<p><strong><code>intervention_strategy</code></strong> (<code>str</code>, default <code>"first-party-deepest"</code>)</p>
-<p>Choose the deepest first-party site or use <code>"async-boundary"</code> to report at the async boundary.</p>
 <p><strong><code>output_format</code></strong> (<code>str</code>, default <code>"text"</code>)</p>
 <p>One of <code>"text"</code>, <code>"json"</code> or <code>"sarif"</code>.</p>
 <p><strong><code>severity</code></strong> (<code>str</code>, default <code>"error"</code>)</p>
@@ -219,7 +217,7 @@ exclude = ["generated/**"]
 <p><strong><code>baseline</code></strong> (<code>str</code>, default unset)</p>
 <p>Path to an existing Strato baseline containing accepted interventions.</p>
 <p><strong><code>cache_enabled</code></strong> (<code>bool</code>, default <code>false</code>)</p>
-<p>Opt in to persistent syntax artifacts that can contain source code. Override with <code>--cache</code> or <code>--no-cache</code>.</p>
+<p>Opt in to persistent syntax artifacts that can contain source code. Use <code>--no-cache</code> to skip the cache for one run.</p>
 <p><strong><code>cache_dir</code></strong> (<code>str</code>, default <code>".strato_cache"</code>)</p>
 <p>Directory for those artifacts.</p>
 <h2 id="git-comparison-policy"><a class="header" href="#git-comparison-policy">Git comparison policy</a></h2>
@@ -261,7 +259,6 @@ exclude = [
     "migrations/**",
     "**/conftest.py",
 ]
-intervention_strategy = "first-party-deepest"
 severity = "error"
 fail_on = "error"
 max_findings = 0

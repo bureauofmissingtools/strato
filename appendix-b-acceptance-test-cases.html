@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-26a96a5e.js";
+            window.path_to_searchindex_js = "searchindex-2cd8d449.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -208,7 +208,7 @@ async def handler():
 <li>A38 adds <code>legacy.slow</code>. Its configured run reports STRATO001. Without the addition there are zero findings.</li>
 <li>A39 removes <code>time.sleep</code>. Its configured run has zero findings. Without the removal there is one STRATO001.</li>
 </ul>
-<p>A12 uses <code>async-boundary</code>. <a href="./suppressions.html#how-many-findings-count">Overriding the strategy</a> changes grouping. A35 includes the six async callers that exercise its six dunder operations. A55 preserves three direct sites and selects the shortest representative via <code>alpha</code> for the grouped indirect paths.</p>
+<p><a href="./suppressions.html#how-many-findings-count">A12</a> groups two callers of one helper. A35 includes the six async callers that exercise its six dunder operations. A55 preserves three direct sites and selects the shortest representative via <code>alpha</code> for the grouped indirect paths.</p>
 <h2 id="fixture-index"><a class="header" href="#fixture-index">Fixture index</a></h2>
 <div class="table-wrapper">
 <table>

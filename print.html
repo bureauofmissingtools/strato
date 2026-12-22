@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-26a96a5e.js";
+            window.path_to_searchindex_js = "searchindex-2cd8d449.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -233,24 +233,7 @@ main.py:5:12: error STRATO002: Transitive blocking call reachable from async con
   help: Offload the synchronous call at the async boundary or convert the chain to async. Use aiofiles
 1 finding, 0 warnings across 1 source file
 </code></pre>
-<p>The primary location points at the synchronous read. Follow the chain back to <code>handler</code> to find where to move work off the event loop. To start there instead, run <code>strato check . --intervention-strategy async-boundary</code>.</p>
-<pre><code class="language-text">Async entry             Paths    Sites
-Application/library         1        1
-Total                       1        1
-
-1. load_profile · file-io · application/library · 1 path, 1 site
-  priority: Verify how often this entry runs under load.
-main.py:8:12: error STRATO002: Transitive blocking call reachable from async context
-  8 |     return load_profile()
-    |            ^
-  chain: handler -&gt; load_profile -&gt; pathlib.Path.read_text
-  main.py:7:11: async function handler defined here
-  main.py:4:1: load_profile defined here
-  main.py:5:12: blocking call: pathlib.Path.read_text
-  confidence: high · The call chain resolves and all modeled guards pass.
-  help: Offload the synchronous call at the async boundary or convert the chain to async. Use aiofiles
-1 finding, 0 warnings across 1 source file
-</code></pre>
+<p>The primary location points at the synchronous read. Follow the chain back to <code>handler</code> to find where to move work off the event loop.</p>
 <h2 id="pass-the-function-to-the-worker"><a class="header" href="#pass-the-function-to-the-worker">Pass the function to the worker</a></h2>
 <p>Keep <code>load_profile</code> available to synchronous callers. On Python 3.9 or later, change the handler so the worker thread calls the helper.</p>
 <pre><code class="language-python">import asyncio
@@ -393,8 +376,8 @@ strato --version
 <p><strong>STRATO003 · Property.</strong> A getter, setter or deleter reaches a blocker. Move I/O to an explicit method or obtain the value before reading the property.</p>
 <p><strong>STRATO004 · Implicit method.</strong> A protocol operation such as <code>str(obj)</code>, iteration or a synchronous context manager reaches a blocker. Keep conversions cheap and make expensive initialization or loading explicit.</p>
 <p>All four default to error severity. The first property or implicit protocol operation on a selected path determines its special code, even inside an intermediate helper.</p>
-<h2 id="intervention-point-strategy"><a class="header" href="#intervention-point-strategy">Intervention point strategy</a></h2>
-<p>The CLI displays the deepest first-party call site by default. For ordinary calls, <code>--intervention-strategy async-boundary</code> moves the highlight to the transition from async code into synchronous work. If there is no first-party transition, Strato uses the final call site. STRATO003 and STRATO004 always highlight the relevant property or implicit operation.</p>
+<h2 id="where-strato-points"><a class="header" href="#where-strato-points">Where Strato points</a></h2>
+<p>For ordinary calls, Strato highlights the deepest call in project code. Callers that reach the same blocking operation can share a finding. The chain also shows the async boundary where you can offload work. STRATO003 and STRATO004 highlight the property access or implicit operation.</p>
 <p>A16 shows why the primary, intervention and terminal locations can all differ. From the repository root, run <code>strato check tests/fixtures/a16_intermediate_property</code>.</p>
 <pre><code class="language-text">Async entry             Paths    Sites
 Application/library         1        1
@@ -520,10 +503,10 @@ async def dashboard() -&gt; str:
 <p>See <a href="#impact-options">impact options and exits</a> and the <a href="#impact-json">JSON fields</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="measure-an-asyncio-workload"><a class="header" href="#measure-an-asyncio-workload">Measure an asyncio workload</a></h1>
-<p>Use <code>strato check</code> to find paths that could block. Use <code>strato record</code> to see how often a supported operation ran on the event loop and how long it took. The <a href="#unstable">unstable build</a> prints a summary after a successful run. Use <code>strato report</code> to review all sites or compare them with static paths.</p>
-<p><strong>Only record commands you trust.</strong> Recording executes the command with your permissions and environment. Choose a controlled workload and test data. The static check and the report reader do not run the application.</p>
+<p>Use <code>strato check</code> to find paths that could block. Run <code>strato record</code> to see how often a supported operation ran on the event loop and how long it took.</p>
+<p><strong>Only record commands you trust.</strong> Recording executes the command with your permissions and environment. Choose a controlled workload and test data.</p>
 <h2 id="record-one-blocking-call"><a class="header" href="#record-one-blocking-call">Record one blocking call</a></h2>
-<p>Save this as <code>main.py</code> in an empty directory or work in <a href="https://github.com/bureauofmissingtools/strato/tree/main/examples/runtime"><code>examples/runtime</code></a> in a Strato checkout. Both runtime commands require <code>python3</code> or <code>python</code> on PATH. Use the default asyncio event loop. The second sleep yields to the loop so a delayed timer has a chance to fire.</p>
+<p>Save this as <code>main.py</code> in an empty directory or use <a href="https://github.com/bureauofmissingtools/strato/tree/main/examples/runtime">the runtime example</a> in a Strato checkout. The second sleep yields to the loop so a delayed timer has a chance to fire.</p>
 <pre><code class="language-python">import asyncio
 import time
 
@@ -539,62 +522,27 @@ async def preview():
 
 asyncio.run(preview())
 </code></pre>
-<p>From that directory, run <code>strato record -- python main.py</code> for a quick measurement. Expect exit 0. The summary on stderr shows loop coverage, timer lag and up to three sites ranked by total elapsed time. Your program keeps stdout. Each run replaces the previous recording at the same path. Use <code>--output FILE</code> to keep separate runs.</p>
-<h2 id="compare-a-recording-with-static-paths"><a class="header" href="#compare-a-recording-with-static-paths">Compare a recording with static paths</a></h2>
-<p>Capture the static paths from the same directory.</p>
-<pre><code class="language-bash">strato check . --all-paths --output json &gt; check.json
+<p>Run the two commands separately from that directory. Use <code>python3</code> if that is your interpreter’s name.</p>
+<pre><code class="language-bash">strato check .
+strato record -- python main.py
 </code></pre>
-<p>Expect <strong>exit 1</strong>. The report contains the chain <code>preview → load → time.sleep</code>. Now run the program once and read the recording.</p>
-<pre><code class="language-bash">strato record -- python main.py
-strato report --check check.json
-</code></pre>
-<p>Expect <strong>exit 0</strong> from each command. Use <code>python3</code> if that is your interpreter’s name. The first command writes <code>strato-runtime.json</code>, replacing any previous recording at that path. The second should show one call to <code>time.sleep</code> on line 6, roughly 50 ms of elapsed time and one call at or above the default 10 ms threshold. Look for <code>preview</code> in the static callers column. Timing varies with system load and profiling overhead.</p>
-<p>On Python 3.9 or newer, replace <code>load()</code> inside <code>preview</code> with <code>await asyncio.to_thread(load)</code>. Recreate both reports. The check now exits 0 and the sleep runs in a worker, outside the probe. The request still waits for the result, but the loop can run other tasks during that wait.</p>
+<p>The check exits <strong>1</strong> and shows the chain <code>preview → load → time.sleep</code>. The recording exits <strong>0</strong>. Look for one call to <code>time.sleep</code> at <code>main.py:6</code> taking roughly 50 ms. Timing varies with system load and profiling overhead.</p>
+<p>On Python 3.9 or newer, replace <code>load()</code> inside <code>preview</code> with <code>await asyncio.to_thread(load)</code>. Repeat both commands. The check now exits <strong>0</strong> and the sleep runs in a worker thread, outside the probe. The request still waits for the result, but the loop can run other tasks during that wait.</p>
 <h2 id="interpret-a-recording"><a class="header" href="#interpret-a-recording">Interpret a recording</a></h2>
-<p>Run <code>strato report</code> alone to rank observed sites by total elapsed time. If an older recording contains injected delays, capture a fresh measurement with <code>strato record</code>. Use the <a href="#record-and-report-options">recording options</a> to choose a different filename, project root or threshold. The threshold applies to <strong>individual calls</strong> and <strong>timer delays</strong>. Short calls still contribute to the count, total and maximum at each site.</p>
-<p>The timer measures how late an asyncio callback runs, scheduled at 10 ms intervals. A delayed callback can reflect blocking work, scheduling pressure or profiling overhead. Strato measures lag separately from call times. A short loop run can end before the first tick.</p>
-<p>For machine-readable results, use <code>strato report --check check.json --output json</code>. The report includes <code>loop_runs</code>, <code>profiled_runs</code>, <code>dropped_calls</code>, <code>threshold_ms</code>, <code>timer_lag</code> and <code>sites</code>. Each site records <code>calls</code>, <code>total_ms</code>, <code>max_ms</code>, <code>over_threshold</code>, possible <code>static_callers</code> and a <code>match</code> state.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Match</th><th>Interpretation</th></tr>
-</thead>
-<tbody>
-<tr><td><code>site</code></td><td>One terminal location matches the file, line and operation. Several async entries may reach it.</td></tr>
-<tr><td><code>ambiguous</code></td><td>Several static locations on this line match the same operation. The probe cannot choose a column.</td></tr>
-<tr><td><code>unmatched</code></td><td>An observation has no corresponding terminal in the supplied check.</td></tr>
-<tr><td><code>unobserved</code></td><td>A static site has no unique observation. It may be unexecuted or outside probe coverage.</td></tr>
-<tr><td><code>unchecked</code></td><td>No check report was supplied.</td></tr>
-</tbody>
-</table>
-</div>
-<p>Use the same source revision and project root for both commands. Keep <code>--all-paths</code> on the static check to preserve all reported callers. A match identifies a source location. It cannot tell you which caller actually ran.</p>
-<h2 id="find-operations-the-static-report-missed"><a class="header" href="#find-operations-the-static-report-missed">Find operations the static report missed</a></h2>
-<p>With <code>--check</code>, the <a href="#unstable">development build</a> shows unmatched operations in analyzed files before the full list of sites. Review high-cost calls first. For example, if a file reader opens a cached file three times and the static scan reports no terminal there, expect one gap with three calls. Check the relative path and line against the original source, then trace the caller into the reader. A different root, changed source, suppressed finding or different runtime method name can also explain a gap.</p>
-<p>In JSON, <code>reconciliation.gaps</code> lists those observations in descending order of total duration. Each includes the location, operation, timings, call count and a <code>reason</code>.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Reason</th><th>Evidence to review</th></tr>
-</thead>
-<tbody>
-<tr><td><code>unresolved_line</code></td><td>The scan could not resolve a call on this line. Check <code>unresolved_columns</code> and receiver types.</td></tr>
-<tr><td><code>different_operation</code></td><td>The scan reported other operations on this line. Compare <code>static_operations</code> with the runtime implementation.</td></tr>
-<tr><td><code>no_terminal</code></td><td>No blocking terminal or unresolved call was reported on this line. Check how the workload reached it.</td></tr>
-</tbody>
-</table>
-</div>
-<p>Same-line evidence cannot establish which column ran. The <code>reconciliation</code> counts separate matched and ambiguous observations, unobserved static sites, external or unknown locations, and files outside the scan. Several static columns can remain unobserved for one ambiguous observation. Only operations in analyzed files contribute to <code>unmatched_sites</code> and <code>unmatched_calls</code>. Check <code>limitations</code> for incomplete comparisons.</p>
-<p>Run <code>strato report --check check.json --fail-on-unmatched</code> on the original sleep example above. Expect <strong>exit 0</strong> for its matching call. The option returns <strong>1</strong> if the recording contains a gap in an analyzed file, regardless of duration. It returns <strong>2</strong> for invalid inputs or a limited comparison. Use a full project scan with <code>--all-paths</code>, no baseline, waivers or failed files, and a recording with every loop run profiled and no dropped calls. Without this option, gaps remain advisory. A clean comparison says nothing about paths the workload did not exercise.</p>
+<p>The <a href="#unstable">development build</a> prints loop coverage, timer lag and up to three sites ranked by total elapsed time to stderr after a successful run. The program keeps stdout. Each recording replaces <code>strato-runtime.json</code> by default. Choose separate filenames with <a href="#record-options"><code>--output FILE</code></a> to compare runs.</p>
+<p>Open the JSON file to see all <code>observations</code>. Each entry gives a project-relative file and line when known, the operation, call count, total and maximum milliseconds, and number of calls at or above <code>threshold_ms</code> (10 by default). Short calls still contribute to the count and total. Times from concurrent workers can add up to more than the elapsed time of the job.</p>
+<p>The timer measures how late an asyncio callback runs, scheduled at 10 ms intervals. A delayed callback can reflect blocking work, scheduling pressure or profiling overhead. Strato measures <code>timer_lag</code> separately from call times. A short loop run can end before the first tick.</p>
+<p>Compare throughput or latency under the same load without profiling to verify a change.</p>
 <h2 id="operations-and-attribution"><a class="header" href="#operations-and-attribution">Operations and attribution</a></h2>
-<p>The <a href="#unstable">development build</a> extends recording beyond the five operations supported in 0.2.0 (<code>time.sleep</code>, <code>builtins.open</code>, <code>os.read</code>, <code>os.write</code> and <code>os.fsync</code>). The probe uses the implementation it sees at runtime. It does not import optional client libraries into the workload.</p>
+<p>The probe uses the implementation it sees at runtime. It does not import optional client libraries into the workload.</p>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Work</th><th>Examples recorded</th></tr>
 </thead>
 <tbody>
-<tr><td>Filesystem</td><td><code>os.stat</code>, <code>os.listdir</code>, <code>os.path.isfile</code>, <code>Path.resolve</code>, <code>Path.read_bytes</code>, <code>Path.write_text</code> and reads, writes and flushes on standard file streams</td></tr>
+<tr><td>Delay</td><td><code>time.sleep</code></td></tr>
+<tr><td>Filesystem</td><td><code>open</code>, <code>os.stat</code>, <code>os.listdir</code>, <code>os.path.isfile</code>, <code>Path.resolve</code>, <code>Path.read_bytes</code>, <code>Path.write_text</code> and reads, writes and flushes on standard file streams</td></tr>
 <tr><td>SQLite</td><td><code>sqlite3.connect</code>, statement execution on connections and cursors, cursor fetches, commits and rollbacks</td></tr>
 <tr><td>SQLAlchemy</td><td>Synchronous <code>Session.execute</code>, <code>scoped_session.execute</code>, <code>Connection.execute</code> and selected scalar and transaction methods</td></tr>
 <tr><td>HTTP</td><td><code>urllib.request.urlopen</code>, <code>http.client</code> requests and response reads, Requests and synchronous HTTPX client calls</td></tr>
@@ -602,15 +550,16 @@ strato report --check check.json
 </table>
 </div>
 <p>Strato times the <strong>outermost supported operation</strong> at the line that called it. For example, <code>Path.read_bytes()</code> includes opening and reading the file. Its inner operations get no separate timing. Calling <code>open()</code> and then <code>stream.read()</code> yourself records each operation separately. Operations that raise exceptions also count.</p>
-<p>A duration includes processing inside the client, callbacks and profiler overhead. It cannot isolate time spent by the database or remote server. A stream can refer to a console or pipe, and buffering or caching can make an observed operation cheap. Compare repeated runs with representative inputs.</p>
+<p>A duration includes processing inside the client, callbacks and profiler overhead. It cannot isolate time spent by the database or remote server. A stream can refer to a console or pipe, and buffering or caching can make an observed operation cheap.</p>
 <h2 id="check-probe-coverage"><a class="header" href="#check-probe-coverage">Check probe coverage</a></h2>
 <ul>
-<li><strong>Startup.</strong> Strato uses a temporary <code>sitecustomize</code> on <code>PYTHONPATH</code>. Run the Python interpreter directly without <code>-I</code>, <code>-E</code> or <code>-S</code>. The target environment does not need Strato installed. Let the program exit normally so it can save the recording.</li>
-<li><strong>Loops.</strong> The probe watches the thread running the standard <code>asyncio.BaseEventLoop.run_forever</code> method. It skips call profiling if another profiler is already active. Check the profiled run count before interpreting an empty report. Worker threads, child processes and alternative loop implementations can escape observation.</li>
-<li><strong>Operations.</strong> The probe covers selected implementations. Different drivers, patched methods, async clients, import machinery and native calls without profiler events can escape detection. An inherited method may use its defining class name, leaving the static site unmatched.</li>
-<li><strong>Data.</strong> The recording contains project-relative locations, operation names and aggregate measurements. It omits arguments such as query text, URLs and file paths passed to operations, along with locals and source text. External or unknown paths have no file or line. After 4,096 distinct sites the probe counts calls at additional sites in <code>dropped_calls</code>.</li>
+<li><strong>Startup.</strong> Strato uses a temporary <code>sitecustomize</code> on <code>PYTHONPATH</code>. Run the Python interpreter directly without <code>-I</code>, <code>-E</code> or <code>-S</code>. The target environment does not need Strato installed.</li>
+<li><strong>Processes.</strong> On systems with Python fork hooks, the development build combines measurements from the original interpreter and new loops in forked workers. Each worker saves its cumulative measurements when a loop run returns, even if the worker later uses <code>os._exit</code>. Wait for workers to finish and let the original interpreter exit normally. A killed worker can lose measurements since its last completed run. Separate interpreters started by spawn or exec do not inherit the probe. Record their workload directly.</li>
+<li><strong>Loops.</strong> Check <code>profiled_runs</code> against <code>loop_runs</code>. The probe watches the thread running the standard <code>asyncio.BaseEventLoop.run_forever</code> method. An existing profiler can prevent call profiling and replacing the probe during a run can interrupt it. Executor threads and alternative loop implementations can escape observation.</li>
+<li><strong>Operations.</strong> The probe covers selected implementations. Different drivers, patched methods, async clients, import machinery and native calls without profiler events can escape detection.</li>
+<li><strong>Data.</strong> The recording omits arguments such as query text, URLs and file paths passed to operations, along with locals and source text. External or unknown paths have no file or line. Check <code>dropped_calls</code> for calls excluded by the limit of 4,096 distinct sites per process and in the combined recording.</li>
 </ul>
-<p>Repeat the measurement with representative inputs. A quiet run covers only the operations and paths exercised under those conditions.</p>
+<p>An empty recording only covers the operations and paths exercised under these conditions.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="configure-a-project"><a class="header" href="#configure-a-project">Configure a project</a></h1>
 <p>Put optional defaults under <code>[tool.strato]</code> in <code>pyproject.toml</code>. Strato searches upward from the common directory of the supplied paths to the repository boundary. The nearest file with Strato settings wins. Otherwise the nearest <code>pyproject.toml</code> supplies project metadata. Use <code>--config PATH</code> to choose a file explicitly. Relative paths in TOML resolve from the file’s directory. Paths on the command line resolve from the working directory.</p>
@@ -621,9 +570,9 @@ exclude = ["generated/**"]
 </code></pre>
 <h2 id="source-selection-and-python-version"><a class="header" href="#source-selection-and-python-version">Source selection and Python version</a></h2>
 <p>Automatic import roots include both the project directory and a detected <code>src</code> directory or setuptools package search paths. This covers workers and scripts alongside the package. A regular package may need its parent on the import path. Use <code>-vv</code> to see the effective roots and skipped paths.</p>
-<p>When supplied individual files, Strato uses a project boundary from configuration, a Python project, a Git repository or a regular package to include surrounding callers and helpers. It reports chains touching the requested files. Loose files without a boundary need an explicit directory or additional paths for cross-file analysis. Directory arguments expand to the surrounding project when the project has Strato settings or <code>--config</code> supplies them. Use <code>--selected-only</code> to restrict discovery to the requested paths. Exclusions and explicit <code>src_roots</code> still apply. A skipped explicit input generates a warning when other source files remain. An empty selection of analyzable source files exits with code 3.</p>
+<p>When supplied individual files, Strato uses a project boundary from configuration, a Python project, a Git repository or a regular package to include surrounding callers and helpers. It reports chains touching the requested files. Loose files without a boundary need an explicit directory or additional paths for cross-file analysis. Directory arguments expand to the surrounding project when the project has Strato settings or <code>--config</code> supplies them. Exclusions and explicit <code>src_roots</code> still apply. A skipped explicit input generates a warning when other source files remain. An empty selection of analyzable source files exits with code 3.</p>
 <p><code>--python-version</code> takes precedence over <code>python_version</code>. In their absence, Strato uses the lowest supported Python minor admitting a stable release under <code>[project].requires-python</code>. For example, <code>"&gt;=3.11.4,&lt;3.13"</code> selects Python 3.11. Without a requirement, the fallback is 3.9.</p>
-<p>For example, suppose a repository with one <code>[tool.strato]</code> contains <code>pkg_a/main.py</code> importing <code>slow</code> from <code>pkg_b/utils.py</code>. Both packages have an <code>__init__.py</code>. If <code>slow</code> calls <code>time.sleep</code> from an async path, both <code>strato check .</code> and <code>strato check pkg_a</code> can report the path into <code>pkg_b</code>. Adding <code>--selected-only</code> to the latter drops the implementation and can produce a skipped-definition warning. Inspect <code>coverage.omitted_local_files</code>.</p>
+<p>For example, suppose a repository with one <code>[tool.strato]</code> contains <code>pkg_a/main.py</code> importing <code>slow</code> from <code>pkg_b/utils.py</code>. Both packages have an <code>__init__.py</code>. If <code>slow</code> calls <code>time.sleep</code> from an async path, both <code>strato check .</code> and <code>strato check pkg_a</code> can report the path into <code>pkg_b</code>. Ignoring <code>pkg_b/</code> in <code>.gitignore</code> drops the implementation and can produce a skipped-definition warning. Inspect <code>coverage.omitted_local_files</code>.</p>
 <h2 id="core-settings"><a class="header" href="#core-settings">Core settings</a></h2>
 <p>CLI options take precedence. Use <a href="#run-in-ci">the CI guide</a> for policy examples.</p>
 <p><strong><code>src_roots</code></strong> (<code>list[str]</code>, default auto-detected)</p>
@@ -636,8 +585,6 @@ exclude = ["generated/**"]
 <p>Apply repository and nested <code>.gitignore</code> rules. Use <code>--no-gitignore</code> to include ignored paths for one run.</p>
 <p><strong><code>stub_paths</code></strong> (<code>list[str]</code>, default <code>[]</code>)</p>
 <p>Directories containing third-party <code>.pyi</code> files. Sibling directories such as <code>"../types"</code> are supported.</p>
-<p><strong><code>intervention_strategy</code></strong> (<code>str</code>, default <code>"first-party-deepest"</code>)</p>
-<p>Choose the deepest first-party site or use <code>"async-boundary"</code> to report at the async boundary.</p>
 <p><strong><code>output_format</code></strong> (<code>str</code>, default <code>"text"</code>)</p>
 <p>One of <code>"text"</code>, <code>"json"</code> or <code>"sarif"</code>.</p>
 <p><strong><code>severity</code></strong> (<code>str</code>, default <code>"error"</code>)</p>
@@ -653,7 +600,7 @@ exclude = ["generated/**"]
 <p><strong><code>baseline</code></strong> (<code>str</code>, default unset)</p>
 <p>Path to an existing Strato baseline containing accepted interventions.</p>
 <p><strong><code>cache_enabled</code></strong> (<code>bool</code>, default <code>false</code>)</p>
-<p>Opt in to persistent syntax artifacts that can contain source code. Override with <code>--cache</code> or <code>--no-cache</code>.</p>
+<p>Opt in to persistent syntax artifacts that can contain source code. Use <code>--no-cache</code> to skip the cache for one run.</p>
 <p><strong><code>cache_dir</code></strong> (<code>str</code>, default <code>".strato_cache"</code>)</p>
 <p>Directory for those artifacts.</p>
 <h2 id="git-comparison-policy"><a class="header" href="#git-comparison-policy">Git comparison policy</a></h2>
@@ -695,7 +642,6 @@ exclude = [
     "migrations/**",
     "**/conftest.py",
 ]
-intervention_strategy = "first-party-deepest"
 severity = "error"
 fail_on = "error"
 max_findings = 0
@@ -798,30 +744,22 @@ reason = "May wait for a message"
 <h1 id="library-overrides"><a class="header" href="#library-overrides">Library overrides</a></h1>
 <p>Strato ships a <a href="https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_core/library-overrides">catalog of library rules</a> in each binary. For example, aiohttp 3.14.5 opens files synchronously in <code>CookieJar.save</code> and <code>CookieJar.load</code>. HTTPX 0.28.1 reads a file when constructing <code>NetRCAuth</code>. Strato follows these calls through helpers in both ordinary checks and <code>check --impact</code>.</p>
 <h2 id="inspect-a-release"><a class="header" href="#inspect-a-release">Inspect a release</a></h2>
-<p>Run these commands from any directory. They query the installed Strato binary and print JSON without scanning a project.</p>
-<pre><code class="language-bash">strato overrides
-strato overrides aiohttp
-strato overrides aiohttp 3.14.5 --python-version 3.12
-</code></pre>
-<p>Expect exit 0. The first command lists every library and the catalog revision. The second shows one library’s general rules, reviewed releases and evidence. The third reports <code>supported: true</code> for an exact match on this platform. A known library with no matching release returns <code>supported: false</code> and exit 0. Unknown distributions and invalid versions exit with 2.</p>
+<p>Run <code>strato check . --explain-coverage</code> in the project environment. The library catalog lists reviewed versions for your Python target and platform, alongside installed versions when detected. Expect exit 0 when coverage policy passes. For automation, add <code>--output json</code> and inspect <code>catalog.reviewed</code> and <code>coverage.library_overrides</code>.</p>
 <h2 id="how-selection-works"><a class="header" href="#how-selection-works">How selection works</a></h2>
-<p>Strato reads installed distribution metadata in the environment its Python resolver uses. It checks <code>.dist-info/METADATA</code> and legacy <code>.egg-info</code> records without importing packages. A dependency constraint or lockfile alone cannot establish what is installed. Each scan checks again, including when using <code>--cache</code>.</p>
+<p>Strato reads installed distribution metadata in the environment its Python resolver uses. It checks <code>.dist-info/METADATA</code> and legacy <code>.egg-info</code> records without importing packages. A dependency constraint or lockfile alone cannot establish what is installed. Each scan checks again, even with the syntax cache enabled.</p>
 <ul>
 <li>General rules such as <code>requests.get</code> work without metadata. Libraries with only general rules need no version check.</li>
 <li>Version-specific additions, replacements, aliases and removals require an exact <a href="https://peps.python.org/pep-0440/">PEP 440</a> match. Prereleases, post releases and local builds require separate review. A rule can also restrict the configured Python minor and host platform.</li>
 <li>Strato skips version-specific rules if it finds conflicting versions or inconsistent metadata. An absent package causes no warning.</li>
 <li><a href="#blocking-rules">Project settings</a> take precedence. Use the public name in <code>blocking.remove</code>. A local implementation with the same name still gets analyzed from source.</li>
 </ul>
-<p>To supply metadata explicitly, pass <code>--site-packages DIR</code> to either analysis command. Point it at the directory containing the metadata directories, such as the output of a targeted wheel installation. Relative paths start at the working directory. Repeated options combine the supplied directories and replace automatic metadata discovery. They leave import paths unchanged. Use the environment matching the analyzed code.</p>
+<p>To supply metadata explicitly, pass <code>--site-packages DIR</code> to <code>check</code>. Point it at the directory containing the metadata directories, such as the output of a targeted wheel installation. Relative paths start at the working directory. Repeated options combine the supplied directories and replace automatic metadata discovery. They leave import paths unchanged. Use the environment matching the analyzed code.</p>
 <h2 id="respond-to-a-warning"><a class="header" href="#respond-to-a-warning">Respond to a warning</a></h2>
-<p>An unreviewed installed version produces a <code>library_override</code> warning. It does not fail a run, even under <code>--strict</code> or <code>--fail-on-warning</code>. Other coverage problems and findings still count. Inspect <a href="#warnings-and-coverage">JSON coverage</a> for the selected versions, platform and catalog revision.</p>
-<p>Scans never contact an update server. The warning includes a command to query the latest PyPI build with the same version and Python target. If that command reports support, run <code>python -m pip install --upgrade strato</code> in the environment where Strato is installed, or use <code>uvx strato@latest check .</code>. Recheck the project with its original options. A <a href="#github-release">GitHub release</a> may have newer rules. Look for <code>overrides.json</code> among the release assets.</p>
+<p>An unreviewed installed version produces a <code>library_override</code> warning. It does not fail a run, even under <code>--strict</code>. Other coverage problems and findings still count. Inspect <a href="#warnings-and-coverage">JSON coverage</a> for the selected versions, platform and catalog revision.</p>
+<p>Scans never contact an update server. After upgrading Strato, rerun the same check in the same environment to see whether support changed.</p>
 <p>If coverage is still missing, <a href="#report-a-problem">request a review</a> with the installed version and a small example. For multiple versions, select the intended environment first.</p>
 <h2 id="conditional-behavior"><a class="header" href="#conditional-behavior">Conditional behavior</a></h2>
-<p>An installed version alone cannot prove that a deployment sends file-backed responses. When analyzing aiohttp 3.14.5 source, inspect the optional file-payload model with the following command.</p>
-<pre><code class="language-bash">strato overrides aiohttp 3.14.5 --profile file-payload
-</code></pre>
-<p>Expect exit 0 and a TOML snippet. The command leaves your project unchanged. Use the <a href="#runtime-property-dispatch">property dispatch rule</a> only if the stated condition holds and all three definitions are in the analyzed source. Recheck copied rules after an upgrade. An unavailable profile exits with 2.</p>
+<p>An installed version alone cannot prove that a deployment serves file-backed responses. When analyzing aiohttp 3.14.5 source, use the example <a href="#runtime-property-dispatch">property dispatch rule</a> only if that condition holds and all three definitions are present. Recheck the mapping after an upgrade.</p>
 <p>See <a href="#update-library-rules">updating the catalog</a> to contribute a correction.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="annotations-and-stubs"><a class="header" href="#annotations-and-stubs">Annotations and stubs</a></h1>
@@ -948,7 +886,7 @@ async def handler():
 <p>Fix the underlying call whenever possible. For a reviewed exception, choose the narrowest scope that matches the decision.</p>
 <h2 id="choose-the-line"><a class="header" href="#choose-the-line">Choose the line</a></h2>
 <p>Use <code># noqa: STRATO001</code> or <code># strato: ignore[STRATO002] expires=2027-03-31 -- APP-42</code> on the <strong>same line</strong> as the intervention or terminal call. Replace the code and date with your own. Expiry is optional and inclusive through that date in UTC. Bare <code># noqa</code> does nothing. Expired or malformed Strato directives can produce warnings and leave the finding active.</p>
-<p>For <a href="#intervention-point-strategy">the A16 property example</a>, these are the results of placing <code># noqa: STRATO003</code> on one line at a time.</p>
+<p>For <a href="#where-strato-points">the A16 property example</a>, these are the results of placing <code># noqa: STRATO003</code> on one line at a time.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -961,10 +899,10 @@ async def handler():
 </tbody>
 </table>
 </div>
-<p>The display strategy does not change the two eligible locations. Check <code>coverage.waived</code> and rerun with <code>--all-paths</code> to make sure you suppressed the intended calls.</p>
+<p>Check <code>coverage.waived</code> and rerun with <code>--all-paths</code> to make sure you suppressed the intended calls.</p>
 <h2 id="how-many-findings-count"><a class="header" href="#how-many-findings-count">How many findings count?</a></h2>
-<p>A12 has two callers sharing a terminal. From the repository root, run this command to override the fixture’s <code>async-boundary</code> setting.</p>
-<pre><code class="language-bash">strato check tests/fixtures/a12_multiple_callers --intervention-strategy first-party-deepest --max-findings 1
+<p>A12 has two callers sharing a terminal. From the repository root, run this command.</p>
+<pre><code class="language-bash">strato check tests/fixtures/a12_multiple_callers
 </code></pre>
 <pre><code class="language-text">Async entry             Paths    Sites
 Application/library         2        1
@@ -984,7 +922,7 @@ main.py:4:5: error STRATO002: Transitive blocking call reachable from async cont
   help: Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()
 2 findings in 1 group, 0 warnings across 1 source file
 </code></pre>
-<p><strong>Exit 1.</strong> The report has one diagnostic group, <code>additional_paths: 1</code>, <code>coverage.findings: 2</code> and two distinct fingerprints when expanded. A baseline would record two entries. With the fixture’s own strategy, the two primary locations differ, so it displays two diagnostics.</p>
+<p><strong>Exit 1.</strong> The report has one diagnostic group, <code>additional_paths: 1</code>, <code>coverage.findings: 2</code> and two distinct fingerprints when expanded. A baseline would record two entries.</p>
 <h2 id="review-existing-debt-once"><a class="header" href="#review-existing-debt-once">Review existing debt once</a></h2>
 <p>Start at your project root without an active baseline. Save the expanded report for review. This inspection handles an expected policy rejection in a fail-fast shell while preserving setup failures.</p>
 <pre><code class="language-bash">status=0
@@ -992,7 +930,7 @@ strato check . --all-paths --output json &gt; findings.json || status=$?
 if [ "$status" -gt 1 ]; then exit "$status"; fi
 </code></pre>
 <p>Read <code>findings.json</code>. Review coverage, policy failures and individual paths. Resolve unexpected gaps before accepting debt. After review, run this separately on the same revision.</p>
-<pre><code class="language-bash">strato check . --write-baseline .strato-baseline.json --fail-on-warning
+<pre><code class="language-bash">strato check . --write-baseline .strato-baseline.json --strict
 </code></pre>
 <p>Writing bypasses the finding budget and any configured baseline comparison. Inline waivers still apply. A failed coverage policy prevents publication. Strato writes atomically and refuses to replace unrelated files. A refresh can replace a valid baseline, so review its diff before committing it. Use <a href="#run-in-ci">read-only comparison in CI</a>.</p>
 <h2 id="baseline-format"><a class="header" href="#baseline-format">Baseline format</a></h2>
@@ -1104,16 +1042,14 @@ fail_on_coverage_loss = true
 </code></pre>
 <h2 id="choose-a-policy"><a class="header" href="#choose-a-policy">Choose a policy</a></h2>
 <p>Start with <code>strato check . --severity warning -v</code> to review findings without failing on them under the default policy. Check <a href="#what-a-clean-run-means">coverage</a> before enabling a gate.</p>
-<ul>
-<li><code>--fail-on warning</code> counts advisory blocking findings toward the budget.</li>
-<li><code>--fail-on-warning</code> rejects analysis warnings, including unresolved imports.</li>
-<li><code>--fail-on-unresolved</code> rejects unknown call targets.</li>
-<li><code>--strict</code> combines the two coverage checks. Finding severity and budget still apply separately.</li>
-<li><code>--max-findings N</code> allows N qualifying findings after waivers and baseline filtering, before grouping.</li>
-</ul>
+<p>Use <code>--strict</code> to reject analysis warnings and unresolved calls. To set individual checks or a finding budget for the project, use the <a href="#core-settings">policy settings</a> in <code>pyproject.toml</code>. For example, this configuration counts warning-level findings and rejects analysis warnings.</p>
+<pre><code class="language-toml">[tool.strato]
+fail_on = "warning"
+fail_on_warning = true
+</code></pre>
 <h2 id="compare-a-reviewed-baseline"><a class="header" href="#compare-a-reviewed-baseline">Compare a reviewed baseline</a></h2>
 <p><a href="#review-existing-debt-once">Create and review a baseline once</a>. Commit it. In the build, use it read-only.</p>
-<pre><code class="language-bash">strato check . --baseline .strato-baseline.json --fail-on-warning --output json &gt; report.json
+<pre><code class="language-bash">strato check . --baseline .strato-baseline.json --output json &gt; report.json
 </code></pre>
 <p>Preserve the command’s status. A failed policy can still produce a usable report. Handle <a href="#when-is-there-a-report">missing output</a> before parsing. To use the same policy in a hook or Action, set <code>baseline</code> and <code>fail_on_warning</code> under <code>[tool.strato]</code>.</p>
 <h2 id="pre-commit"><a class="header" href="#pre-commit">Pre-commit</a></h2>
@@ -1122,9 +1058,9 @@ fail_on_coverage_loss = true
 <h1 id="cli-and-exit-codes"><a class="header" href="#cli-and-exit-codes">CLI and exit codes</a></h1>
 <p>This manual follows <code>main</code>. Use the <a href="#unstable">unstable build</a> for Git comparisons, automatic coverage advice and fix projections.</p>
 <h2 id="cli-interface"><a class="header" href="#cli-interface">CLI interface</a></h2>
-<p>Use <code>strato -h</code> for the main commands and <code>strato check -h</code> for everyday options. Use <code>strato check --help</code> for the full list of options grouped by purpose. See <code>strato overrides --help</code> for library rules and <code>strato report --help</code> for saved recordings.</p>
+<p>Use <code>strato -h</code> for the main commands and <code>strato check -h</code> for everyday options. Use <code>strato check --help</code> for the full list of options grouped by purpose.</p>
 <p>Pass files or directories that belong to one project. File arguments with a project boundary pull in surrounding source for the call graph. The CLI reports chains touching selected files. See <a href="#source-selection-and-python-version">source selection</a> for directory and loose-file behavior.</p>
-<p>Use <code>strato check</code> to report blocking calls and enforce a finding budget. Use <a href="#inspect-coverage"><code>--explain-coverage</code></a> to investigate coverage, <a href="#prioritize-blocking-fixes"><code>--impact</code></a> to compare fixes and <a href="#compare-two-revisions"><code>diff</code></a> to catch new paths. To measure a trusted Python workload, see <a href="#measure-an-asyncio-workload"><code>record</code> and <code>report</code></a>.</p>
+<p>Use <code>strato check</code> to report blocking calls and enforce a finding budget. Use <a href="#inspect-coverage"><code>--explain-coverage</code></a> to investigate coverage, <a href="#prioritize-blocking-fixes"><code>--impact</code></a> to compare fixes and <a href="#compare-two-revisions"><code>diff</code></a> to catch new paths. To measure a trusted Python workload, see <a href="#measure-an-asyncio-workload"><code>record</code></a>.</p>
 <h2 id="check-options"><a class="header" href="#check-options">Check options</a></h2>
 <pre><code class="language-text">strato check [PATHS...] [OPTIONS]
 </code></pre>
@@ -1136,29 +1072,20 @@ fail_on_coverage_loss = true
 <tbody>
 <tr><td><code>--config PATH</code></td><td>Use an explicit TOML configuration file.</td></tr>
 <tr><td><code>--output FORMAT</code></td><td>Choose <code>text</code> (default), <code>json</code>, or <code>sarif</code>.</td></tr>
-<tr><td><code>--intervention-strategy STRATEGY</code></td><td>Choose <code>first-party-deepest</code> (default) or <code>async-boundary</code>.</td></tr>
 <tr><td><code>--severity LEVEL</code></td><td>Choose <code>error</code> (default) or <code>warning</code>. Warning findings are advisory by default.</td></tr>
-<tr><td><code>--fail-on LEVEL</code></td><td>Minimum finding severity for CI, default <code>error</code>.</td></tr>
-<tr><td><code>--max-findings N</code></td><td>Fail above N qualifying unsuppressed paths, default zero.</td></tr>
-<tr><td><code>--fail-on-warning</code></td><td>Reject analysis warnings, including missing imports.</td></tr>
-<tr><td><code>--fail-on-unresolved</code></td><td>Reject calls with unknown targets.</td></tr>
 <tr><td><code>--strict</code></td><td>Activate both analysis coverage checks.</td></tr>
 <tr><td><code>--write-baseline PATH</code></td><td>Record accepted interventions in a versioned JSON file.</td></tr>
 <tr><td><code>--baseline PATH</code></td><td>Report interventions absent from this file.</td></tr>
-<tr><td><code>--selected-only</code></td><td>Restrict graph construction to selected sources.</td></tr>
 <tr><td><code>--public-api</code></td><td>Treat <a href="#public-api-entry-points">public async functions and methods</a> in application code as independent entry points.</td></tr>
 <tr><td><code>--no-gitignore</code></td><td>Include Git-ignored sources.</td></tr>
-<tr><td><code>--cache</code></td><td>Persist syntax artifacts locally.</td></tr>
 <tr><td><code>--no-cache</code></td><td>Skip reading and populating the syntax cache.</td></tr>
-<tr><td><code>--clear-cache</code></td><td>Clear Strato-owned cache artifacts before analysis.</td></tr>
-<tr><td><code>--first-party MODULES</code></td><td>Restrict first-party analysis to comma-separated dotted module prefixes.</td></tr>
 <tr><td><code>--site-packages DIR</code></td><td>Supply <a href="#how-selection-works">installed library metadata</a>. Repeat to combine directories.</td></tr>
 <tr><td><code>--python-version VER</code></td><td>Target Python 3.7 through 3.15. Defaults to the lowest compatible minor in <code>project.requires-python</code>, falling back to 3.9.</td></tr>
 <tr><td><code>--impact</code></td><td>Compare <a href="#impact-options">helper fixes</a> without applying the finding budget.</td></tr>
 <tr><td><code>--explain-coverage</code></td><td>Show only the <a href="#inspect-coverage">coverage report</a>. Only coverage gates apply.</td></tr>
 <tr><td><code>--details</code></td><td>Print every grouped diagnostic and warning in text.</td></tr>
 <tr><td><code>--all-paths</code></td><td>Expand grouped findings to show each selected async entry path.</td></tr>
-<tr><td><code>-q</code>, <code>--quiet</code></td><td>Suppress progress, summaries and clean text output. Preserve diagnostics, warnings and machine-readable output.</td></tr>
+<tr><td><code>-q</code>, <code>--quiet</code></td><td>Keep the shortlist and warning cap. Show compact locations and chains. Use <code>--details</code> or <code>--all-paths</code> for more results. Machine output is unchanged.</td></tr>
 <tr><td><code>-v</code>, <code>--verbose</code></td><td>Print input paths, source file count, unresolved call count and analysis warning count to stderr. Repeat as <code>-vv</code> for target version, roots and skipped paths.</td></tr>
 </tbody>
 </table>
@@ -1166,7 +1093,7 @@ fail_on_coverage_loss = true
 <p>The CLI defaults to the current directory. Use <code>strato --version</code> to inspect the installed binary and <code>strato check --help</code> for the full option list.</p>
 <p>In text, JSON and SARIF, the CLI groups paths with the same diagnostic code, primary site, terminal site, root cause and execution context. Each group shows a representative shortest chain and counts other paths. Two different terminal calls within the same getter remain separate.</p>
 <p>The default text report shows up to three <a href="#read-diagnostics">fix candidates</a> and three warnings. Use <code>--details</code> to see every group in text or <code>--all-paths</code> to inspect individual async callers. Neither flag changes the finding budget. Each caller still uses shortest paths to distinct terminal calls. Strato does not enumerate every possible route through cycles.</p>
-<p>Use <a href="#inspect-a-release"><code>strato overrides</code></a> to inspect the installed library catalog. Version coverage advisories never fail a gate.</p>
+<p>Set the finding budget and individual coverage checks in <a href="#core-settings">project configuration</a>. Use <code>--strict</code> for both coverage checks on one run.</p>
 <h2 id="public-api-entry-points"><a class="header" href="#public-api-entry-points">Public API entry points</a></h2>
 <p>Use <code>--public-api</code> when callers outside the project can invoke an async function with arguments that local callers never supply. Save this as <code>app.py</code> in an empty directory.</p>
 <pre><code class="language-python">import time
@@ -1193,7 +1120,7 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 </code></pre>
 <p>The first command exits 0 and shows the missing import from <code>does_not_exist</code> and suggests checking the active environment, dependencies and import roots. The second exits 1 because <code>--strict</code> rejects the import warning, even though <code>coverage.unresolved_calls</code> is zero.</p>
 <h2 id="impact-options"><a class="header" href="#impact-options">Impact options</a></h2>
-<pre><code class="language-text">strato check [PATHS...] --impact [--fix FILE:LINE]... [--limit N] [--output text|json]
+<pre><code class="language-text">strato check [PATHS...] --impact [--fix FILE:LINE]... [--output text|json]
 </code></pre>
 <div class="table-wrapper">
 <table>
@@ -1202,7 +1129,6 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 </thead>
 <tbody>
 <tr><td><code>--fix FILE:LINE</code></td><td>Simulate offloading a synchronous project helper. Copy the project-relative definition location, including the column when shown. Repeat in migration order.</td></tr>
-<tr><td><code>--limit N</code></td><td>Show the top N helpers in text. The default is 10. Use a positive integer. Plans and JSON always include all rows.</td></tr>
 <tr><td><code>--output FORMAT</code></td><td>Choose <code>text</code> (default) or <a href="#impact-json"><code>json</code></a>, independently of the configured check format.</td></tr>
 </tbody>
 </table>
@@ -1212,11 +1138,10 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <pre><code class="language-text">strato diff [BASE|BASE...HEAD] [--staged] [--fail-on-coverage-loss] [--output text|json|github]
 </code></pre>
 <p>Run from the project root. Compare local edits with HEAD, pass <code>--staged</code> for index changes only, or name a target branch to include committed work since the merge base. Use <code>BASE...HEAD</code> for committed changes alone. <code>--staged</code> and a revision are mutually exclusive. Use <code>--output github</code> for annotations and a job summary. See <a href="#compare-two-revisions">Git comparisons</a> and <a href="#github-actions">the GitHub Action</a>.</p>
-<h2 id="record-and-report-options"><a class="header" href="#record-and-report-options">Record and report options</a></h2>
+<h2 id="record-options"><a class="header" href="#record-options">Record options</a></h2>
 <pre><code class="language-text">strato record [--output FILE] [--root DIR] [--threshold-ms MS] -- python ...
-strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 </code></pre>
-<p><code>record</code> <strong>executes the command</strong> following <code>--</code>. Its output file defaults to <code>strato-runtime.json</code>, the project root to the current directory and the threshold to 10 ms. Supply a positive finite threshold. On success, a short summary goes to stderr and the workload keeps stdout. <code>report</code> reads that default file or the named recording and prints text by default. Pass <code>--check</code> a JSON report from the same source revision to <a href="#measure-an-asyncio-workload">compare observed calls with static paths</a>. Add <code>--fail-on-unmatched</code> to reject <a href="#find-operations-the-static-report-missed">observed gaps in analyzed files</a>.</p>
+<p><code>record</code> <strong>executes the command</strong> following <code>--</code>. The recording defaults to <code>strato-runtime.json</code>, the project root to the current directory and the threshold to 10 ms. Supply a positive finite threshold. The summary goes to stderr on success. The workload keeps stdout. See <a href="#measure-an-asyncio-workload">recordings and worker coverage</a>.</p>
 <h2 id="exit-codes"><a class="header" href="#exit-codes">Exit codes</a></h2>
 <div class="table-wrapper">
 <table>
@@ -1225,19 +1150,19 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 </thead>
 <tbody>
 <tr><td>0</td><td>Policy passed. Advisory findings and analysis warnings may still be present.</td></tr>
-<tr><td>1</td><td>A coverage gate failed, <code>check</code> exceeded its finding budget, <code>diff</code> rejected new exposures or <code>report</code> rejected unmatched sites.</td></tr>
+<tr><td>1</td><td>A coverage gate failed, <code>check</code> exceeded its finding budget, or <code>diff</code> rejected new exposures.</td></tr>
 <tr><td>2</td><td>Invalid arguments, invalid configuration or fatal setup, I/O or reporting failure.</td></tr>
 <tr><td>3</td><td>No usable selected sources, including when all selected files fail to parse.</td></tr>
 </tbody>
 </table>
 </div>
 <p><code>check --impact</code> and <code>check --explain-coverage</code> return 0 with findings when the coverage policy passes. Use <code>--strict</code> to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.</p>
-<p><code>diff</code> exits 0 for coverage losses alone unless the coverage-loss gate is enabled. Missing history, incompatible scans and unusable snapshots exit 2. <code>report</code> ignores durations for exit status. Incomplete inputs to <code>--fail-on-unmatched</code> exit 2. <code>record</code> preserves a failing child command’s status, which can fall outside this table. If the child succeeds but recording fails, <code>record</code> exits 2.</p>
+<p><code>diff</code> exits 0 for coverage losses alone unless the coverage-loss gate is enabled. Missing history, incompatible scans and unusable snapshots exit 2. <code>record</code> preserves a failing child command’s status, which can fall outside this table. If the child succeeds but recording fails, <code>record</code> exits 2.</p>
 <p>A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use <code>strato check -v</code> to inspect analysis coverage, particularly after changing import paths.</p>
 <p>See <a href="#run-in-ci">policy and baselines</a>, <a href="#json-and-sarif">machine-readable reports</a> and <a href="#performance-targets">performance targets</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="blocking-functions"><a class="header" href="#blocking-functions">Blocking functions</a></h1>
-<p>The 334 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="#library-overrides">the library catalog</a>. Version-specific entries are listed by <code>strato overrides</code>. The short hints suggest a starting point. See <a href="#find-and-fix-a-blocking-call">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
+<p>The 334 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="#library-overrides">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="#find-and-fix-a-blocking-call">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
 <p>The rules identify APIs that can block. Strato exempts recognized polling forms such as <code>q.get(block=False)</code>, <code>event.wait(0)</code>, <code>lock.acquire(blocking=False)</code> and <code>future.result(timeout=0)</code>. A literal zero in an unrelated parameter, such as the item in <code>q.put(0)</code>, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A <code>typing.BinaryIO</code> or <code>typing.TextIO</code> annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.</p>
 <p>Strato also skips <code>socket.getaddrinfo</code> with <code>socket.AI_NUMERICHOST</code> and a literal integer port because it needs no DNS or service-name lookup.</p>
 <p>Library rules match the receiver and operation together. For example, <code>boto3.client.get_object</code> represents a <a href="https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_object.html">client operation</a> such as <code>boto3.client("s3").get_object(...)</code>. Constructing the client alone does not trigger that rule. The Redis rules cover the synchronous <a href="https://redis.io/docs/latest/develop/clients/redis-py/">Redis client</a> and exclude <code>redis.asyncio</code>.</p>
@@ -1668,14 +1593,14 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 </div>
 <p>Fatal setup failures can precede serialization. A write failure can leave partial data. Check for a complete document before parsing. Use <a href="#exit-codes">the CLI reference</a> for policy semantics.</p>
 <h2 id="json-format"><a class="header" href="#json-format">JSON format</a></h2>
-<p>The CLI emits one object with <code>version</code> (currently the string <code>"1.1"</code>), <code>diagnostics</code>, <code>warnings</code>, <code>scan</code>, <code>summary</code>, <code>coverage</code> and integer <code>exit_code</code>. The <a href="#public-api-contract-strato_core">Rust report</a> supplies only the first three. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.</p>
+<p>The CLI emits one object with <code>version</code> (currently the string <code>"2.0"</code>), <code>diagnostics</code>, <code>warnings</code>, <code>scan</code>, <code>summary</code>, <code>coverage</code> and integer <code>exit_code</code>. The <a href="#public-api-contract-strato_core">Rust report</a> supplies only the first three. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.</p>
 <h3 id="scan-and-summary"><a class="header" href="#scan-and-summary">Scan and summary</a></h3>
 <p>Since version 0.2.0, <code>scan</code> records the Strato version, full-project selection, path expansion, baseline and public API settings and a configuration fingerprint. <a href="#compare-two-revisions">Diff</a> checks compatibility before comparing callers.</p>
 <p><code>summary.paths</code> equals <code>coverage.findings</code>. <code>summary.sites</code> counts distinct terminal positions. <code>origins</code> gives both counts for each source category present. A shared site can appear in multiple categories. <code>candidates</code> contains the full <a href="#choose-what-to-review">ranked list</a>, including tests and examples. Each candidate supplies an example terminal location and context, the function to review, category, operations, counts of paths, application paths and sites, and review guidance.</p>
 <p>The <a href="#unstable">development build</a> adds <code>entry</code> (the example’s first chain frame), <code>confidence</code> and a priority <code>rationale</code>. When the function is a shared helper, <code>categories</code> lists all operation families and <code>category</code> describes the chosen example. Confidence applies to that example. Check each diagnostic before generalizing to the whole group.</p>
 <h3 id="diagnostic-fields"><a class="header" href="#diagnostic-fields">Diagnostic fields</a></h3>
 <ul>
-<li><code>code</code> is STRATO001 through STRATO004. <code>severity</code> is <code>error</code> or <code>warning</code>. <code>message</code> and <code>help</code> are strings. <code>intervention_strategy</code> records the selected strategy.</li>
+<li><code>code</code> is STRATO001 through STRATO004. <code>severity</code> is <code>error</code> or <code>warning</code>. <code>message</code> and <code>help</code> are strings.</li>
 <li><code>category</code> describes the operation. <code>context</code> includes the entry file’s <code>source</code> (<code>application</code>, <code>test</code> or <code>example</code>), an <code>entry</code> role or <code>unknown</code>, an optional <code>framework</code> and a <code>repeated</code> flag for a loop or comprehension.</li>
 <li>On the development build, <code>confidence.level</code> is <code>high</code> or <code>conditional</code>. Read <code>confidence.reason</code> for the static evidence. SARIF includes the same object in <code>result.properties.confidence</code>. An optional <code>context.cached</code> marks potential cache misses or first imports.</li>
 <li><code>primary_location</code> is displayed. <code>intervention_location</code> and <code>terminal_location</code> determine <a href="#choose-the-line">waivers</a>. Each has project-relative <code>file</code>, one-based <code>line</code> and Unicode code point <code>column</code>. Optional <code>end_line</code> and <code>end_column</code> describe an exclusive end.</li>
@@ -1695,7 +1620,7 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 <h3 id="grouped-report"><a class="header" href="#grouped-report">Grouped report</a></h3>
 <p>This is the <a href="#how-many-findings-count">two-caller example</a> with <code>--output json</code>. Use <code>--all-paths</code> to expand it.</p>
 <pre><code class="language-json">{
-  "version": "1.1",
+  "version": "2.0",
   "diagnostics": [
     {
       "fingerprint": "1b2aa15411d6c0c26299bbc9b7c9cc3ecc8892cafc90a4df414baa1ae0f88fbb",
@@ -1784,8 +1709,7 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
           "is_first_party": false
         }
       ],
-      "help": "Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()",
-      "intervention_strategy": "first-party-deepest"
+      "help": "Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()"
     }
   ],
   "warnings": [],
@@ -1880,7 +1804,7 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 <h3 id="missing-import"><a class="header" href="#missing-import">Missing import</a></h3>
 <p>A51 with <code>--strict --output json</code> fails the coverage policy without a blocking diagnostic.</p>
 <pre><code class="language-json">{
-  "version": "1.1",
+  "version": "2.0",
   "diagnostics": [],
   "warnings": [
     {
@@ -1977,7 +1901,7 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 <ul>
 <li><strong>Blocking operation</strong> — synchronous work that can stall the event loop, including waits and I/O.</li>
 <li><strong>Transitive blocking</strong> — reaching a blocking operation through another callable.</li>
-<li><strong>Primary location</strong> — the highlighted expression, selected according to the diagnostic code and display strategy.</li>
+<li><strong>Primary location</strong> — the highlighted expression, selected according to the diagnostic code.</li>
 <li><strong>Intervention location</strong> — the call at the async boundary. Use this location to <a href="#choose-the-line">waive one caller</a>.</li>
 <li><strong>Terminal location</strong> — the call to the blocking root. A waiver here may affect multiple callers.</li>
 <li><strong>Finding</strong> — a reported intervention paired with a terminal site. A displayed group can represent several findings.</li>
@@ -2068,7 +1992,7 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 <h3 id="run-local-data"><a class="header" href="#run-local-data">Run-local data</a></h3>
 <p>Ruff parsed modules, the ty database, semantic facts, call edges, propagation results, analysis warnings and diagnostics remain local to one run.</p>
 <h3 id="cache-location-and-format"><a class="header" href="#cache-location-and-format">Cache location and format</a></h3>
-<p>The default directory is <code>.strato_cache/strato-v2/</code>. Each cache file has a format header, a checksum and a JSON payload. A marker identifies the owned directory. Strato publishes complete files using atomic renames. Clearing the cache preserves unrelated files and older namespaces.</p>
+<p>The default directory is <code>.strato_cache/strato-v2/</code>. Each cache file has a format header, a checksum and a JSON payload. A marker identifies the owned directory. Strato publishes complete files using atomic renames.</p>
 <h3 id="cache-invalidation"><a class="header" href="#cache-invalidation">Cache invalidation</a></h3>
 <div class="table-wrapper">
 <table>
@@ -2082,7 +2006,6 @@ strato report [FILE] [--check FILE [--fail-on-unmatched]] [--output text|json]
 <tr><td>Invalid checksum or mismatched path, hash or kind</td><td>Ignore the record and re-extract syntax.</td></tr>
 <tr><td>Missing source hash</td><td>Bypass both reuse and publication for that entry.</td></tr>
 <tr><td>Python target, manifest schema or Strato version changed</td><td>Discard incompatible manifest entries.</td></tr>
-<tr><td><code>--clear-cache</code> supplied</td><td>Remove owned artifacts before checking files.</td></tr>
 </tbody>
 </table>
 </div>
@@ -2265,7 +2188,7 @@ async def handler():
 <li>A38 adds <code>legacy.slow</code>. Its configured run reports STRATO001. Without the addition there are zero findings.</li>
 <li>A39 removes <code>time.sleep</code>. Its configured run has zero findings. Without the removal there is one STRATO001.</li>
 </ul>
-<p>A12 uses <code>async-boundary</code>. <a href="#how-many-findings-count">Overriding the strategy</a> changes grouping. A35 includes the six async callers that exercise its six dunder operations. A55 preserves three direct sites and selects the shortest representative via <code>alpha</code> for the grouped indirect paths.</p>
+<p><a href="#how-many-findings-count">A12</a> groups two callers of one helper. A35 includes the six async callers that exercise its six dunder operations. A55 preserves three direct sites and selects the shortest representative via <code>alpha</code> for the grouped indirect paths.</p>
 <h2 id="fixture-index"><a class="header" href="#fixture-index">Fixture index</a></h2>
 <div class="table-wrapper">
 <table>
@@ -2349,8 +2272,8 @@ python scripts/pipeline_probes.py target/debug/strato
 <ol>
 <li>Open <a href="https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_core/library-overrides">the catalog directory</a>. Edit the normalized distribution’s TOML file, or add one. Cargo includes every TOML file in that directory. Set <code>module</code> to the import root. Keep only version-independent behavior under <code>base</code>.</li>
 <li>Check the installed source and record the relevant function and reason in <code>evidence</code>. Add the exact version to an existing <code>versions</code> list only if every rule still holds. Otherwise add a new <code>[[release]]</code>. Optional <code>python</code> and <code>platforms</code> arrays restrict selection to specific minors and platform identifiers such as <code>3.12</code> and <code>linux</code>. An omitted or empty list covers all targets. Overlapping selectors fail validation.</li>
-<li>Follow the <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/library-overrides/httpx.toml">HTTPX example</a> for <code>rules.blocking</code> and <code>rules.aliases</code>. Use <code>rules.remove</code> for general entries that no longer apply. Set <code>rules.self_returning_context_managers</code> to replace the list of classes whose <code>__enter__</code> returns the same instance. An empty list clears that assumption. Keep deployment-dependent getter mappings in explicit <code>profiles</code> with their preconditions.</li>
-<li>Test the affected call, a safe case and a neighboring unsupported version in the <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_cli/tests/overrides.rs">CLI regression tests</a>. Run the workspace checks above and inspect the result with <a href="#inspect-a-release"><code>strato overrides</code></a>. Update the <a href="#reviewed-asyncio-examples">reviewed corpus</a> if applicable.</li>
+<li>Follow the <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/library-overrides/httpx.toml">HTTPX example</a> for <code>rules.blocking</code> and <code>rules.aliases</code>. Use <code>rules.remove</code> for general entries that no longer apply. Set <code>rules.self_returning_context_managers</code> to replace the list of classes whose <code>__enter__</code> returns the same instance. An empty list clears that assumption. Keep deployment-dependent getter mappings in project configuration with documented preconditions.</li>
+<li>Test the affected call, a safe case and a neighboring unsupported version in the <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_cli/tests/overrides.rs">CLI regression tests</a>. Run the workspace checks above and inspect the result with <a href="#inspect-a-release"><code>strato check --explain-coverage</code></a>. Update the <a href="#reviewed-asyncio-examples">reviewed corpus</a> if applicable.</li>
 </ol>
 <h2 id="publishing-wheels"><a class="header" href="#publishing-wheels">Publishing wheels</a></h2>
 <p><a href="#python-installation">Build and install the wheel</a> in a clean environment. Run <code>python scripts/wheel_smoke.py</code> and, with uv installed, <code>python scripts/wheel_smoke.py --uvx</code>. The second command resolves the wheel from <code>dist</code> with public indexes disabled.</p>
@@ -2374,7 +2297,7 @@ python scripts/pipeline_probes.py target/debug/strato
 </table>
 </div>
 <p>Generated notes use the original subjects and link to the full comparison. Standard GitHub merges use the PR title from the merge message. Squash commits ending in <code>(#123)</code> link to that PR. Other entries link to the commit. No model or API credits are required.</p>
-<p>After the checks pass, the workflow attaches Linux, macOS and Windows wheels, a hash-checked index and <code>overrides.json</code>. All three binaries must report identical library catalogs. <a href="https://github.com/bureauofmissingtools/strato/actions/workflows/publish.yml">Publish to PyPI</a> uses those same wheels and the <code>pypi</code> environment. Each PyPI version can be published once.</p>
+<p>After verifying that all three builds have the same library catalog revision, the workflow attaches Linux, macOS and Windows wheels and a hash-checked index. <a href="https://github.com/bureauofmissingtools/strato/actions/workflows/publish.yml">Publish to PyPI</a> uses those same wheels and the <code>pypi</code> environment. Each PyPI version can be published once.</p>
 <p>If an upload is interrupted, retry the original publishing run to keep the artifacts identical. If a released build is broken, pin a known working version, yank the affected release on PyPI and publish a new patch version.</p>
 <h2 id="build-and-test-the-manual"><a class="header" href="#build-and-test-the-manual">Build and test the manual</a></h2>
 <p>Use mdBook 0.5.4 and mdbook-mermaid 0.17.1 on PATH. On Linux x86-64 the following installs both into a temporary directory. Skip these lines if both tools are already available.</p>

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-26a96a5e.js";
+            window.path_to_searchindex_js = "searchindex-2cd8d449.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -199,8 +199,8 @@
 <p><strong>STRATO003 · Property.</strong> A getter, setter or deleter reaches a blocker. Move I/O to an explicit method or obtain the value before reading the property.</p>
 <p><strong>STRATO004 · Implicit method.</strong> A protocol operation such as <code>str(obj)</code>, iteration or a synchronous context manager reaches a blocker. Keep conversions cheap and make expensive initialization or loading explicit.</p>
 <p>All four default to error severity. The first property or implicit protocol operation on a selected path determines its special code, even inside an intermediate helper.</p>
-<h2 id="intervention-point-strategy"><a class="header" href="#intervention-point-strategy">Intervention point strategy</a></h2>
-<p>The CLI displays the deepest first-party call site by default. For ordinary calls, <code>--intervention-strategy async-boundary</code> moves the highlight to the transition from async code into synchronous work. If there is no first-party transition, Strato uses the final call site. STRATO003 and STRATO004 always highlight the relevant property or implicit operation.</p>
+<h2 id="where-strato-points"><a class="header" href="#where-strato-points">Where Strato points</a></h2>
+<p>For ordinary calls, Strato highlights the deepest call in project code. Callers that reach the same blocking operation can share a finding. The chain also shows the async boundary where you can offload work. STRATO003 and STRATO004 highlight the property access or implicit operation.</p>
 <p>A16 shows why the primary, intervention and terminal locations can all differ. From the repository root, run <code>strato check tests/fixtures/a16_intermediate_property</code>.</p>
 <pre><code class="language-text">Async entry             Paths    Sites
 Application/library         1        1

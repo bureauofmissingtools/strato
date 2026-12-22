@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-26a96a5e.js";
+            window.path_to_searchindex_js = "searchindex-2cd8d449.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -182,7 +182,7 @@
 <p>Fix the underlying call whenever possible. For a reviewed exception, choose the narrowest scope that matches the decision.</p>
 <h2 id="choose-the-line"><a class="header" href="#choose-the-line">Choose the line</a></h2>
 <p>Use <code># noqa: STRATO001</code> or <code># strato: ignore[STRATO002] expires=2027-03-31 -- APP-42</code> on the <strong>same line</strong> as the intervention or terminal call. Replace the code and date with your own. Expiry is optional and inclusive through that date in UTC. Bare <code># noqa</code> does nothing. Expired or malformed Strato directives can produce warnings and leave the finding active.</p>
-<p>For <a href="./error-reporting-diagnostics.html#intervention-point-strategy">the A16 property example</a>, these are the results of placing <code># noqa: STRATO003</code> on one line at a time.</p>
+<p>For <a href="./error-reporting-diagnostics.html#where-strato-points">the A16 property example</a>, these are the results of placing <code># noqa: STRATO003</code> on one line at a time.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -195,10 +195,10 @@
 </tbody>
 </table>
 </div>
-<p>The display strategy does not change the two eligible locations. Check <code>coverage.waived</code> and rerun with <code>--all-paths</code> to make sure you suppressed the intended calls.</p>
+<p>Check <code>coverage.waived</code> and rerun with <code>--all-paths</code> to make sure you suppressed the intended calls.</p>
 <h2 id="how-many-findings-count"><a class="header" href="#how-many-findings-count">How many findings count?</a></h2>
-<p>A12 has two callers sharing a terminal. From the repository root, run this command to override the fixture’s <code>async-boundary</code> setting.</p>
-<pre><code class="language-bash">strato check tests/fixtures/a12_multiple_callers --intervention-strategy first-party-deepest --max-findings 1
+<p>A12 has two callers sharing a terminal. From the repository root, run this command.</p>
+<pre><code class="language-bash">strato check tests/fixtures/a12_multiple_callers
 </code></pre>
 <pre><code class="language-text">Async entry             Paths    Sites
 Application/library         2        1
@@ -218,7 +218,7 @@ main.py:4:5: error STRATO002: Transitive blocking call reachable from async cont
   help: Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()
 2 findings in 1 group, 0 warnings across 1 source file
 </code></pre>
-<p><strong>Exit 1.</strong> The report has one diagnostic group, <code>additional_paths: 1</code>, <code>coverage.findings: 2</code> and two distinct fingerprints when expanded. A baseline would record two entries. With the fixture’s own strategy, the two primary locations differ, so it displays two diagnostics.</p>
+<p><strong>Exit 1.</strong> The report has one diagnostic group, <code>additional_paths: 1</code>, <code>coverage.findings: 2</code> and two distinct fingerprints when expanded. A baseline would record two entries.</p>
 <h2 id="review-existing-debt-once"><a class="header" href="#review-existing-debt-once">Review existing debt once</a></h2>
 <p>Start at your project root without an active baseline. Save the expanded report for review. This inspection handles an expected policy rejection in a fail-fast shell while preserving setup failures.</p>
 <pre><code class="language-bash">status=0
@@ -226,7 +226,7 @@ strato check . --all-paths --output json &gt; findings.json || status=$?
 if [ "$status" -gt 1 ]; then exit "$status"; fi
 </code></pre>
 <p>Read <code>findings.json</code>. Review coverage, policy failures and individual paths. Resolve unexpected gaps before accepting debt. After review, run this separately on the same revision.</p>
-<pre><code class="language-bash">strato check . --write-baseline .strato-baseline.json --fail-on-warning
+<pre><code class="language-bash">strato check . --write-baseline .strato-baseline.json --strict
 </code></pre>
 <p>Writing bypasses the finding budget and any configured baseline comparison. Inline waivers still apply. A failed coverage policy prevents publication. Strato writes atomically and refuses to replace unrelated files. A refresh can replace a valid baseline, so review its diff before committing it. Use <a href="./ci.html">read-only comparison in CI</a>.</p>
 <h2 id="baseline-format"><a class="header" href="#baseline-format">Baseline format</a></h2>

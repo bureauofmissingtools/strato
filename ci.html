@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-26a96a5e.js";
+            window.path_to_searchindex_js = "searchindex-2cd8d449.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -265,16 +265,14 @@ fail_on_coverage_loss = true
 </code></pre>
 <h2 id="choose-a-policy"><a class="header" href="#choose-a-policy">Choose a policy</a></h2>
 <p>Start with <code>strato check . --severity warning -v</code> to review findings without failing on them under the default policy. Check <a href="./known-limitations-scope-boundaries.html">coverage</a> before enabling a gate.</p>
-<ul>
-<li><code>--fail-on warning</code> counts advisory blocking findings toward the budget.</li>
-<li><code>--fail-on-warning</code> rejects analysis warnings, including unresolved imports.</li>
-<li><code>--fail-on-unresolved</code> rejects unknown call targets.</li>
-<li><code>--strict</code> combines the two coverage checks. Finding severity and budget still apply separately.</li>
-<li><code>--max-findings N</code> allows N qualifying findings after waivers and baseline filtering, before grouping.</li>
-</ul>
+<p>Use <code>--strict</code> to reject analysis warnings and unresolved calls. To set individual checks or a finding budget for the project, use the <a href="./appendix-d-configuration-schema.html#core-settings">policy settings</a> in <code>pyproject.toml</code>. For example, this configuration counts warning-level findings and rejects analysis warnings.</p>
+<pre><code class="language-toml">[tool.strato]
+fail_on = "warning"
+fail_on_warning = true
+</code></pre>
 <h2 id="compare-a-reviewed-baseline"><a class="header" href="#compare-a-reviewed-baseline">Compare a reviewed baseline</a></h2>
 <p><a href="./suppressions.html#review-existing-debt-once">Create and review a baseline once</a>. Commit it. In the build, use it read-only.</p>
-<pre><code class="language-bash">strato check . --baseline .strato-baseline.json --fail-on-warning --output json &gt; report.json
+<pre><code class="language-bash">strato check . --baseline .strato-baseline.json --output json &gt; report.json
 </code></pre>
 <p>Preserve the command’s status. A failed policy can still produce a usable report. Handle <a href="./appendix-c-output-format-specifications.html#when-is-there-a-report">missing output</a> before parsing. To use the same policy in a hook or Action, set <code>baseline</code> and <code>fail_on_warning</code> under <code>[tool.strato]</code>.</p>
 <h2 id="pre-commit"><a class="header" href="#pre-commit">Pre-commit</a></h2>

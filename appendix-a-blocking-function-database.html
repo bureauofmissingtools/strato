@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-26a96a5e.js";
+            window.path_to_searchindex_js = "searchindex-2cd8d449.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="blocking-functions"><a class="header" href="#blocking-functions">Blocking functions</a></h1>
-<p>The 334 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="./library-overrides.html">the library catalog</a>. Version-specific entries are listed by <code>strato overrides</code>. The short hints suggest a starting point. See <a href="./problem-statement-motivation.html">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="./appendix-d-configuration-schema.html#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
+<p>The 334 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="./library-overrides.html">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="./problem-statement-motivation.html">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="./appendix-d-configuration-schema.html#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
 <p>The rules identify APIs that can block. Strato exempts recognized polling forms such as <code>q.get(block=False)</code>, <code>event.wait(0)</code>, <code>lock.acquire(blocking=False)</code> and <code>future.result(timeout=0)</code>. A literal zero in an unrelated parameter, such as the item in <code>q.put(0)</code>, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A <code>typing.BinaryIO</code> or <code>typing.TextIO</code> annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.</p>
 <p>Strato also skips <code>socket.getaddrinfo</code> with <code>socket.AI_NUMERICHOST</code> and a literal integer port because it needs no DNS or service-name lookup.</p>
 <p>Library rules match the receiver and operation together. For example, <code>boto3.client.get_object</code> represents a <a href="https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_object.html">client operation</a> such as <code>boto3.client("s3").get_object(...)</code>. Constructing the client alone does not trigger that rule. The Redis rules cover the synchronous <a href="https://redis.io/docs/latest/develop/clients/redis-py/">Redis client</a> and exclude <code>redis.asyncio</code>.</p>
