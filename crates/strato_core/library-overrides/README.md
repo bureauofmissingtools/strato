@@ -14,6 +14,6 @@ cargo test --locked -p strato_cli --test overrides
 cargo run --locked -p strato_cli -- check tests/fixtures/a02_transitive_blocking --explain-coverage --python-version 3.12
 ```
 
-[HTTPX](httpx.toml) shows public names, implementation aliases, context managers and an additional blocking constructor. The [file payload example](../../../scripts/aiohttp-file-payload.toml) shows how to configure a deployment-specific property mapping. For an unconditional entry that no longer applies, put its public qualified name in `release.rules.remove`.
+[HTTPX](httpx.toml) shows public names, implementation aliases, context managers and an additional blocking constructor. The [file payload example](../../../tests/corpus/aiohttp-file-payload.toml) shows how to configure a deployment-specific property mapping. For an unconditional entry that no longer applies, put its public qualified name in `release.rules.remove`.
 
 See [selection and warnings](../../../docs/book/src/library-overrides.md) and the [release checklist](../../../docs/book/src/appendix-e-repository-structure-implementation-plan.md#publishing-wheels). The catalog travels with the tested wheels. A PyPI patch needs a new workspace version.

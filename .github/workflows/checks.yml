@@ -25,14 +25,13 @@ jobs:
       - name: Test release planning and packaging
         run: python -m unittest discover -s tests -p 'test_release*.py'
       - name: Verify opt-in asyncio instrumentation
-        run: |
-          python tests/test_runtime.py
+        run: python tests/test_runtime.py
       - name: Test the offline audit comparison harness
-        run: python -m unittest discover -s experiments/audits
+        run: python -m unittest discover -s tests/audits
       - name: Validate accuracy benchmark offline
         run: |
-          python experiments/accuracy/benchmark.py --validate-only
-          python -m unittest discover -s experiments/accuracy
+          python tests/accuracy/benchmark.py --validate-only
+          python -m unittest discover -s tests/accuracy
       - name: Check published examples against the CLI
         run: |
           cargo build --locked -p strato_cli
@@ -74,11 +73,11 @@ jobs:
           python -m pip install --no-index --find-links dist strato
           strato --version
           python tests/test_annotations.py
-          python scripts/wheel_smoke.py > dist/catalog-revision.txt
+          python tests/wheel_smoke.py > dist/catalog-revision.txt
       - name: Run the quickstart against the local wheel
         run: |
           python -m pip install uv==0.14.0
-          python scripts/wheel_smoke.py --uvx
+          python tests/wheel_smoke.py --uvx
       - name: Check decorators on the oldest and newest tested Python versions
         if: runner.os == 'Linux'
         run: |
@@ -95,9 +94,9 @@ jobs:
       - name: Check runtime behavior and pinned package sources
         if: runner.os == 'Linux'
         run: |
-          python scripts/pipeline_probes.py "$(command -v strato)"
-          python -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/packages" -r scripts/corpus-requirements.txt
-          python scripts/review_corpus.py "$(command -v strato)" --packages "$RUNNER_TEMP/packages" --repeats 2
+          python tests/pipeline_probes.py "$(command -v strato)"
+          python -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/packages" -r tests/corpus/requirements.txt
+          python tests/corpus/review.py "$(command -v strato)" --packages "$RUNNER_TEMP/packages" --repeats 2
       - name: Check propagation, peak memory and release latency
         if: runner.os == 'Linux'
         run: |

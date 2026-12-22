@@ -16,7 +16,7 @@ cargo clippy --workspace --all-targets --locked --no-deps -- -D warnings
 cargo test --workspace --locked
 python -m pip install .
 python tests/test_annotations.py
-python scripts/pipeline_probes.py target/debug/strato
+python tests/pipeline_probes.py target/debug/strato
 ```
 
 For performance work, [measure the release binary](./validation.md).
@@ -30,9 +30,9 @@ For performance work, [measure the release binary](./validation.md).
 
 ## Publishing wheels
 
-[Build and install the wheel](./installation.md#python-installation) in a clean environment. Run `python scripts/wheel_smoke.py` and, with uv installed, `python scripts/wheel_smoke.py --uvx`. The second command resolves the wheel from `dist` with public indexes disabled.
+[Build and install the wheel](./installation.md#python-installation) in a clean environment. Run `python tests/wheel_smoke.py` and, with uv installed, `python tests/wheel_smoke.py --uvx`. The second command resolves the wheel from `dist` with public indexes disabled.
 
-Pushes to `main` run checks and upload SARIF. To ship a version, [create a GitHub release](https://github.com/bureauofmissingtools/strato/releases/new).
+CI runs on pull requests and pushes to `main`. Pushes to `main` also upload SARIF. To ship a version, [create a GitHub release](https://github.com/bureauofmissingtools/strato/releases/new).
 
 1. Target a commit on `main`. Create a unique descriptive tag such as `release-2027-01` for automatic versioning. To choose an exact version, use a newer three-part tag such as `v0.3.0`. An exact tag overrides the automatic rules.
 2. Leave the title and notes blank to generate both, or supply either one yourself. Click **Publish release**. Saving a draft, publishing a prerelease or pushing a tag alone skips distribution.

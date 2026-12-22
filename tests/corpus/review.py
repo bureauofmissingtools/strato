@@ -286,7 +286,7 @@ def main():
     parser.add_argument(
         "--packages",
         type=Path,
-        help="directory populated from scripts/corpus-requirements.txt",
+        help="directory populated from tests/corpus/requirements.txt",
     )
     parser.add_argument(
         "aiohttp", type=Path, nargs="?", help="aiohttp 3.14.5 package directory"

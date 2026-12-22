@@ -1,20 +1,20 @@
 # Accuracy on pinned Python projects
 
-Does the shortlist point to feasible blocking calls? Which independently identified blocking calls does the analyzer miss? This experiment scores both questions against the same pinned sources. It does not measure latency, frequency or the safety of a suggested fix.
+Does the shortlist point to feasible blocking calls? Which independently identified blocking calls does the analyzer miss? This benchmark scores both questions against the same pinned sources. It does not measure latency, frequency or the safety of a suggested fix.
 
 ## Run the benchmark
 
 Use Git, Python 3.11 or newer and a Strato binary that supports ranked JSON summaries. Run from the Strato repository root. The default CI job only checks the manifest, review data and runner tests offline.
 
 ```bash
-python3 experiments/accuracy/benchmark.py --validate-only
-python3 -m unittest discover -s experiments/accuracy
+python3 tests/accuracy/benchmark.py --validate-only
+python3 -m unittest discover -s tests/accuracy
 ```
 
 For a quick online check, select one project. Omit `--project` to run all 37, repeat it to select several, or use `--split development` or `--split heldout`.
 
 ```bash
-python3 experiments/accuracy/benchmark.py strato --project starlette --out /tmp/starlette.json
+python3 tests/accuracy/benchmark.py strato --project starlette --out /tmp/starlette.json
 ```
 
 To compare with 0.2.0 on Linux or macOS, initialize the Ruff submodule and build the candidate. Keep the reports outside the checkout.
@@ -24,8 +24,8 @@ work=$(mktemp -d)
 uv venv "$work/release"
 uv pip install --python "$work/release/bin/python" strato==0.2.0
 cargo build --locked --release -p strato_cli
-python3 experiments/accuracy/benchmark.py "$work/release/bin/strato" --out "$work/before.json"
-python3 experiments/accuracy/benchmark.py target/release/strato \
+python3 tests/accuracy/benchmark.py "$work/release/bin/strato" --out "$work/before.json"
+python3 tests/accuracy/benchmark.py target/release/strato \
   --baseline "$work/before.json" --gate --out "$work/after.json"
 ```
 

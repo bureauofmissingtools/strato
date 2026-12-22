@@ -1,6 +1,6 @@
 # Comparing Strato builds on pinned Python projects
 
-Use this experiment to see which findings changed, where their call chains start, and whether a change drops a reviewed positive or introduces a reviewed false alarm. The [13 pins](pins.tsv) retain the original five audit checkouts and add Django Channels, a FastAPI application backend, a trading bot, a Telegram bot framework, Scrapy, Dask Distributed, the OpenAI SDK and an async MySQL driver.
+Use this comparison to see which findings changed, where their call chains start, and whether a change drops a reviewed positive or introduces a reviewed false alarm. The [13 pins](pins.tsv) retain the original five audit checkouts and add Django Channels, a FastAPI application backend, a trading bot, a Telegram bot framework, Scrapy, Dask Distributed, the OpenAI SDK and an async MySQL driver.
 
 ## Run a comparison
 
@@ -8,12 +8,12 @@ Use Python 3.11+ and Git. Give the runner two or more **existing Strato executab
 
 ```bash
 work=$(mktemp -d)
-python3 experiments/audits/compare.py \
+python3 tests/audits/compare.py \
   --repos "$work/repos" --fetch --out "$work/results" \
   /path/to/before target/release/strato
 ```
 
-The first run fetches only the pinned Git revisions with depth one. Subsequent runs can reuse `--repos` offline. Omit `--fetch` and choose a new output directory outside the checkouts. Existing checkouts must be clean, including ignored files, and match the full commit IDs. The runner never resets them. Select a subset with repeated options such as `--project channels --project aiomysql`. Run the offline harness tests with `python3 -m unittest discover -s experiments/audits`.
+The first run fetches only the pinned Git revisions with depth one. Subsequent runs can reuse `--repos` offline. Omit `--fetch` and choose a new output directory outside the checkouts. Existing checkouts must be clean, including ignored files, and match the full commit IDs. The runner never resets them. Select a subset with repeated options such as `--project channels --project aiomysql`. Run the offline harness tests with `python3 -m unittest discover -s tests/audits`.
 
 The runner invokes `check . --all-paths --output json --no-cache` from each pinned root, including tests and examples. The FastAPI template uses `backend/`. All other projects use the repository root. No application code, project installs or submodules are needed. Use a clean environment for consistent import resolution. The runner removes virtual environment and Python path overrides and leaves each project's Python version settings in force.
 
