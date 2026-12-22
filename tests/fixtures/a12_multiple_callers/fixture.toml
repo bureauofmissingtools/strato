@@ -1,6 +1,6 @@
 name = "Multiple Callers"
 source_files = ["main.py"]
-config_files = ["pyproject.toml"]
+config_files = []
 
 [run]
-args = ["check", ".", "--output", "json"]
+args = ["check", ".", "--all-paths", "--output", "json"]

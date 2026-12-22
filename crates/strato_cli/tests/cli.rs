@@ -32,12 +32,8 @@ fn short_help_focuses_on_everyday_commands_and_options() {
     for name in ["check", "diff", "record"] {
         assert!(short.contains(&format!("  {name} ")), "{short}");
     }
-    for (name, parent) in [("report", "record"), ("overrides", "check")] {
-        assert!(!short.contains(&format!("  {name} ")), "{short}");
-        assert!(!long.contains(&format!("  {name} ")), "{long}");
-        let help = run_strato(&[parent, "--help"]);
-        assert!(String::from_utf8_lossy(&help.stdout).contains(&format!("strato {name} --help")));
-        assert!(run_strato(&[name, "--help"]).status.success());
+    for name in ["report", "overrides"] {
+        assert!(!short.contains(name) && !long.contains(name));
     }
     let check = run_strato(&["check", "-h"]);
     assert!(check.status.success());
@@ -61,11 +57,41 @@ fn short_help_focuses_on_everyday_commands_and_options() {
 
 #[test]
 fn retired_commands_are_rejected_even_with_help() {
-    for name in ["starvation", "stress", "doctor", "impact"] {
+    for name in [
+        "starvation",
+        "stress",
+        "doctor",
+        "impact",
+        "report",
+        "overrides",
+    ] {
         let output = run_strato(&[name, "--help"]);
         assert_eq!(output.status.code(), Some(2), "{name}: {output:?}");
         assert_eq!(output.stdout, [] as [u8; 0]);
         assert!(String::from_utf8_lossy(&output.stderr).contains("unrecognized subcommand"));
+    }
+}
+
+#[test]
+fn retired_check_flags_are_rejected() {
+    for flag in [
+        "--intervention-strategy",
+        "--max-findings",
+        "--fail-on",
+        "--fail-on-warning",
+        "--fail-on-unresolved",
+        "--cache",
+        "--clear-cache",
+        "--limit",
+        "--selected-only",
+        "--first-party",
+    ] {
+        let result = run_strato(&["check", flag]);
+        assert_eq!(result.status.code(), Some(2), "{flag}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("unexpected argument"),
+            "{flag}"
+        );
     }
 }
 
@@ -78,17 +104,13 @@ fn help_documents_check_options() {
     for option in [
         "--config",
         "--output",
-        "--intervention-strategy",
         "--impact",
         "--explain-coverage",
         "--fix",
-        "--limit",
         "--strict",
         "--baseline",
         "--severity",
         "--no-cache",
-        "--clear-cache",
-        "--first-party",
         "--python-version",
         "--quiet",
         "--verbose",
@@ -112,13 +134,18 @@ fn json_output_reports_blocking_diagnostics_and_exit_code_one() {
     assert_eq!(output.status.code(), Some(1), "output: {output:?}");
     assert!(output.stderr.is_empty(), "stderr: {output:?}");
     let json = stdout_json(&output);
-    assert_eq!(json["version"], "1.1");
+    assert_eq!(json["version"], "2.0");
     assert!(
         json["diagnostics"]
             .as_array()
             .is_some_and(|items| !items.is_empty())
     );
     assert!(json["warnings"].is_array());
+    assert!(
+        json["diagnostics"][0]
+            .get("intervention_strategy")
+            .is_none()
+    );
 }
 
 #[test]

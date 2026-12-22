@@ -1,4 +1,4 @@
-"""Loaded as a temporary sitecustomize only in the recorded Python process."""
+"""Instrumentation for the recorded interpreter and its forked workers."""
 
 import os
 import sys
@@ -218,7 +218,6 @@ def _install(root, destination, threshold_ms):
     import time
     from pathlib import Path
 
-    pid = os.getpid()
     cwd = Path.cwd()
     run_forever = asyncio.BaseEventLoop.run_forever
     operations = {
@@ -240,46 +239,81 @@ def _install(root, destination, threshold_ms):
         except (ValueError, OSError, RuntimeError):
             return None
 
-    lock = threading.Lock()
-    sites = {}
-    lag = {"ticks": 0, "over_threshold": 0, "max_ms": 0.0}
-    data = {
-        "version": "1.0",
-        "threshold_ms": threshold_ms,
-        "loop_runs": 0,
-        "profiled_runs": 0,
-        "timer_lag": lag,
-        "dropped_calls": 0,
-    }
+    class Process:
+        def __init__(self, path):
+            self.path = path
+            self.lock = threading.Lock()
+            self.sites = {}
+            self.lag = {"ticks": 0, "over_threshold": 0, "max_ms": 0.0}
+            self.loop_runs = self.profiled_runs = self.dropped_calls = 0
 
-    def observe(key, elapsed):
-        with lock:
-            if len(sites) >= 4096 and key not in sites:
-                data["dropped_calls"] += 1
-                return
-            stats = sites.setdefault(
-                key,
-                {
-                    "calls": 0,
-                    "total_ms": 0.0,
-                    "max_ms": 0.0,
-                    "over_threshold": 0,
-                },
-            )
-            stats["calls"] += 1
-            stats["total_ms"] += elapsed
-            stats["max_ms"] = max(stats["max_ms"], elapsed)
-            stats["over_threshold"] += elapsed >= threshold_ms
+        def observe(self, key, elapsed):
+            with self.lock:
+                if len(self.sites) >= 4096 and key not in self.sites:
+                    self.dropped_calls += 1
+                    return
+                stats = self.sites.setdefault(
+                    key,
+                    {"calls": 0, "total_ms": 0.0, "max_ms": 0.0, "over_threshold": 0},
+                )
+                stats["calls"] += 1
+                stats["total_ms"] += elapsed
+                stats["max_ms"] = max(stats["max_ms"], elapsed)
+                stats["over_threshold"] += elapsed >= threshold_ms
+
+        def save(self):
+            # Each worker replaces its last complete snapshot. A worker may
+            # stop without running atexit, including multiprocessing's os._exit.
+            with self.lock:
+                observations = []
+                for (filename, line, operation), stats in sorted(self.sites.items()):
+                    file = project_file(filename)
+                    observations.append(
+                        dict(
+                            stats,
+                            file=file,
+                            line=line if file else None,
+                            operation=operation,
+                        )
+                    )
+                part = {
+                    "loop_runs": self.loop_runs,
+                    "profiled_runs": self.profiled_runs,
+                    "timer_lag": self.lag,
+                    "dropped_calls": self.dropped_calls,
+                    "observations": observations,
+                }
+                tmp = self.path.with_suffix(".tmp")
+                with os.fdopen(
+                    os.open(tmp, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600),
+                    "w",
+                    encoding="utf-8",
+                ) as stream:
+                    json.dump(part, stream, sort_keys=True, allow_nan=False)
+                tmp.replace(self.path)
+
+    parent = current = Process(Path(destination))
+    active = threading.local()
+
+    def after_fork():
+        # Never reuse a lock held by another thread, inherit its counters or
+        # let the parent's profiler hide a new event loop in the child.
+        nonlocal current
+        if sys.getprofile() is getattr(active, "profile", None):
+            sys.setprofile(None)
+        current = Process(parent.path.with_name(f"worker-{os.getpid()}.json"))
 
     def record(loop):
-        # A loop can run on any thread. Do not profile executor workers or
-        # replace an application's own profiler. A loop may be restarted.
-        profile = _monitor(select, observe)
+        if loop.is_closed() or loop.is_running():
+            return run_forever(loop)
+        process = current
+        profile = _monitor(select, process.observe)
 
         def tick(deadline):
             nonlocal handle
             delay = max(0, loop.time() - deadline) * 1000
-            with lock:
+            with process.lock:
+                lag = process.lag
                 lag["ticks"] += 1
                 lag["max_ms"] = max(lag["max_ms"], delay)
                 lag["over_threshold"] += delay >= threshold_ms
@@ -290,51 +324,41 @@ def _install(root, destination, threshold_ms):
             deadline = loop.time() + interval
             return loop.call_at(deadline, tick, deadline)
 
-        if loop.is_closed() or loop.is_running() or os.getpid() != pid:
-            return run_forever(loop)
         handle = schedule()
         enabled = sys.getprofile() is None
-        with lock:
-            data["loop_runs"] += 1
-            data["profiled_runs"] += enabled
+        with process.lock:
+            process.loop_runs += 1
         try:
             if enabled:
+                active.profile = profile
                 sys.setprofile(profile)
             return run_forever(loop)
         finally:
-            if sys.getprofile() is profile:
+            complete = sys.getprofile() is profile
+            if complete:
                 sys.setprofile(None)
+            if enabled:
+                active.profile = None
             handle.cancel()
+            if process is current:
+                with process.lock:
+                    process.profiled_runs += complete
+                if process is not parent:
+                    try:
+                        process.save()
+                    except OSError as exc:
+                        # Diagnostics must never interrupt a worker's loop.
+                        print(
+                            f"strato record: cannot save worker timings: {exc}",
+                            file=sys.stderr,
+                        )
 
     def finish():
-        if os.getpid() != pid:
-            return
-        grouped = {}
-        with lock:
-            for (filename, line, operation), stats in sorted(sites.items()):
-                file = project_file(filename)
-                if file is None:
-                    # Unknown and external locations do not expose host paths.
-                    line = None
-                key = (file, line, operation)
-                if key not in grouped:
-                    grouped[key] = dict(
-                        stats, file=file, line=line, operation=operation
-                    )
-                else:
-                    for metric in ("calls", "over_threshold", "total_ms"):
-                        grouped[key][metric] += stats[metric]
-                    grouped[key]["max_ms"] = max(
-                        grouped[key]["max_ms"], stats["max_ms"]
-                    )
-            data["observations"] = list(grouped.values())
-            with os.fdopen(
-                os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
-                "w",
-                encoding="utf-8",
-            ) as stream:
-                json.dump(data, stream, sort_keys=True, allow_nan=False)
+        if current is parent:
+            parent.save()
 
+    if hasattr(os, "register_at_fork"):
+        os.register_at_fork(after_in_child=after_fork)
     atexit.register(finish)
     asyncio.BaseEventLoop.run_forever = record
 

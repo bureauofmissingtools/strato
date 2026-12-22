@@ -18,7 +18,7 @@ Fatal setup failures can precede serialization. A write failure can leave partia
 
 ## JSON format
 
-The CLI emits one object with `version` (currently the string `"1.1"`), `diagnostics`, `warnings`, `scan`, `summary`, `coverage` and integer `exit_code`. The [Rust report](./architecture-overview.md#public-api-contract-strato_core) supplies only the first three. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.
+The CLI emits one object with `version` (currently the string `"2.0"`), `diagnostics`, `warnings`, `scan`, `summary`, `coverage` and integer `exit_code`. The [Rust report](./architecture-overview.md#public-api-contract-strato_core) supplies only the first three. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.
 
 ### Scan and summary
 
@@ -30,7 +30,7 @@ The [development build](./installation.md#unstable) adds `entry` (the example's 
 
 ### Diagnostic fields
 
-- `code` is STRATO001 through STRATO004. `severity` is `error` or `warning`. `message` and `help` are strings. `intervention_strategy` records the selected strategy.
+- `code` is STRATO001 through STRATO004. `severity` is `error` or `warning`. `message` and `help` are strings.
 - `category` describes the operation. `context` includes the entry file's `source` (`application`, `test` or `example`), an `entry` role or `unknown`, an optional `framework` and a `repeated` flag for a loop or comprehension.
 - On the development build, `confidence.level` is `high` or `conditional`. Read `confidence.reason` for the static evidence. SARIF includes the same object in `result.properties.confidence`. An optional `context.cached` marks potential cache misses or first imports.
 - `primary_location` is displayed. `intervention_location` and `terminal_location` determine [waivers](./suppressions.md#choose-the-line). Each has project-relative `file`, one-based `line` and Unicode code point `column`. Optional `end_line` and `end_column` describe an exclusive end.

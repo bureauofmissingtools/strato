@@ -14,11 +14,11 @@ exclude = ["generated/**"]
 
 Automatic import roots include both the project directory and a detected `src` directory or setuptools package search paths. This covers workers and scripts alongside the package. A regular package may need its parent on the import path. Use `-vv` to see the effective roots and skipped paths.
 
-When supplied individual files, Strato uses a project boundary from configuration, a Python project, a Git repository or a regular package to include surrounding callers and helpers. It reports chains touching the requested files. Loose files without a boundary need an explicit directory or additional paths for cross-file analysis. Directory arguments expand to the surrounding project when the project has Strato settings or `--config` supplies them. Use `--selected-only` to restrict discovery to the requested paths. Exclusions and explicit `src_roots` still apply. A skipped explicit input generates a warning when other source files remain. An empty selection of analyzable source files exits with code 3.
+When supplied individual files, Strato uses a project boundary from configuration, a Python project, a Git repository or a regular package to include surrounding callers and helpers. It reports chains touching the requested files. Loose files without a boundary need an explicit directory or additional paths for cross-file analysis. Directory arguments expand to the surrounding project when the project has Strato settings or `--config` supplies them. Exclusions and explicit `src_roots` still apply. A skipped explicit input generates a warning when other source files remain. An empty selection of analyzable source files exits with code 3.
 
 `--python-version` takes precedence over `python_version`. In their absence, Strato uses the lowest supported Python minor admitting a stable release under `[project].requires-python`. For example, `">=3.11.4,<3.13"` selects Python 3.11. Without a requirement, the fallback is 3.9.
 
-For example, suppose a repository with one `[tool.strato]` contains `pkg_a/main.py` importing `slow` from `pkg_b/utils.py`. Both packages have an `__init__.py`. If `slow` calls `time.sleep` from an async path, both `strato check .` and `strato check pkg_a` can report the path into `pkg_b`. Adding `--selected-only` to the latter drops the implementation and can produce a skipped-definition warning. Inspect `coverage.omitted_local_files`.
+For example, suppose a repository with one `[tool.strato]` contains `pkg_a/main.py` importing `slow` from `pkg_b/utils.py`. Both packages have an `__init__.py`. If `slow` calls `time.sleep` from an async path, both `strato check .` and `strato check pkg_a` can report the path into `pkg_b`. Ignoring `pkg_b/` in `.gitignore` drops the implementation and can produce a skipped-definition warning. Inspect `coverage.omitted_local_files`.
 
 ## Core settings
 
@@ -43,10 +43,6 @@ Apply repository and nested `.gitignore` rules. Use `--no-gitignore` to include 
 **`stub_paths`** (`list[str]`, default `[]`)
 
 Directories containing third-party `.pyi` files. Sibling directories such as `"../types"` are supported.
-
-**`intervention_strategy`** (`str`, default `"first-party-deepest"`)
-
-Choose the deepest first-party site or use `"async-boundary"` to report at the async boundary.
 
 **`output_format`** (`str`, default `"text"`)
 
@@ -78,7 +74,7 @@ Path to an existing Strato baseline containing accepted interventions.
 
 **`cache_enabled`** (`bool`, default `false`)
 
-Opt in to persistent syntax artifacts that can contain source code. Override with `--cache` or `--no-cache`.
+Opt in to persistent syntax artifacts that can contain source code. Use `--no-cache` to skip the cache for one run.
 
 **`cache_dir`** (`str`, default `".strato_cache"`)
 
@@ -149,7 +145,6 @@ exclude = [
     "migrations/**",
     "**/conftest.py",
 ]
-intervention_strategy = "first-party-deepest"
 severity = "error"
 fail_on = "error"
 max_findings = 0

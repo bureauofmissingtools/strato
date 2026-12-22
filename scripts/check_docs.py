@@ -8,9 +8,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
-
 import tomllib
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOK = ROOT / "docs/book"
@@ -72,7 +71,7 @@ def check_impact(binary, root):
         assert data["exit_code"] == 0
         return data
 
-    data = simulate(*args, "--strict", "--limit", "1")
+    data = simulate(*args, "--strict")
     assert data["summary"]["entries"] == 2 and data["summary"]["findings"] == 3
     assert data["summary"]["terminal_sites"] == 2
     helpers = {row["location"]: row for row in data["helpers"]}
@@ -201,16 +200,15 @@ def check_runtime(binary, root):
     project = shutil.copytree(ROOT / "examples" / "runtime", root / "runtime")
     (example,) = blocks("runtime.md")
     assert example.strip() == "{{#include ../../../examples/runtime/main.py}}"
-    scan, commands = blocks("runtime.md", "bash")
-    assert scan.strip() == "strato check . --all-paths --output json > check.json"
+    (commands,) = blocks("runtime.md", "bash")
     assert commands.splitlines() == [
+        "strato check .",
         "strato record -- python main.py",
-        "strato report --check check.json",
     ]
 
     def measure(status):
-        data = run(binary, project, status, "--all-paths", "--output", "json")
-        (project / "check.json").write_text(data, encoding="utf-8")
+        output = run(binary, project, status)
+        assert ("preview -> load -> time.sleep" in output) == (status == 1)
         # Only run the bundled sleep demo, never a command parsed from Markdown.
         preview = subprocess.run(
             [binary, "record", "--", sys.executable, "main.py"],
@@ -221,20 +219,13 @@ def check_runtime(binary, root):
         )
         assert "Timer lag" in preview.stderr
         assert ("main.py:6 time.sleep" in preview.stderr) == (status == 1)
-        args = [binary, "report", "--check", "check.json"]
-        subprocess.run(args, cwd=project, check=True, capture_output=True)
-        output = subprocess.check_output([*args, "--output", "json"], cwd=project)
-        data = json.loads(output)
-        assert data["reconciliation"]["unmatched_sites"] == 0
-        subprocess.run(
-            [*args, "--fail-on-unmatched"], cwd=project, check=True, capture_output=True
-        )
-        return [row for row in data["sites"] if row["file"] == "main.py"]
+        data = json.loads((project / "strato-runtime.json").read_text(encoding="utf-8"))
+        assert data["profiled_runs"] == data["loop_runs"] > 0
+        return [row for row in data["observations"] if row["file"] == "main.py"]
 
     (site,) = measure(1)
-    assert (site["operation"], site["line"], site["match"]) == ("time.sleep", 6, "site")
+    assert (site["operation"], site["line"]) == ("time.sleep", 6)
     assert site["calls"] == site["over_threshold"] == 1
-    assert site["static_callers"] == ["preview"]
     source = project / "main.py"
     fixed = source.read_text(encoding="utf-8").replace(
         "    load()", "    await asyncio.to_thread(load)"
@@ -309,9 +300,6 @@ def check(binary, root):
     before, after, child = blocks("problem-statement-motivation.md")
     profile = project("profile", {"main.py": before})
     examples["profile.txt"] = run(binary, profile, 1)
-    examples["boundary.txt"] = run(
-        binary, profile, 1, "--intervention-strategy", "async-boundary"
-    )
     fixed = project("fixed", {"main.py": after})
     examples["offloaded.txt"] = run(binary, fixed, 0)
     eager = after.replace("to_thread(load_profile)", "to_thread(load_profile())")
@@ -341,20 +329,23 @@ def check(binary, root):
     assert [d["primary_location"]["line"] for d in wrapped["diagnostics"]] == [7]
     small, dispatch, large = blocks("appendix-d-configuration-schema.md", "toml")
     assert dispatch.strip() == "{{#include ../../../scripts/aiohttp-file-payload.toml}}"
-    inspect, profile_command = blocks("library-overrides.md", "bash")
-
-    def catalog(command):
-        tool, verb, *flags = command.split()
-        assert (tool, verb) == ("strato", "overrides")
-        return subprocess.check_output([binary, verb, *flags], cwd=root, text=True)
-
-    full, library, selected = [
-        json.loads(catalog(line)) for line in inspect.splitlines()
-    ]
-    assert full["libraries"]["aiohttp"] == library["library"]
-    assert selected["supported"] and selected["python"] == "3.12"
     model = (ROOT / "scripts/aiohttp-file-payload.toml").read_text(encoding="utf-8")
-    assert tomllib.loads(catalog(profile_command)) == tomllib.loads(model)
+    payload = project(
+        "model",
+        {
+            "pyproject.toml": model,
+            "aiohttp/__init__.py": "",
+            "aiohttp/payload.py": (
+                "import time\nclass Payload:\n    @property\n    def size(self): return 0\n"
+                "class IOBasePayload(Payload):\n    @property\n    def size(self): time.sleep(1)\n"
+            ),
+            "aiohttp/web_response.py": (
+                "from .payload import Payload\nclass Response:\n"
+                "    async def _start(self, body: Payload): return body.size\n"
+            ),
+        },
+    )
+    assert report(payload, 1)["diagnostics"][0]["code"] == "STRATO003"
     files = {
         "pyproject.toml": large,
         "src/main.py": "",
@@ -372,22 +363,22 @@ def check(binary, root):
     packages = project("packages", files)
     run(binary, packages, 1)
     run(binary, packages, 1, path="pkg_a")
-    partial = report(packages, 0, "--selected-only", path="pkg_a")
+    (packages / ".gitignore").write_text("pkg_b/\n", encoding="utf-8")
+    partial = report(packages, 0, path="pkg_a")
     assert partial["coverage"]["omitted_local_files"] == {
         "pkg_a/main.py": ["pkg_b/utils.py"]
     }
 
     a12 = fixture(12)
     check_diff(binary, a12)
-    assert len(report(a12, 1)["diagnostics"]) == 2
-    group = ("--intervention-strategy", "first-party-deepest", "--max-findings", "1")
-    examples["grouped.txt"] = run(binary, a12, 1, *group)
-    examples["grouped.json"] = run(binary, a12, 1, *group, "--output", "json")
+    assert len(report(a12, 1, "--all-paths")["diagnostics"]) == 2
+    examples["grouped.txt"] = run(binary, a12, 1)
+    examples["grouped.json"] = run(binary, a12, 1, "--output", "json")
     grouped = json.loads(examples["grouped.json"])
     (hit,) = grouped["diagnostics"]
     assert hit["additional_paths"] == 1 and grouped["coverage"]["findings"] == 2
     baseline = ".strato-baseline.json"
-    run(binary, a12, 0, "--write-baseline", baseline, "--fail-on-warning")
+    run(binary, a12, 0, "--write-baseline", baseline, "--strict")
     examples["baseline.json"] = (a12 / baseline).read_text()
     assert len(json.loads(examples["baseline.json"])["findings"]) == 2
     assert report(a12, 0, "--baseline", baseline)["coverage"]["baselined"] == 2

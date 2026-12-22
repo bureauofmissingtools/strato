@@ -71,12 +71,14 @@ fn inspection_shares_scope_and_reports_coverage_without_failing_on_findings() {
     );
     assert_eq!(report["coverage"]["findings"], 1);
     assert_eq!(report["coverage"]["policy_failures"], json!([]));
-    let selected = explain(&dir, &["app.py", "--selected-only", "--strict"], 1);
+    fs::write(dir.path().join(".gitignore"), "ignored.py\nhelpers.py\n").unwrap();
+    let selected = explain(&dir, &["app.py", "--strict"], 1);
     assert_eq!(
         selected["coverage"]["omitted_local_files"]["app.py"],
         json!(["helpers.py"])
     );
-    assert!(selected["advice"].to_string().contains("--selected-only"));
+    assert!(selected["advice"].to_string().contains(".gitignore"));
+    fs::write(dir.path().join(".gitignore"), "ignored.py\n").unwrap();
     let text = run(&dir, &["check", "--explain-coverage", "app.py"], 0);
     assert!(text.contains("Python 3.11"));
     assert!(text.contains("Skipped ignored.py"));
@@ -112,8 +114,10 @@ fn metadata_is_read_without_executing_project_or_changing_import_paths() {
         environment["site_packages"],
         normal["environment"]["site_packages"]
     );
-    let catalog: Value = serde_json::from_str(&run(&dir, &["overrides"], 0)).unwrap();
-    assert_eq!(report["catalog"]["revision"], catalog["revision"]);
+    assert_eq!(
+        report["catalog"]["revision"],
+        report["coverage"]["library_overrides"]["aiohttp"]["revision"]
+    );
     assert_eq!(report["catalog"]["reviewed"]["aiohttp"], json!(["3.14.5"]));
     let check: Value = serde_json::from_str(&run(
         &dir,
@@ -170,7 +174,7 @@ fn advises_on_unresolved_imports_calls_and_unreviewed_versions() {
     for expected in [
         "missing_dependency",
         "app.py:2:",
-        "overrides httpx 99.1",
+        "httpx  99.1 (unsupported)",
         "analysis_warnings",
         "unresolved_calls",
     ] {
@@ -200,7 +204,12 @@ fn automatic_selection_uses_the_resolver_environment_and_rechecks_installs() {
     )
     .unwrap();
     fs::write(metadata.join("METADATA"), "Name: httpx\nVersion: 0.28.1\n").unwrap();
-    let report = explain(&dir, &["--cache"], 0);
+    fs::write(
+        dir.path().join("pyproject.toml"),
+        "[tool.strato]\npython_version='3.11'\ncache_enabled=true\n",
+    )
+    .unwrap();
+    let report = explain(&dir, &[], 0);
     let env = &report["environment"];
     assert_eq!(env["site_packages"], json!([site]));
     assert_eq!(env["site_packages"], env["metadata_directories"]);
@@ -209,7 +218,7 @@ fn automatic_selection_uses_the_resolver_environment_and_rechecks_installs() {
         "matched"
     );
     fs::write(metadata.join("METADATA"), "Name: httpx\nVersion: 0.28.2\n").unwrap();
-    let broken = explain(&dir, &["--cache", "--strict"], 0);
+    let broken = explain(&dir, &["--strict"], 0);
     assert_eq!(
         broken["coverage"]["library_overrides"]["httpx"]["status"],
         "invalid_metadata"
@@ -275,15 +284,14 @@ fn advice_is_targeted_and_does_not_change_findings_or_machine_output() {
 fn advise_on_failed_files_and_omitted_definitions_even_without_findings() {
     let dir = project("from helpers import wait\nasync def go(): wait()\n");
     fs::write(dir.path().join("helpers.py"), "def wait(): pass\n").unwrap();
-    let text = run(
-        &dir,
-        &["check", "app.py", "--selected-only", "--output", "text"],
-        0,
-    );
+    let ignore = dir.path().join(".gitignore");
+    fs::write(&ignore, "helpers.py\n").unwrap();
+    let text = run(&dir, &["check", "app.py", "--output", "text"], 0);
     assert!(
         text.contains("Include the omitted local definitions"),
         "{text}"
     );
+    fs::remove_file(ignore).unwrap();
     fs::write(dir.path().join("broken.py"), "def (\n").unwrap();
     let text = run(&dir, &["check", "--output", "text"], 0);
     assert!(text.contains("Review the failed files"), "{text}");

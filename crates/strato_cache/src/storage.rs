@@ -52,29 +52,6 @@ impl CacheStorage {
         self.load(&self.root.join(MANIFEST))
     }
 
-    /// Only remove Strato files. The configured directory may contain arbitrary user data.
-    pub fn clear(&self) -> Result<(), StorageError> {
-        if !self.available()? {
-            return Ok(());
-        }
-        for entry in fs::read_dir(&self.root)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else { continue };
-            if name != MANIFEST
-                && !name.strip_suffix(".bin").is_some_and(|digest| {
-                    digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
-                })
-            {
-                continue;
-            }
-            if entry.file_type()?.is_file() && has_header(&entry.path())? {
-                fs::remove_file(entry.path())?;
-            }
-        }
-        Ok(())
-    }
-
     fn available(&self) -> io::Result<bool> {
         for component in self.root.ancestors().skip(1) {
             if component.is_symlink() {

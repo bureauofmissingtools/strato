@@ -6,7 +6,7 @@
     "warnings"
   ],
   "output": {
-    "version": "1.1",
+    "version": "2.0",
     "diagnostics": [
       {
         "fingerprint": "08b3b8345b1f5f99c358420d0e0a1f2e74898543391d8b07b43920866551a2e8",
@@ -88,8 +88,7 @@
             "is_first_party": false
           }
         ],
-        "help": "Avoid blocking I/O in property accessors used from async code. Use aiohttp or httpx.AsyncClient",
-        "intervention_strategy": "first-party-deepest"
+        "help": "Avoid blocking I/O in property accessors used from async code. Use aiohttp or httpx.AsyncClient"
       }
     ],
     "warnings": [],

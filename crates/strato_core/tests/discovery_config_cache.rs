@@ -4,7 +4,7 @@ use camino::Utf8PathBuf;
 use strato_core::{
     AnalysisOptions, ConfigSource,
     discovery::{DiscoverError, discover_project},
-    types::{CallableParam, FileKind, InterventionStrategy},
+    types::{CallableParam, FileKind},
 };
 
 fn fixture_root(name: &str) -> Utf8PathBuf {
@@ -105,7 +105,7 @@ fn config_validation_reports_fatal_config_errors() {
     .expect_err("invalid config must fail");
 
     assert!(matches!(error, DiscoverError::Config { .. }));
-    assert!(error.to_string().contains("Invalid strategy"));
+    assert!(error.to_string().contains("Invalid severity"));
 }
 
 #[test]
@@ -143,8 +143,4 @@ fn config_merges_blocking_sections_deterministically() {
         .get("legacy.slow")
         .expect("configured blocking function");
     assert_eq!(entry.category.as_str(), "other");
-    assert_eq!(
-        manifest.config.intervention_strategy,
-        InterventionStrategy::FirstPartyDeepest
-    );
 }

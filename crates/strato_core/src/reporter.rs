@@ -14,13 +14,12 @@ use crate::{
     graph::{CallGraph, EdgeKind, NodeId},
     propagator::{BlockingReason, ChainLink, PropagationResult},
     types::{
-        AnalysisWarning, BlockingDatabase, DiagnosticSeverity, FileKind, FileSyntax,
-        InterventionStrategy, SourceLocation,
+        AnalysisWarning, BlockingDatabase, DiagnosticSeverity, FileKind, FileSyntax, SourceLocation,
     },
 };
 
 /// JSON schema version emitted by the core reporter.
-pub const REPORT_VERSION: &str = "1.1";
+pub const REPORT_VERSION: &str = "2.0";
 
 /// Complete deterministic JSON-facing report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -86,9 +85,9 @@ pub struct Diagnostic {
     pub fingerprint: String,
     /// Stable identity shared by all paths to the same blocking site.
     pub terminal_fingerprint: String,
-    /// Call made by async code, independent of the selected display strategy.
+    /// Call made by async code.
     pub intervention_location: ReportLocation,
-    /// Terminal blocking operation, independent of the selected display strategy.
+    /// Terminal blocking operation.
     pub terminal_location: ReportLocation,
     /// Execution context of the reported async path.
     pub context: ExecutionContext,
@@ -119,8 +118,6 @@ pub struct Diagnostic {
     pub call_sites: Vec<ReportLocation>,
     /// Remediation help text.
     pub help: String,
-    /// Intervention strategy used for primary-location selection.
-    pub intervention_strategy: ReportInterventionStrategy,
 }
 
 /// Stable diagnostic code.
@@ -155,26 +152,6 @@ impl From<DiagnosticSeverity> for ReportSeverity {
         match value {
             DiagnosticSeverity::Error => Self::Error,
             DiagnosticSeverity::Warning => Self::Warning,
-        }
-    }
-}
-
-/// JSON intervention-strategy label.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum ReportInterventionStrategy {
-    /// Deepest first-party call-site strategy.
-    #[serde(rename = "first-party-deepest")]
-    FirstPartyDeepest,
-    /// Async boundary strategy.
-    #[serde(rename = "async-boundary")]
-    AsyncBoundary,
-}
-
-impl From<InterventionStrategy> for ReportInterventionStrategy {
-    fn from(value: InterventionStrategy) -> Self {
-        match value {
-            InterventionStrategy::FirstPartyDeepest => Self::FirstPartyDeepest,
-            InterventionStrategy::AsyncBoundary => Self::AsyncBoundary,
         }
     }
 }
@@ -275,8 +252,6 @@ pub struct ReportInput<'a> {
     pub warnings: &'a [AnalysisWarning],
     /// Configured diagnostic severity.
     pub severity: DiagnosticSeverity,
-    /// Configured intervention strategy.
-    pub intervention_strategy: InterventionStrategy,
 }
 
 /// Convert propagated blocking facts into deterministic output-facing diagnostics.
@@ -326,8 +301,7 @@ pub(crate) fn build_report_with_options(
                 return;
             };
             let code = classify_error_code(chain);
-            let Some(primary) = select_primary_link(chain, code, input.intervention_strategy)
-            else {
+            let Some(primary) = select_primary_link(chain, code) else {
                 return;
             };
             let site = |link: &ChainLink| {
@@ -620,7 +594,7 @@ pub(crate) fn diagnostic_for_reason(
     }
 
     let code = classify_error_code(chain);
-    let primary_link = select_primary_link(chain, code, input.intervention_strategy)?;
+    let primary_link = select_primary_link(chain, code)?;
     let mut primary_location = location_for_link(
         primary_link,
         input.project_root,
@@ -690,7 +664,6 @@ pub(crate) fn diagnostic_for_reason(
             Vec::new()
         },
         help,
-        intervention_strategy: input.intervention_strategy.into(),
     })
 }
 
@@ -770,11 +743,7 @@ fn classify_error_code(chain: &[ChainLink]) -> ErrorCode {
     }
 }
 
-fn select_primary_link(
-    chain: &[ChainLink],
-    code: ErrorCode,
-    strategy: InterventionStrategy,
-) -> Option<&ChainLink> {
+fn select_primary_link(chain: &[ChainLink], code: ErrorCode) -> Option<&ChainLink> {
     match code {
         ErrorCode::Strato003 => chain
             .iter()
@@ -782,14 +751,11 @@ fn select_primary_link(
         ErrorCode::Strato004 => chain
             .iter()
             .find(|link| link.edge_kind == EdgeKind::ImplicitDunder),
-        ErrorCode::Strato001 | ErrorCode::Strato002 => match strategy {
-            InterventionStrategy::FirstPartyDeepest => chain
-                .iter()
-                .rev()
-                .find(|link| link.is_first_party && link.call_site_location.is_some())
-                .or_else(|| chain.first()),
-            InterventionStrategy::AsyncBoundary => select_async_boundary(chain),
-        },
+        ErrorCode::Strato001 | ErrorCode::Strato002 => chain
+            .iter()
+            .rev()
+            .find(|link| link.is_first_party && link.call_site_location.is_some())
+            .or_else(|| chain.first()),
     }
 }
 
@@ -1185,7 +1151,7 @@ mod tests {
         reporter::{ReportInput, build_report},
         types::{
             AnalysisWarning, BlockingCategory, BlockingDatabase, BlockingEntry, DiagnosticSeverity,
-            FileKind, FileSyntax, FunctionSyntax, InterventionStrategy, SourceLocation,
+            FileKind, FileSyntax, FunctionSyntax, SourceLocation,
         },
     };
 
@@ -1335,7 +1301,6 @@ mod tests {
             blocking_database: &database(),
             warnings,
             severity: DiagnosticSeverity::Error,
-            intervention_strategy: InterventionStrategy::FirstPartyDeepest,
         })
         .to_json_value()
     }
@@ -1387,7 +1352,7 @@ mod tests {
         assert_eq!(
             first,
             json!({
-                "version": "1.1",
+                "version": "2.0",
                 "diagnostics": [{
                     "confidence": {"level":"high","reason":"The call chain resolves and all modeled guards pass."},
                     "category": "sleep",
@@ -1411,8 +1376,7 @@ mod tests {
                         {"function": "helper", "file": "main.py", "line": 4, "is_async": false, "is_first_party": true},
                         {"function": "time.sleep", "file": null, "line": null, "is_async": false, "is_first_party": false}
                     ],
-                    "help": "Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()",
-                    "intervention_strategy": "first-party-deepest"
+                    "help": "Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()"
                 }],
                 "warnings": []
             })

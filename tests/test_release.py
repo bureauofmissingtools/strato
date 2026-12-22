@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import release
+import release_wheels
 from release import Change
 
 SHA = "a" * 40
@@ -50,6 +51,27 @@ class ReleaseTests(unittest.TestCase):
                 GITHUB_OUTPUT="output",
             )
         )
+
+    def test_platform_catalog_check_uses_only_the_embedded_revision(self):
+        version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"][
+            "package"
+        ]["version"]
+        artifacts = Path("artifacts")
+        for runner, platform in release_wheels.PLATFORMS.items():
+            directory = artifacts / f"wheels-{runner}"
+            directory.mkdir(parents=True)
+            (directory / f"strato-{version}-py3-none-{platform}.whl").touch()
+            (directory / "catalog-revision.txt").write_text("1234567890abcdef\n")
+        output = Path("release")
+        release_wheels.collect(artifacts, output, "https://example.com")
+        self.assertEqual(len(list(output.glob("*.whl"))), 3)
+        self.assertEqual(list(output.glob("*.txt")), [])
+        for value in ("", "1234567890abcdeg", "1234567890abcdee"):
+            with self.subTest(value=value), self.assertRaisesRegex(
+                ValueError, "catalog"
+            ):
+                (directory / "catalog-revision.txt").write_text(value)
+                release_wheels.collect(artifacts, Path("bad"), "https://example.com")
 
     def test_versions(self):
         self.assertEqual(release.choose_version("v1.0.0", "0.3.2", "patch"), "1.0.0")
@@ -223,7 +245,7 @@ class ReleaseTests(unittest.TestCase):
         Path("notes.md").write_text("Generated")
         Path("release").mkdir()
         Path("release/wheels.html").touch()
-        Path("release/overrides.json").touch()
+        Path("release/strato-0.4.0-py3-none-win_amd64.whl").touch()
         for live in (
             CURRENT,
             dict(CURRENT, name="Custom", body="Written during build"),

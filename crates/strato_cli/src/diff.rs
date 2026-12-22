@@ -84,7 +84,7 @@ fn scan(root: &Path) -> Result<Check> {
     let config = root.join("pyproject.toml");
     let options = AnalysisOptions {
         comparison: true,
-        cache_enabled: Some(false),
+        no_cache: true,
         output_format: Some(OutputFormat::Json),
         config: if config.exists() {
             git::validate_config(&config)?;

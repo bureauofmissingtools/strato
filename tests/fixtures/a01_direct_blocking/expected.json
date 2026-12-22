@@ -6,7 +6,7 @@
     "warnings"
   ],
   "output": {
-    "version": "1.1",
+    "version": "2.0",
     "diagnostics": [
       {
         "fingerprint": "fa37fdda0cf2521ff7ff93aba5d45fd371e2eb8987ad657a8dd1912e1043d034",
@@ -69,8 +69,7 @@
             "is_first_party": false
           }
         ],
-        "help": "Use asyncio.sleep() or offload the call from the async function",
-        "intervention_strategy": "first-party-deepest"
+        "help": "Use asyncio.sleep() or offload the call from the async function"
       }
     ],
     "warnings": [],

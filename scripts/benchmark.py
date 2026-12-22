@@ -57,7 +57,9 @@ async def serve_{i}(value: int) -> str:
     timings = {key: [] for key in modes}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / "pyproject.toml").write_text("[tool.strato]\n", encoding="utf-8")
+        (root / "pyproject.toml").write_text(
+            "[tool.strato]\ncache_enabled=true\n", encoding="utf-8"
+        )
         shared = root / "shared.py"
         safe = "import time\ndef now(): return time.time()\n"
         blocking = "import time\ndef now(): time.sleep(1)\n"
@@ -74,7 +76,7 @@ async def serve_{i}(value: int) -> str:
                 if mode == "edit":
                     shared.write_text(blocking, encoding="utf-8")
                 changed = mode in {"edit", "edited_disabled"}
-                args = ["--no-cache"] if mode.endswith("_disabled") else ["--cache"]
+                args = ["--no-cache"] if mode.endswith("_disabled") else []
                 elapsed, diagnostics, _, _ = run(
                     binary, root, *args, exit_code=int(changed)
                 )

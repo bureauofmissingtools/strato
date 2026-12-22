@@ -43,7 +43,9 @@ fn gap_advice(coverage: &Coverage, include_calls: bool) -> Vec<&'static str> {
             .push("Review the failed files and check that --python-version matches your project.");
     }
     if !coverage.omitted_local_files.is_empty() {
-        advice.push("Include the omitted local definitions. Check --selected-only, --first-party, src_roots, exclude and .gitignore.");
+        advice.push(
+            "Include the omitted local definitions. Check src_roots, exclude and .gitignore.",
+        );
     }
     if !coverage.unresolved_imports.is_empty() {
         advice.push("Activate the project environment and install missing dependencies. For local imports, check src_roots and stub_paths in [tool.strato].");
@@ -92,8 +94,6 @@ struct Report<'a> {
     scan: &'a ScanMetadata,
     project_root: &'a str,
     config: Option<PathBuf>,
-    selected_only: bool,
-    first_party_modules: &'a [String],
     respect_gitignore: bool,
     exclude: &'a [String],
     stub_paths: Vec<&'a str>,
@@ -170,8 +170,6 @@ impl<'a> Report<'a> {
             scan: &run.scan,
             project_root: config.root.as_str(),
             config: config_path,
-            selected_only: options.selected_only,
-            first_party_modules: options.first_party_modules.as_deref().unwrap_or_default(),
             respect_gitignore: config.respect_gitignore,
             exclude: &config.exclude,
             stub_paths: config.stub_paths.iter().map(|p| p.as_str()).collect(),
@@ -228,19 +226,6 @@ impl<'a> Report<'a> {
             c.stub_files.len(),
             c.skipped.len()
         )?;
-        if self.selected_only {
-            writeln!(
-                out,
-                "  --selected-only restricts the graph to selected sources"
-            )?;
-        }
-        if !self.first_party_modules.is_empty() {
-            writeln!(
-                out,
-                "  --first-party {}",
-                self.first_party_modules.join(",")
-            )?;
-        }
         for (path, reason) in c.skipped.iter().take(EXAMPLES) {
             writeln!(out, "  Skipped {path} ({reason})")?;
         }

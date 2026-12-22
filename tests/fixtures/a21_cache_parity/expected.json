@@ -6,7 +6,7 @@
     "warnings"
   ],
   "output": {
-    "version": "1.1",
+    "version": "2.0",
     "diagnostics": [
       {
         "code": "STRATO002",
@@ -38,8 +38,7 @@
             "is_async": false,
             "is_first_party": false
           }
-        ],
-        "intervention_strategy": "first-party-deepest"
+        ]
       }
     ],
     "warnings": []

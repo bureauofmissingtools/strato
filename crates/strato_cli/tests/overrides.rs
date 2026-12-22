@@ -5,7 +5,11 @@ use tempfile::{TempDir, tempdir};
 
 fn project(text: &str) -> TempDir {
     let root = tempdir().unwrap();
-    fs::write(root.path().join("pyproject.toml"), "[tool.strato]\n").unwrap();
+    fs::write(
+        root.path().join("pyproject.toml"),
+        "[tool.strato]\ncache_enabled=true\n",
+    )
+    .unwrap();
     fs::write(root.path().join("app.py"), text).unwrap();
     fs::create_dir(root.path().join("site-packages")).unwrap();
     root
@@ -32,7 +36,6 @@ fn run(root: &TempDir, args: &[&str], code: i32) -> String {
 fn scan(root: &TempDir, flags: &[&str], code: i32) -> Value {
     let mut args = vec![
         "check",
-        "--cache",
         "--site-packages",
         "site-packages",
         "--output",
@@ -98,8 +101,7 @@ fn unsupported_installs_are_soft_in_all_reports_even_under_strict() {
         ]);
         let text = run(&root, &args, 0);
         assert!(text.contains("aiohttp 99.1rc1"));
-        assert!(text.contains("uvx strato@latest overrides aiohttp 99.1rc1 --python-version 3.12"));
-        assert!(text.contains("pip install --upgrade strato"));
+        assert!(text.contains("strato check --explain-coverage"));
         args.extend(["--output", "json"]);
         let json: Value = serde_json::from_str(&run(&root, &args, 0)).unwrap();
         assert_eq!(json["warnings"][0]["kind"], "library_override");
@@ -127,12 +129,7 @@ fn unsupported_installs_are_soft_in_all_reports_even_under_strict() {
     fs::write(root.path().join("bad.py"), "def (\n").unwrap();
     run(
         &root,
-        &[
-            "check",
-            "--fail-on-warning",
-            "--site-packages",
-            "site-packages",
-        ],
+        &["check", "--strict", "--site-packages", "site-packages"],
         1,
     );
 }
@@ -219,39 +216,21 @@ fn bundled_catalog_and_runtime_share_a_revision_and_keep_base_rules() {
     );
     let dir = root.path().join("site-packages");
     install(&dir, "httpx", "0.28.1");
-    let all: Value = serde_json::from_str(&run(&root, &["overrides"], 0)).unwrap();
-    let info: Value =
-        serde_json::from_str(&run(&root, &["overrides", "HTTPX", "0.28.1"], 0)).unwrap();
+    let all: Value = serde_json::from_str(&run(
+        &root,
+        &["check", "--explain-coverage", "--output", "json"],
+        0,
+    ))
+    .unwrap();
     let matched = scan(&root, &[], 1);
     assert_eq!(matched["coverage"]["findings"], 2);
-    assert_eq!(info["supported"], true);
-    assert_eq!(all["revision"], info["revision"]);
     assert_eq!(
-        all["revision"],
+        all["catalog"]["revision"],
         matched["coverage"]["library_overrides"]["httpx"]["revision"]
     );
     fs::remove_dir_all(dir.join("httpx-0.28.1.dist-info")).unwrap();
     install(&dir, "httpx", "0.28.2");
     assert_eq!(scan(&root, &[], 1)["coverage"]["findings"], 1);
-    run(&root, &["overrides", "httpx", "oops"], 2);
-}
-
-#[test]
-fn conditional_profiles_are_explicit_and_version_locked() {
-    let root = project("pass\n");
-    let args = [
-        "overrides",
-        "aiohttp",
-        "3.14.5",
-        "--profile",
-        "file-payload",
-    ];
-    let snippet = run(&root, &args, 0);
-    assert!(snippet.contains("[[tool.strato.property-dispatch]]"));
-    assert!(snippet.starts_with("# Use only"));
-    let mut args = args;
-    args[2] = "3.14.5+patched";
-    assert_eq!(run(&root, &args, 2), "");
 }
 
 #[test]

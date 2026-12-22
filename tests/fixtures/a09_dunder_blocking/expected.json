@@ -6,7 +6,7 @@
     "warnings"
   ],
   "output": {
-    "version": "1.1",
+    "version": "2.0",
     "diagnostics": [
       {
         "fingerprint": "dfb6bcd8f350e02a4c1936ebf275e5bceb3bcac160f58abf098306778686b7b1",
@@ -88,8 +88,7 @@
             "is_first_party": false
           }
         ],
-        "help": "Avoid blocking I/O in dunder methods invoked from async code. Use aiohttp or httpx.AsyncClient",
-        "intervention_strategy": "first-party-deepest"
+        "help": "Avoid blocking I/O in dunder methods invoked from async code. Use aiohttp or httpx.AsyncClient"
       }
     ],
     "warnings": [],

@@ -1,2 +1,2 @@
 [tool.strato]
-intervention_strategy = "deepest"
+severity = "critical"

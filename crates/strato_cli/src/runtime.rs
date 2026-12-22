@@ -1,8 +1,5 @@
-//! Only the explicitly requested runtime commands launch an interpreter.
-use std::{ffi::OsString, io, process::Command};
-
-use crate::args;
-use std::path::PathBuf;
+//! Only the explicitly requested recording launches an interpreter.
+use std::{ffi::OsString, io, path::PathBuf, process::Command};
 
 pub(crate) fn record(
     output: PathBuf,
@@ -21,37 +18,8 @@ pub(crate) fn record(
         "--".into(),
     ];
     args.extend(command);
-    run(&args)
-}
-
-pub(crate) fn report(
-    file: PathBuf,
-    check: Option<PathBuf>,
-    output: args::ReportFormat,
-    fail_on_unmatched: bool,
-) -> i32 {
-    let mut args = vec![
-        "report".into(),
-        file.into_os_string(),
-        "--output".into(),
-        match output {
-            args::ReportFormat::Text => "text",
-            args::ReportFormat::Json => "json",
-        }
-        .into(),
-    ];
-    if let Some(path) = check {
-        args.extend(["--check".into(), path.into_os_string()]);
-    }
-    if fail_on_unmatched {
-        args.push("--fail-on-unmatched".into());
-    }
-    run(&args)
-}
-
-fn run(args: &[OsString]) -> i32 {
     // The standalone binary can live outside the workload's virtual environment.
-    // Run our own reporter in isolation. Only the explicitly supplied child
+    // Run our own launcher in isolation. Only the explicitly supplied child
     // command loads project code. Never pass application arguments to a shell.
     let probe = include_str!("../../../python/strato/_runtime_probe.py");
     let program = format!(
@@ -82,7 +50,7 @@ fn run(args: &[OsString]) -> i32 {
         match Command::new(python)
             .arg("-I")
             .arg(&script)
-            .args(args)
+            .args(&args)
             .status()
         {
             Ok(status) => return status.code().unwrap_or(1),
@@ -93,6 +61,6 @@ fn run(args: &[OsString]) -> i32 {
             }
         }
     }
-    eprintln!("Runtime commands require Python on PATH (python3 or python)");
+    eprintln!("Recording requires Python on PATH (python3 or python)");
     2
 }

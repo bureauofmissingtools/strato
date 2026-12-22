@@ -55,7 +55,7 @@ jobs:
       - uses: actions/download-artifact@v8.0.2
         with:
           name: release-notes
-      - name: Verify catalogs and index the tested wheels
+      - name: Collect and index the tested wheels
         run: |
           python3 scripts/release.py stamp
           python3 scripts/release_wheels.py artifacts release \

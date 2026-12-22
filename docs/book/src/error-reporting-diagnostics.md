@@ -35,9 +35,9 @@ For a trusted workload, [measure the event loop](./runtime.md) to see which supp
 
 All four default to error severity. The first property or implicit protocol operation on a selected path determines its special code, even inside an intermediate helper.
 
-## Intervention point strategy
+## Where Strato points
 
-The CLI displays the deepest first-party call site by default. For ordinary calls, `--intervention-strategy async-boundary` moves the highlight to the transition from async code into synchronous work. If there is no first-party transition, Strato uses the final call site. STRATO003 and STRATO004 always highlight the relevant property or implicit operation.
+For ordinary calls, Strato highlights the deepest call in project code. Callers that reach the same blocking operation can share a finding. The chain also shows the async boundary where you can offload work. STRATO003 and STRATO004 highlight the property access or implicit operation.
 
 A16 shows why the primary, intervention and terminal locations can all differ. From the repository root, run `strato check tests/fixtures/a16_intermediate_property`.
 

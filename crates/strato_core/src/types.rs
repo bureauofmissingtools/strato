@@ -68,8 +68,6 @@ pub struct StratoConfig {
     pub stub_paths: Vec<Utf8PathBuf>,
     /// Python version string for later ty initialization.
     pub python_version: String,
-    /// Reporting strategy.
-    pub intervention_strategy: InterventionStrategy,
     /// Diagnostic severity.
     pub severity: DiagnosticSeverity,
     /// Output format.
@@ -97,7 +95,6 @@ impl StratoConfig {
             exclude: Vec::new(),
             stub_paths: Vec::new(),
             python_version: "3.9".to_string(),
-            intervention_strategy: InterventionStrategy::FirstPartyDeepest,
             severity: DiagnosticSeverity::Error,
             output_format: OutputFormat::Text,
             cache_enabled: false,
@@ -324,15 +321,6 @@ pub enum CallableParam {
 pub struct EscapeHatchConfig {
     /// Executor wrappers keyed by qualified name.
     pub executor_wrappers: BTreeMap<String, ExecutorWrapperConfig>,
-}
-
-/// Reporting intervention strategy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InterventionStrategy {
-    /// Report deepest first-party call.
-    FirstPartyDeepest,
-    /// Report async boundary.
-    AsyncBoundary,
 }
 
 /// Diagnostic severity setting.

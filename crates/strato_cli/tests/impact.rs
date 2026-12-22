@@ -51,7 +51,7 @@ async def safe(): await asyncio.to_thread(common)
 #[test]
 fn counts_entries_even_when_two_share_a_fingerprint_and_keeps_direct_calls() {
     let dir = project(OVERLAP);
-    let args = ["--fix", "main.py:2", "--fix", "main.py:3", "--limit", "1"];
+    let args = ["--fix", "main.py:2", "--fix", "main.py:3"];
     let report = impact(dir.path(), &args, 0);
     let summary = &report["summary"];
     assert_eq!(summary["entries"], 4);
@@ -114,7 +114,7 @@ async def handle(): either()
 }
 
 #[test]
-fn text_ranking_is_limited_but_plan_is_complete_and_ignores_check_format() {
+fn text_ranking_includes_all_helpers_and_complete_plan_and_ignores_check_format() {
     let dir = project(OVERLAP);
     fs::write(
         dir.path().join("pyproject.toml"),
@@ -124,8 +124,6 @@ fn text_ranking_is_limited_but_plan_is_complete_and_ignores_check_format() {
     let args = [
         "check",
         "--impact",
-        "--limit",
-        "1",
         "--fix",
         "main.py:3",
         "--fix",
@@ -136,8 +134,7 @@ fn text_ranking_is_limited_but_plan_is_complete_and_ignores_check_format() {
     assert!(ranking.contains("4 async entries"), "{text}");
     assert!(ranking.contains("Cleared  Affected  Removed"), "{text}");
     assert!(ranking.contains("main.py:2"), "{text}");
-    assert!(!ranking.contains("main.py:3"), "{text}");
-    assert!(ranking.contains("Showing 1 of 2"), "{text}");
+    assert!(ranking.contains("main.py:3"), "{text}");
     assert!(plan.contains("1. main.py:3"), "{text}");
     assert!(plan.contains("2. main.py:2"), "{text}");
     assert!(plan.contains("1 finding remaining"), "{text}");
@@ -173,10 +170,14 @@ async def muted(): load()  # noqa: STRATO002
         "--fix",
         "shared.py:2",
     ];
-    let cached = run(root, &[&args[..], &["--cache"]].concat(), 0);
-    for cache in ["--cache", "--no-cache"] {
-        assert_eq!(cached, run(root, &[&args[..], &[cache]].concat(), 0));
-    }
+    fs::write(
+        root.join("pyproject.toml"),
+        "[tool.strato]\ncache_enabled=true",
+    )
+    .unwrap();
+    let cached = run(root, &args, 0);
+    assert_eq!(cached, run(root, &args, 0));
+    assert_eq!(cached, run(root, &[&args[..], &["--no-cache"]].concat(), 0));
     let result: Value = serde_json::from_str(&cached).unwrap();
     assert_eq!(result["summary"]["entries"], 1);
     assert_eq!(result["coverage"]["waived"], 1);
@@ -234,8 +235,6 @@ fn invalid_arguments_and_selectors_fail_without_an_impact_report() {
             "main.py:2",
         ][..],
         &["check", "--impact", "--output", "sarif"],
-        &["check", "--impact", "--limit", "0"],
-        &["check", "--impact", "--cache", "--no-cache"],
         &["check", "--impact", "--config", "missing.toml"],
         &["check", "--impact", "--python-version", "3.42"],
         &["check", "--baseline", "a", "--write-baseline", "b"],
@@ -321,7 +320,9 @@ fn ordinary_check_projects_only_competing_candidates_and_keeps_the_finding_gate(
     );
     assert!(text.contains("2. mixed"), "{text}");
     assert_eq!(text.matches("Offloading main.py:").count(), 2);
-    assert_eq!(text, run(root, &["check", "--max-findings", "6"], 0));
+    fs::write(root.join("pyproject.toml"), "[tool.strato]\nmax_findings=6").unwrap();
+    assert_eq!(text, run(root, &["check"], 0));
+    fs::write(root.join("pyproject.toml"), "[tool.strato]").unwrap();
     for args in [
         &["check", "--details"][..],
         &["check", "--quiet"],
@@ -367,7 +368,12 @@ async def waived(): noisy()  # noqa: STRATO002
     );
     assert!(text.contains("3 waived"), "{text}");
     let partial = run(root, &["check", "main.py", "--no-cache"], 1);
-    assert_eq!(partial, run(root, &["check", "main.py", "--cache"], 1));
+    fs::write(
+        root.join("pyproject.toml"),
+        "[tool.strato]\ncache_enabled=true",
+    )
+    .unwrap();
+    assert_eq!(partial, run(root, &["check", "main.py"], 1));
     assert!(partial.contains("1. shared"));
     run(root, &["check", "--write-baseline", "accepted.json"], 0);
     let accepted = run(root, &["check", "--baseline", "accepted.json"], 0);
@@ -384,8 +390,6 @@ fn impact_mode_supports_both_formats_and_rejects_mixed_policies() {
         let flags = [
             "--output",
             format,
-            "--limit",
-            "1",
             "--fix",
             "main.py:3",
             "--fix",
@@ -404,10 +408,7 @@ fn impact_mode_supports_both_formats_and_rejects_mixed_policies() {
         &["check", "--impact", "--explain-coverage"][..],
         &["check", "--impact", "--write-baseline", "debt.json"],
         &["check", "--impact", "--output", "sarif"],
-        &["check", "--impact", "--limit", "0"],
-        &["check", "--impact", "--max-findings", "1"],
         &["check", "--fix", "main.py:2"],
-        &["check", "--limit", "3"],
     ] {
         run(root, args, 2);
     }
@@ -432,5 +433,6 @@ async def serve():
     assert!(text.contains("1. serve"), "{text}");
     assert!(text.contains("STRATO001"));
     assert_eq!(text.matches("clear 0 of 1 async entry").count(), 2);
-    assert!(text.contains("3 examples from 4 candidates"));
+    assert_eq!(text.matches("priority:").count(), 3);
+    assert!(text.contains("1 more group"));
 }

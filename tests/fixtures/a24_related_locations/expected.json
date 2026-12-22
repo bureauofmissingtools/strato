@@ -6,7 +6,7 @@
     "warnings"
   ],
   "output": {
-    "version": "1.1",
+    "version": "2.0",
     "diagnostics": [
       {
         "fingerprint": "a49f2f3a8b3c4963da79ad0bf8076ccc35e0e9b8fc1fee9fa4990222002e301c",
@@ -94,8 +94,7 @@
             "is_first_party": false
           }
         ],
-        "help": "Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()",
-        "intervention_strategy": "first-party-deepest"
+        "help": "Offload the synchronous call at the async boundary or convert the chain to async. Use asyncio.sleep()"
       }
     ],
     "warnings": [],

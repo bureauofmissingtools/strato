@@ -9,8 +9,12 @@ use strato_core::{
 fn analyze(source: &str) -> BTreeMap<String, ExecutionContext> {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("main.py"), source).unwrap();
-    let mut options = AnalysisOptions::defaults();
-    options.cache_enabled = Some(true);
+    fs::write(
+        dir.path().join("pyproject.toml"),
+        "[tool.strato]\ncache_enabled=true\n",
+    )
+    .unwrap();
+    let options = AnalysisOptions::defaults();
     let run = || {
         analyze_path_with_options(dir.path(), &options)
             .unwrap()

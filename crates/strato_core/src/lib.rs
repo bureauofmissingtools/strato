@@ -45,9 +45,6 @@ pub enum AnalysisError {
     /// Source text could not be read for report coordinate conversion.
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    /// Cache storage failed.
-    #[error(transparent)]
-    Cache(#[from] strato_cache::StorageError),
 }
 
 /// Configuration source for an analysis run.
@@ -69,36 +66,22 @@ pub struct AnalysisOptions {
     pub comparison: bool,
     /// Treat public async APIs as independent roots.
     pub public_api: bool,
-    /// Disable expansion to the surrounding project.
-    pub selected_only: bool,
     /// Include Git-ignored files under the selected roots.
     pub no_gitignore: bool,
     /// Baseline to compare against, relative to the working directory.
     pub baseline: Option<PathBuf>,
     /// Record all current interventions as a new baseline.
     pub write_baseline: Option<PathBuf>,
-    /// Minimum severity that counts towards the findings budget.
-    pub fail_on: Option<types::DiagnosticSeverity>,
-    /// Reject any analysis warning.
-    pub fail_on_warning: bool,
-    /// Reject unresolved calls.
-    pub fail_on_unresolved: bool,
-    /// Override the number of findings permitted before failing.
-    pub max_findings: Option<usize>,
+    /// Fail on both warnings and unresolved calls.
+    pub strict: bool,
     /// Configuration source.
     pub config: ConfigSource,
-    /// Override diagnostic intervention strategy.
-    pub intervention_strategy: Option<types::InterventionStrategy>,
     /// Override diagnostic severity.
     pub severity: Option<types::DiagnosticSeverity>,
     /// Override output format in effective config.
     pub output_format: Option<types::OutputFormat>,
-    /// Override cache use for this run.
-    pub cache_enabled: Option<bool>,
-    /// Clear the cache before analysis.
-    pub clear_cache: bool,
-    /// Override first-party module detection.
-    pub first_party_modules: Option<Vec<String>>,
+    /// Disable the project syntax cache for this run.
+    pub no_cache: bool,
     /// Combine entry paths sharing the same primary and terminal locations.
     pub group_by_site: bool,
     /// Explicit directories containing installed distribution metadata.
@@ -113,22 +96,15 @@ impl AnalysisOptions {
     pub const fn defaults() -> Self {
         Self {
             comparison: false,
-            selected_only: false,
             public_api: false,
             no_gitignore: false,
             baseline: None,
             write_baseline: None,
-            fail_on: None,
-            fail_on_warning: false,
-            fail_on_unresolved: false,
-            max_findings: None,
+            strict: false,
             config: ConfigSource::Defaults,
-            intervention_strategy: None,
             severity: None,
             output_format: None,
-            cache_enabled: None,
-            clear_cache: false,
-            first_party_modules: None,
+            no_cache: false,
             group_by_site: false,
             site_packages: Vec::new(),
             python_version: None,
@@ -172,9 +148,7 @@ impl ScanMetadata {
         Self {
             strato_version: STRATO_VERSION.to_owned(),
             all_paths: !options.group_by_site,
-            full_project: full_root
-                && !options.selected_only
-                && options.first_party_modules.is_none(),
+            full_project: full_root,
             baseline: config.baseline.is_some()
                 || options.baseline.is_some()
                 || options.write_baseline.is_some(),
@@ -323,10 +297,6 @@ fn prepare_project(
 ) -> Result<ProjectGraph, AnalysisError> {
     let mut manifest = discovery::discover_paths(paths, options)?;
     apply_overrides(&mut manifest.config, options)?;
-    if options.clear_cache {
-        strato_cache::CacheStorage::new(manifest.config.cache_dir.clone()).clear()?;
-    }
-
     let mut parsed = if manifest.config.cache_enabled {
         parser::parse_project_with_cache(&manifest)?
     } else {
@@ -446,7 +416,6 @@ fn with_analysis<T>(
             blocking_database: &manifest.blocking_database,
             warnings: &warnings,
             severity: manifest.config.severity,
-            intervention_strategy: manifest.config.intervention_strategy,
         },
         config: &manifest.config,
         filter,
@@ -523,22 +492,15 @@ fn apply_overrides(
     config: &mut types::StratoConfig,
     options: &AnalysisOptions,
 ) -> Result<(), AnalysisError> {
-    config.fail_on = options.fail_on.unwrap_or(config.fail_on);
-    config.fail_on_warning |= options.fail_on_warning;
-    config.fail_on_unresolved |= options.fail_on_unresolved;
-    config.max_findings = options.max_findings.unwrap_or(config.max_findings);
-    if let Some(strategy) = options.intervention_strategy {
-        config.intervention_strategy = strategy;
-    }
+    config.fail_on_warning |= options.strict;
+    config.fail_on_unresolved |= options.strict;
     if let Some(severity) = options.severity {
         config.severity = severity;
     }
     if let Some(output_format) = options.output_format {
         config.output_format = output_format;
     }
-    if let Some(cache_enabled) = options.cache_enabled {
-        config.cache_enabled = cache_enabled;
-    }
+    config.cache_enabled &= !options.no_cache;
     if let Some(python_version) = &options.python_version {
         validate_python_version(python_version)?;
         config.python_version.clone_from(python_version);

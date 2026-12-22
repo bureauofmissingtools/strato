@@ -1,13 +1,13 @@
 {
   "exit_code": 2,
-  "error": "Invalid strategy: must be 'first-party-deepest' or 'async-boundary'",
+  "error": "Invalid severity: must be 'error' or 'warning'",
   "mode": "partial_json",
   "assert": [
     "diagnostics",
     "warnings"
   ],
   "output": {
-    "version": "1.1",
+    "version": "2.0",
     "diagnostics": [],
     "warnings": []
   }

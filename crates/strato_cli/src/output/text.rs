@@ -52,14 +52,14 @@ pub(crate) fn render(
             writeln!(out, "Analysis failed: {failure}")?;
         }
     }
-    if !quiet && !details && !report.diagnostics.is_empty() {
-        render_priorities(out, analysis, projections)?;
+    if !details && !report.diagnostics.is_empty() {
+        render_priorities(out, analysis, projections, quiet)?;
     } else {
         for diagnostic in &report.diagnostics {
-            render_diagnostic(out, analysis, diagnostic)?;
+            render_diagnostic(out, analysis, diagnostic, quiet)?;
         }
     }
-    let warning_limit = if details || quiet { usize::MAX } else { 3 };
+    let warning_limit = if details { usize::MAX } else { 3 };
     for warning in report.warnings.iter().take(warning_limit) {
         write!(out, "warning: ")?;
         if let Some(file) = &warning.file {
@@ -105,15 +105,13 @@ pub(crate) fn candidates(diagnostics: &[Diagnostic]) -> BTreeSet<ReportChainLink
         .collect()
 }
 
-fn render_priorities(
+fn render_overview(
     out: &mut impl Write,
-    analysis: &AnalysisOutput,
+    summary: &Summary<'_>,
     projections: &Projections,
 ) -> io::Result<()> {
-    use super::summary::role;
     use strato_core::propagator::SourceContext;
 
-    let summary = Summary::new(&analysis.report.diagnostics);
     writeln!(out, "Async entry             Paths    Sites")?;
     for (origin, counts) in &summary.origins {
         let name = match origin {
@@ -134,7 +132,6 @@ fn render_priorities(
             "Only tests or examples start these paths. Verify application callers before optimizing."
         )?;
     }
-    let candidates = summary.ranked(projections);
     if !projections.is_empty() {
         let scope = if summary.origins.contains_key(&SourceContext::Application) {
             "application entries"
@@ -146,57 +143,83 @@ fn render_priorities(
             "\nProjected impact on {scope}, one helper at a time. Use --impact to compare helpers."
         )?;
     }
+    Ok(())
+}
+
+fn render_priorities(
+    out: &mut impl Write,
+    analysis: &AnalysisOutput,
+    projections: &Projections,
+    quiet: bool,
+) -> io::Result<()> {
+    let summary = Summary::new(&analysis.report.diagnostics);
+    if !quiet {
+        render_overview(out, &summary, projections)?;
+    }
     let mut shown = 0;
-    for c in candidates.into_iter().take(3) {
+    for c in summary.ranked(projections).into_iter().take(3) {
         shown += 1;
-        let ctx = c.context;
-        let framework = ctx.framework.map_or(String::new(), |f| format!("{f} "));
-        let repeated = if ctx.repeated { ", in a loop" } else { "" };
-        let mut paths = count(c.paths, "path");
-        if c.application_paths > 0 && c.application_paths != c.paths {
-            paths = format!("{} application / {paths} total", c.application_paths);
+        if !quiet {
+            render_priority(out, c, shown, projections)?;
         }
-        writeln!(
-            out,
-            "\n{shown}. {} · {} · {framework}{}{repeated} · {paths}, {}",
-            c.function,
-            c.categories
-                .iter()
-                .map(|x| x.as_str())
-                .collect::<Vec<_>>()
-                .join(" + "),
-            role(ctx),
-            count(c.sites, "site")
-        )?;
-        if let Some(p) = projections.get(c.owner) {
-            writeln!(
-                out,
-                "  Offloading {} would clear {} of {} and remove {}.",
-                p.location,
-                p.cleared,
-                super::impact::entries(p.affected),
-                count(p.removed, "finding")
-            )?;
-        }
-        writeln!(out, "  priority: {}", c.rationale)?;
-        if c.operations.len() > 1 {
-            writeln!(
-                out,
-                "  operations: {}",
-                c.operations.iter().copied().collect::<Vec<_>>().join(", ")
-            )?;
-        }
-        render_diagnostic(out, analysis, c.diagnostic)?;
-        if c.guidance != c.diagnostic.help {
+        render_diagnostic(out, analysis, c.diagnostic, quiet)?;
+        if !quiet && c.guidance != c.diagnostic.help {
             writeln!(out, "  review: {}", c.guidance)?;
         }
     }
     if analysis.report.diagnostics.len() > shown {
         writeln!(
             out,
-            "\nShowing {} from {}. Use --details for all groups or --all-paths for every caller.",
-            count(shown, "example"),
-            count(summary.candidates.len(), "candidate")
+            "{}. Use --details for all groups or --all-paths for every caller.",
+            count(analysis.report.diagnostics.len() - shown, "more group")
+        )?;
+    }
+    Ok(())
+}
+
+fn render_priority(
+    out: &mut impl Write,
+    c: &super::summary::Candidate<'_>,
+    shown: usize,
+    projections: &Projections,
+) -> io::Result<()> {
+    use super::summary::role;
+
+    let ctx = c.context;
+    let framework = ctx.framework.map_or(String::new(), |f| format!("{f} "));
+    let repeated = if ctx.repeated { ", in a loop" } else { "" };
+    let mut paths = count(c.paths, "path");
+    if c.application_paths > 0 && c.application_paths != c.paths {
+        paths = format!("{} application / {paths} total", c.application_paths);
+    }
+    writeln!(
+        out,
+        "\n{shown}. {} · {} · {framework}{}{repeated} · {paths}, {}",
+        c.function,
+        c.categories
+            .iter()
+            .map(|x| x.as_str())
+            .collect::<Vec<_>>()
+            .join(" + "),
+        role(ctx),
+        count(c.sites, "site")
+    )?;
+    if let Some(p) = projections.get(c.owner) {
+        writeln!(
+            out,
+            "  Offloading {} would clear {} of {} and remove {}.",
+            p.location,
+            p.cleared,
+            super::impact::entries(p.affected),
+            count(p.removed, "finding")
+        )?;
+    }
+    writeln!(out, "  priority: {}", c.rationale)?;
+    if c.operations.len() > 1 {
+        writeln!(
+            out,
+            "  operations: {}",
+            c.operations.iter().copied().collect::<Vec<_>>().join(", ")
         )?;
     }
     Ok(())
@@ -206,6 +229,7 @@ fn render_diagnostic(
     out: &mut impl Write,
     analysis: &AnalysisOutput,
     diagnostic: &Diagnostic,
+    quiet: bool,
 ) -> io::Result<()> {
     let code = diagnostic.code.as_str();
     let severity = match diagnostic.severity {
@@ -221,7 +245,7 @@ fn render_diagnostic(
         "{file}:{line}:{column}: {severity} {code}: {}",
         diagnostic.message
     )?;
-    if let Some(source) = analysis.excerpts.get(&(file.clone(), line)) {
+    if !quiet && let Some(source) = analysis.excerpts.get(&(file.clone(), line)) {
         let prefix: String = source
             .chars()
             .take(column - 1)
@@ -247,6 +271,9 @@ fn render_diagnostic(
             "  {} to this site (use --all-paths to expand)",
             count(additional.get(), "more path")
         )?;
+    }
+    if quiet {
+        return Ok(());
     }
     for related in &diagnostic.related_locations {
         if (file, line, column) != (&related.file, related.line, related.column) {

@@ -75,17 +75,15 @@ pub fn discover_paths(
         &common
     };
     let source_roots = source_roots(source_base, &config)?;
-    let expand = !options.selected_only
-        && (scope == Scope::Configured || (scope == Scope::Project && has_files));
+    let expand = scope == Scope::Configured || (scope == Scope::Project && has_files);
     let inventory = inventory::Inventory::collect(
         &config,
         &selections,
         &source_roots,
         expand.then_some(source_base),
-        options.first_party_modules.as_deref(),
     )?;
-    // Only read selected files. Overlapping selections, stub paths and the
-    // module filter must be reconciled before opening and hashing sources.
+    // Only read selected files. Overlapping selections and stub paths
+    // must be reconciled before opening and hashing sources.
     let files = inventory
         .files
         .into_iter()
@@ -273,7 +271,6 @@ fn config_from_table(
             "max_findings",
             "stub_paths",
             "python_version",
-            "intervention_strategy",
             "severity",
             "output_format",
             "cache_dir",
@@ -300,17 +297,6 @@ fn config_from_table(
         let value = required_string(python_version, "python_version")?;
         crate::validate_python_version(value)?;
         config.python_version = value.to_string();
-    }
-    if let Some(strategy) = strato.get("intervention_strategy") {
-        config.intervention_strategy = match required_string(strategy, "intervention_strategy")? {
-            "first-party-deepest" => crate::types::InterventionStrategy::FirstPartyDeepest,
-            "async-boundary" => crate::types::InterventionStrategy::AsyncBoundary,
-            _ => {
-                return config_error(
-                    "Invalid strategy: must be 'first-party-deepest' or 'async-boundary'",
-                );
-            }
-        };
     }
     parse_policy(strato, &mut config)?;
     if let Some(format) = strato.get("output_format") {

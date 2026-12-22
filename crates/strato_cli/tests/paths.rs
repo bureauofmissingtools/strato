@@ -77,20 +77,20 @@ fn multiple_files_share_a_graph_and_skip_unselected_files() {
 }
 
 #[test]
-fn module_filter_respects_dotted_boundaries() {
+fn path_selection_respects_directory_boundaries() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::create_dir(root.join("pkg")).unwrap();
     fs::write(root.join("pkg/app.py"), "pass\n").unwrap();
     fs::write(root.join("pkg/app_other.py"), BLOCKER).unwrap();
     fs::write(root.join("pkg_other.py"), BLOCKER).unwrap();
-    let quiet = check(root, &[".", "--quiet", "--first-party", "pkg.app"], 0);
+    let quiet = check(root, &["pkg/app.py", "--quiet"], 0);
     assert_eq!(quiet.stdout, b"");
-    let output = check(root, &[".", "--first-party", "pkg", "--output", "json"], 1);
+    let output = check(root, &["pkg", "--output", "json"], 1);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     let findings = report["diagnostics"].as_array().unwrap();
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0]["primary_location"]["file"], "pkg/app_other.py");
+    assert_eq!(findings[0]["primary_location"]["file"], "app_other.py");
 }
 
 #[test]
@@ -155,19 +155,6 @@ fn package_selection_preserves_its_import_root_without_scanning_siblings() {
         assert_eq!(report["diagnostics"][0]["code"], "STRATO002", "{path}");
     }
     fs::write(root.join("outer/sibling.py"), BLOCKER).unwrap();
-    let output = check(
-        root,
-        &[
-            "outer/pkg",
-            "--output",
-            "json",
-            "--first-party",
-            "outer.pkg",
-        ],
-        1,
-    );
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
     let output = check(root, &["outer/pkg", "--output", "json"], 1);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
@@ -180,6 +167,10 @@ fn reject_misspelled_keys_only_inside_strato_configuration() {
     fs::write(root.join("main.py"), "pass\n").unwrap();
     let config = root.join("pyproject.toml");
     for (input, key) in [
+        (
+            "[tool.strato]\nintervention_strategy='async-boundary'",
+            "intervention_strategy",
+        ),
         ("[tool.strato]\nexlcude=['tests']", "exlcude"),
         ("[tool.strato]\npython_verison='3.10'", "python_verison"),
         ("[tool.strato.blocking]\nremvoe=['time.sleep']", "remvoe"),

@@ -32,7 +32,7 @@ Ruff parsed modules, the ty database, semantic facts, call edges, propagation re
 
 ### Cache location and format
 
-The default directory is `.strato_cache/strato-v2/`. Each cache file has a format header, a checksum and a JSON payload. A marker identifies the owned directory. Strato publishes complete files using atomic renames. Clearing the cache preserves unrelated files and older namespaces.
+The default directory is `.strato_cache/strato-v2/`. Each cache file has a format header, a checksum and a JSON payload. A marker identifies the owned directory. Strato publishes complete files using atomic renames.
 
 ### Cache invalidation
 
@@ -44,6 +44,5 @@ The default directory is `.strato_cache/strato-v2/`. Each cache file has a forma
 | Invalid checksum or mismatched path, hash or kind | Ignore the record and re-extract syntax. |
 | Missing source hash | Bypass both reuse and publication for that entry. |
 | Python target, manifest schema or Strato version changed | Discard incompatible manifest entries. |
-| `--clear-cache` supplied | Remove owned artifacts before checking files. |
 
 Presentation, thresholds and baseline settings leave syntax records reusable. Semantic analysis always uses the current dependency environment.

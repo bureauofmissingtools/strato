@@ -514,14 +514,6 @@ fn validate_diagnostic(
             diagnostic["severity"].as_str().unwrap_or_default()
         ),
     )?;
-    invalid_if(
-        !matches!(
-            diagnostic["intervention_strategy"].as_str(),
-            Some("first-party-deepest" | "async-boundary")
-        ),
-        fixture,
-        "diagnostic must contain valid field 'intervention_strategy'".to_string(),
-    )?;
     validate_location(fixture, source_lines, &diagnostic["primary_location"], true)?;
     if let Some(related_locations_value) = diagnostic.get("related_locations") {
         let related_locations =
@@ -816,8 +808,7 @@ mod tests {
                 "chain": [
                     { "function": "handler", "file": "main.py", "line": 3, "is_async": true, "is_first_party": true },
                     { "function": "time.sleep", "file": null, "line": null, "is_async": false, "is_first_party": false }
-                ],
-                "intervention_strategy": "first-party-deepest"
+                ]
             }],
             "warnings": []
         })
@@ -830,26 +821,6 @@ mod tests {
             "assert": ["diagnostics"],
             "output": valid_expected()
         })
-    }
-
-    #[test]
-    fn expected_json_requires_intervention_strategy() {
-        let (_temp, root) = temp_fixture();
-        let mut expected = valid_expected();
-        expected["diagnostics"][0]
-            .as_object_mut()
-            .expect("diagnostic object")
-            .remove("intervention_strategy");
-
-        let err = validate_expected_json(
-            &root,
-            &[Utf8PathBuf::from("main.py")],
-            "fixture",
-            &expected,
-            true,
-        )
-        .expect_err("missing intervention strategy should fail");
-        assert!(err.to_string().contains("intervention_strategy"));
     }
 
     #[test]

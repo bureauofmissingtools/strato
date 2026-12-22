@@ -1,4 +1,4 @@
-"""Black-box tests for the optional runtime probe and local reporter."""
+"""Black-box tests for the optional runtime probe."""
 
 import json
 import os
@@ -37,6 +37,11 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(result.returncode, status, result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         return result
+
+    def recording(self):
+        return json.loads(
+            (self.root / "strato-runtime.json").read_text(encoding="utf-8")
+        )
 
     def script(self, code):
         (self.root / "app.py").write_text(
@@ -88,7 +93,7 @@ class RuntimeTest(unittest.TestCase):
             )
         )
 
-    def test_sqlite_lazy_import_exceptions_and_static_join(self):
+    def test_sqlite_lazy_import_and_exceptions(self):
         self.script("""
             import asyncio
             async def main():
@@ -114,34 +119,12 @@ class RuntimeTest(unittest.TestCase):
             (10, "sqlite3.Cursor.fetchone"),
             (11, "sqlite3.Connection.commit"),
         }
-        (self.root / "check.json").write_text(
-            json.dumps(
-                {
-                    "version": "1.1",
-                    "diagnostics": [
-                        {
-                            "terminal_location": {
-                                "file": "app.py",
-                                "line": line,
-                                "column": 5,
-                            },
-                            "chain": [{"function": "main"}, {"function": op}],
-                        }
-                        for line, op in operations
-                    ],
-                }
-            )
-        )
-        sites = json.loads(
-            self.cli("report", "--check", "check.json", "--output", "json").stdout
-        )["sites"]
+        sites = json.loads(data)["observations"]
         self.assertEqual(
             {(r["line"], r["operation"]) for r in sites if r["file"]}, operations
         )
         for row in sites:
             if row["file"]:
-                self.assertEqual(row["match"], "site")
-                self.assertEqual(row["static_callers"], ["main"])
                 self.assertEqual(row["calls"], 1)
 
     def test_http_loopback_and_nested_requests(self):
@@ -207,11 +190,11 @@ class RuntimeTest(unittest.TestCase):
             helper()
         """)
         self.cli("record", "--", sys.executable, "app.py")
-        result = json.loads(self.cli("report", "--output", "json").stdout)
+        result = self.recording()
         self.assertEqual(result["profiled_runs"], result["loop_runs"])
         self.assertGreater(result["timer_lag"]["ticks"], 0)
         self.assertGreater(result["timer_lag"]["max_ms"], 10)
-        (site,) = result["sites"]
+        (site,) = result["observations"]
         self.assertEqual(
             (site["file"], site["line"], site["operation"]), ("app.py", 3, "time.sleep")
         )
@@ -254,9 +237,8 @@ class RuntimeTest(unittest.TestCase):
         recording = (self.root / "local.json").read_text(encoding="utf-8")
         self.assertNotIn("private filename", recording)
         self.assertNotIn(str(self.root), recording)
-        report = self.cli("report", "local.json").stdout
-        self.assertIn("builtins.open", report)
-        self.assertIn("time.sleep", report)
+        self.assertIn("builtins.open", recording)
+        self.assertIn("time.sleep", recording)
         self.assertTrue(
             all(
                 site["over_threshold"] == 0
@@ -277,10 +259,10 @@ class RuntimeTest(unittest.TestCase):
             sys.setprofile(None)
         """)
         self.cli("record", "--", sys.executable, "app.py")
-        report = json.loads(self.cli("report", "--output", "json").stdout)
+        report = self.recording()
         self.assertGreater(report["loop_runs"], 0)
         self.assertEqual(report["profiled_runs"], 0)
-        self.assertEqual(report["sites"], [])
+        self.assertEqual(report["observations"], [])
 
     def test_timer_lag_alone_does_not_create_a_blocking_site(self):
         self.script("""
@@ -293,9 +275,9 @@ class RuntimeTest(unittest.TestCase):
             asyncio.run(run())
         """)
         self.cli("record", "--", sys.executable, "app.py")
-        report = json.loads(self.cli("report", "--output", "json").stdout)
+        report = self.recording()
         self.assertGreater(report["timer_lag"]["over_threshold"], 0)
-        self.assertEqual(report["sites"], [])
+        self.assertEqual(report["observations"], [])
 
     def test_external_paths_are_aggregated_and_hidden(self):
         (self.root / "project").mkdir()
@@ -314,45 +296,102 @@ class RuntimeTest(unittest.TestCase):
         self.assertIsNone(site["line"])
         self.assertEqual(site["calls"], 2)
 
-    def test_static_join_requires_unique_site_and_operation(self):
+    @unittest.skipUnless(hasattr(os, "fork"), "requires fork")
+    def test_worker_loops_aggregate_without_duplicate_parent_or_earlier_runs(self):
         self.script("""
-            import asyncio, time
-            async def main():
+            import asyncio, multiprocessing, time
+            async def run():
+                time.sleep(.03)
+                await asyncio.sleep(.02)
+            def worker(count):
+                for _ in range(count):
+                    asyncio.run(run())
+            worker(1)
+            context = multiprocessing.get_context("fork")
+            workers = [context.Process(target=worker, args=(n,)) for n in (2, 3)]
+            for process in workers:
+                process.start()
+            for process in workers:
+                process.join()
+                assert process.exitcode == 0
+        """)
+        result = self.cli("record", "--", sys.executable, "app.py")
+        self.assertIn("time.sleep  6 calls", result.stderr)
+        data = self.recording()
+        self.assertGreaterEqual(data["loop_runs"], 6)
+        self.assertEqual(data["profiled_runs"], data["loop_runs"])
+        self.assertGreaterEqual(data["timer_lag"]["ticks"], 6)
+        self.assertGreaterEqual(data["timer_lag"]["over_threshold"], 6)
+        self.assertGreaterEqual(data["timer_lag"]["max_ms"], 10)
+        (site,) = data["observations"]
+        self.assertEqual((site["calls"], site["over_threshold"]), (6, 6))
+        self.assertGreaterEqual(site["total_ms"], 170)
+        self.assertLess(site["max_ms"], site["total_ms"])
+
+    @unittest.skipUnless(hasattr(os, "fork"), "requires fork")
+    def test_fork_from_profiled_loop_resets_profiler_and_saves_before_os_exit(self):
+        self.script("""
+            import asyncio, os, time
+            async def worker():
+                time.sleep(.02)
+            async def parent():
                 time.sleep(.01)
-                time.sleep(0); time.sleep(0)
-            asyncio.run(main())
+                pid = os.fork()
+                if pid == 0:
+                    asyncio.run(worker())
+                    os._exit(0)
+                assert os.waitpid(pid, 0)[1] == 0
+                time.sleep(.01)
+            asyncio.run(parent())
         """)
         self.cli("record", "--", sys.executable, "app.py")
-
-        def diagnostic(caller, line, column=5, target="time.sleep"):
-            return {
-                "terminal_location": {"file": "app.py", "line": line, "column": column},
-                "chain": [{"function": caller}, {"function": target}],
-            }
-
-        check = {
-            "version": "1.1",
-            "diagnostics": [
-                diagnostic("second", 3),
-                diagnostic("first", 3),
-                diagnostic("other", 3, 18, "builtins.open"),
-                diagnostic("left", 4),
-                diagnostic("right", 4, 20),
-            ],
-        }
-        (self.root / "check.json").write_text(json.dumps(check))
-        output = self.cli("report", "--check", "check.json", "--output", "json").stdout
-        rows = json.loads(output)["sites"]
-        by_status = {row["match"]: row for row in rows}
-        self.assertEqual(by_status["site"]["static_callers"], ["first", "second"])
-        self.assertEqual(by_status["site"]["calls"], 1)
-        self.assertEqual(by_status["ambiguous"]["static_callers"], [])
-        self.assertEqual(by_status["ambiguous"]["calls"], 2)
-        self.assertEqual(sum(row["match"] == "unobserved" for row in rows), 3)
+        data = self.recording()
+        self.assertEqual(data["profiled_runs"], data["loop_runs"])
         self.assertEqual(
-            output,
-            self.cli("report", "--check", "check.json", "--output", "json").stdout,
+            [
+                (row["line"], row["calls"])
+                for row in data["observations"]
+                if row["file"]
+            ],
+            [(3, 1), (5, 1), (11, 1)],
         )
+
+    @unittest.skipUnless(hasattr(os, "fork"), "requires fork")
+    def test_worker_only_run_does_not_claim_missing_loop(self):
+        self.script("""
+            import asyncio, os, time
+            async def worker():
+                time.sleep(.01)
+            pid = os.fork()
+            if pid == 0:
+                asyncio.run(worker())
+                os._exit(0)
+            assert os.waitpid(pid, 0)[1] == 0
+        """)
+        result = self.cli("record", "--", sys.executable, "app.py")
+        self.assertNotIn("No asyncio loop was profiled", result.stderr)
+        self.assertIn("app.py:3 time.sleep", result.stderr)
+        (site,) = self.recording()["observations"]
+        self.assertEqual(site["calls"], 1)
+
+    def test_profiler_replaced_mid_loop_reports_incomplete_coverage(self):
+        self.script("""
+            import asyncio, sys, time
+            def profile(*args): pass
+            async def run():
+                time.sleep(.01)
+                sys.setprofile(profile)
+                time.sleep(.01)
+            asyncio.run(asyncio.sleep(0))
+            asyncio.run(run())
+            assert sys.getprofile() is profile
+        """)
+        result = self.cli("record", "--", sys.executable, "app.py")
+        self.assertIn("not fully profiled", result.stderr)
+        data = self.recording()
+        self.assertLess(data["profiled_runs"], data["loop_runs"])
+        (site,) = data["observations"]
+        self.assertEqual((site["line"], site["calls"]), (4, 1))
 
     def test_missing_probe_does_not_retry_command_or_publish_stale_data(self):
         self.script("open('count', 'a').write('x')")
@@ -377,16 +416,15 @@ class RuntimeTest(unittest.TestCase):
         self.assertIn("Timer lag", result.stderr)
         self.assertEqual(result.stderr.count("time.sleep"), 3)
         self.assertIn("strato-runtime.json", result.stderr)
-        self.assertEqual(self.cli("report").stdout.count("time.sleep"), 4)
+        self.assertEqual(len(self.recording()["observations"]), 4)
 
-    def test_record_reports_missing_loop_and_rejects_injected_timings(self):
+    def test_record_reports_missing_loop(self):
         self.script("pass")
         result = self.cli("record", "--", sys.executable, "app.py")
         self.assertIn("No asyncio loop was profiled", result.stderr)
-        (self.root / "old.json").write_text('{"version":"1.0","stress":{}}')
-        self.assertIn(
-            "injected timings", self.cli("report", "old.json", status=2).stderr
-        )
+
+    def test_removed_report_command(self):
+        self.cli("report", status=2)
 
     def test_removed_injection_command_never_runs_a_workload(self):
         self.script("open('ran', 'w').close()")
@@ -406,9 +444,8 @@ class RuntimeTest(unittest.TestCase):
             "record", "--threshold-ms", "nan", "--", sys.executable, "-V", status=2
         )
         self.cli("record", "--", status=2)
-        for data in ("invalid", "{}", '{"version":"1.0"}'):
-            (self.root / "bad.json").write_text(data)
-            self.cli("report", "bad.json", status=2)
+        self.cli("record", "--root", "missing", "--", sys.executable, "-V", status=2)
+        self.cli("record", "--output", ".", "--", sys.executable, "-V", status=2)
 
 
 if __name__ == "__main__":

@@ -37,17 +37,7 @@ fn baseline_filters_before_grouping_and_is_stable_across_edits() {
         format!("# comment\n{SOURCE}    load()\n"),
     )
     .unwrap();
-    let after = check(
-        root,
-        &[
-            ".",
-            "--baseline",
-            "old.json",
-            "--intervention-strategy",
-            "async-boundary",
-        ],
-        1,
-    );
+    let after = check(root, &[".", "--baseline", "old.json"], 1);
     assert_eq!(after["coverage"]["baselined"], 1);
     assert_eq!(after["coverage"]["findings"], 1);
     assert_eq!(after["diagnostics"][0]["intervention_location"]["line"], 6);
@@ -88,16 +78,17 @@ fn waivers_are_local_expiring_and_require_comment_tokens() {
 fn budgets_and_severity_are_independent_of_grouping() {
     let temp = project(&format!("{SOURCE}    load()\n"));
     let root = temp.path();
-    let data = check(root, &[".", "--max-findings", "1"], 1);
+    let config = root.join("pyproject.toml");
+    fs::write(&config, "[tool.strato]\nmax_findings=1").unwrap();
+    let data = check(root, &["."], 1);
     assert_eq!(data["coverage"]["findings"], 2);
     assert_eq!(data["diagnostics"].as_array().unwrap().len(), 1);
-    check(root, &[".", "--max-findings", "2", "--all-paths"], 0);
+    fs::write(&config, "[tool.strato]\nmax_findings=2").unwrap();
+    check(root, &[".", "--all-paths"], 0);
+    fs::write(&config, "[tool.strato]").unwrap();
     check(root, &[".", "--severity", "warning"], 0);
-    check(
-        root,
-        &[".", "--severity", "warning", "--fail-on", "warning"],
-        1,
-    );
+    fs::write(&config, "[tool.strato]\nfail_on='warning'").unwrap();
+    check(root, &[".", "--severity", "warning"], 1);
 }
 
 #[test]
@@ -113,8 +104,19 @@ fn degraded_coverage_can_fail_without_findings() {
         report["coverage"]["unresolved_imports"]["app.py"][0],
         "missing_company_module"
     );
-    check(root, &[".", "--fail-on-warning"], 1);
-    check(root, &[".", "--fail-on-unresolved"], 1);
+    fs::write(
+        root.join("pyproject.toml"),
+        "[tool.strato]\nfail_on_warning=true",
+    )
+    .unwrap();
+    check(root, &["."], 1);
+    fs::write(
+        root.join("pyproject.toml"),
+        "[tool.strato]\nfail_on_unresolved=true",
+    )
+    .unwrap();
+    check(root, &["."], 1);
+    fs::write(root.join("pyproject.toml"), "[tool.strato]").unwrap();
     let strict = check(root, &[".", "--strict"], 1);
     assert_eq!(
         strict["coverage"]["policy_failures"],
@@ -139,7 +141,12 @@ fn broken_selection_has_no_usable_analysis_even_with_valid_siblings() {
         "warning"
     );
     check(root, &["."], 0);
-    check(root, &[".", "--fail-on-warning"], 1);
+    fs::write(
+        root.join("pyproject.toml"),
+        "[tool.strato]\nfail_on_warning=true",
+    )
+    .unwrap();
+    check(root, &["."], 1);
 }
 
 #[test]
@@ -161,7 +168,12 @@ fn file_selection_retains_both_sides_of_an_import() {
         );
         assert_eq!(data["coverage"]["findings"], 1);
     }
-    let partial = check(root, &["app.py", "--selected-only", "--fail-on-warning"], 1);
+    fs::write(
+        root.join("pyproject.toml"),
+        "[tool.strato]\nexclude=['helper.py']\nfail_on_warning=true",
+    )
+    .unwrap();
+    let partial = check(root, &["app.py"], 1);
     assert_eq!(
         partial["coverage"]["omitted_local_files"]["app.py"],
         json!(["helper.py"])

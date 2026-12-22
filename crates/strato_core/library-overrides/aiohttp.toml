@@ -10,13 +10,3 @@ owner = "aiohttp.CookieJar"
 members = ["load", "save"]
 category = "file-io"
 help = "Offload cookie file access or load and save outside the event loop"
-
-# Only emitted on explicit request. An installed version cannot prove this condition.
-[release.profiles]
-file-payload = '''
-# Use only when analyzing aiohttp 3.14.5 sources and the deployment supplies file-backed response payloads.
-[[tool.strato.property-dispatch]]
-caller = "aiohttp.web_response.Response._start"
-declared = "aiohttp.payload.Payload.size"
-implementation = "aiohttp.payload.IOBasePayload.size"
-'''

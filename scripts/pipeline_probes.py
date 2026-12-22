@@ -248,7 +248,7 @@ def run():
     folder = project(
         "same_caller", {"app.py": helper + "async def run():\n    load()\n"}
     )
-    args = [".", "--all-paths", "--intervention-strategy", "async-boundary"]
+    args = [".", "--all-paths"]
     _, one = scan(folder, *args)
     with (folder / "app.py").open("a") as f:
         f.write("    load()\n")

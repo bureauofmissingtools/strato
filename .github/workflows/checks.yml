@@ -27,7 +27,6 @@ jobs:
       - name: Verify opt-in asyncio instrumentation
         run: |
           python tests/test_runtime.py
-          python tests/test_reconcile.py
       - name: Test the offline audit comparison harness
         run: python -m unittest discover -s experiments/audits
       - name: Validate accuracy benchmark offline
@@ -75,8 +74,7 @@ jobs:
           python -m pip install --no-index --find-links dist strato
           strato --version
           python tests/test_annotations.py
-          python scripts/wheel_smoke.py
-          python -c "import subprocess, pathlib; pathlib.Path('dist/overrides.json').write_bytes(subprocess.check_output(['strato', 'overrides']))"
+          python scripts/wheel_smoke.py > dist/catalog-revision.txt
       - name: Run the quickstart against the local wheel
         run: |
           python -m pip install uv==0.14.0
@@ -92,7 +90,7 @@ jobs:
           name: wheels-${{ matrix.os }}
           path: |
             dist/*.whl
-            dist/overrides.json
+            dist/catalog-revision.txt
           if-no-files-found: error
       - name: Check runtime behavior and pinned package sources
         if: runner.os == 'Linux'

@@ -10,7 +10,6 @@ pub(crate) fn render(
     out: &mut impl Write,
     report: &ImpactOutput,
     format: ReportFormat,
-    limit: usize,
 ) -> io::Result<()> {
     if matches!(format, ReportFormat::Json) {
         serde_json::to_writer_pretty(&mut *out, report)?;
@@ -41,7 +40,7 @@ pub(crate) fn render(
     }
 
     if !report.helpers.is_empty() {
-        ranking(out, report, limit)?;
+        ranking(out, report)?;
     }
     if !report.plan.is_empty() {
         writeln!(out, "\nCumulative plan")?;
@@ -78,10 +77,10 @@ pub(super) fn entries(n: usize) -> String {
     format!("{n} async {noun}")
 }
 
-fn ranking(out: &mut impl Write, report: &ImpactOutput, limit: usize) -> io::Result<()> {
+fn ranking(out: &mut impl Write, report: &ImpactOutput) -> io::Result<()> {
     writeln!(out, "\nProjected impact of each helper on its own")?;
     writeln!(out, "Cleared  Affected  Removed  Helper definition")?;
-    for helper in report.helpers.iter().take(limit) {
+    for helper in &report.helpers {
         write!(
             out,
             "{:>7}  {:>8}  {:>7}  {}  {}",
@@ -95,14 +94,6 @@ fn ranking(out: &mut impl Write, report: &ImpactOutput, limit: usize) -> io::Res
             )?;
         }
         writeln!(out)?;
-    }
-    if report.helpers.len() > limit {
-        writeln!(
-            out,
-            "Showing {limit} of {} helpers. Use --limit {} for all.",
-            report.helpers.len(),
-            report.helpers.len()
-        )?;
     }
     writeln!(
         out,

@@ -81,10 +81,6 @@ with tempfile.TemporaryDirectory() as tmp:
     helper.write_text("def load(): pass\n", encoding="utf-8")
     assert not check(root, ".", 0)["diagnostics"]
 
-    # Read the catalog from the installed binary, including under isolated uvx.
-    catalog = json.loads(subprocess.check_output([*command, "overrides"], cwd=root))
-    assert catalog["strato"] == version("strato")
-    assert "aiohttp" in catalog["libraries"]
     # Exercise the resolver's actual environment discovery on each platform.
     env = root / ".venv"
     venv.create(env, with_pip=False)
@@ -104,5 +100,7 @@ with tempfile.TemporaryDirectory() as tmp:
     report = check(root, ".", 1)
     decision = report["coverage"]["library_overrides"]["aiohttp"]
     assert decision["status"] == "matched"
-    assert decision["revision"] == catalog["revision"]
+    assert report["scan"]["strato_version"] == version("strato")
+    assert len(decision["revision"]) == 16
+    print(decision["revision"])
     assert report["coverage"]["findings"] == 1

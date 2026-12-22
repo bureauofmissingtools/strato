@@ -26,57 +26,33 @@ fn run(cli: Cli) -> i32 {
             threshold_ms,
             command,
         } => runtime::record(output, root, threshold_ms, command),
-        Command::Report {
-            file,
-            check,
-            output,
-            fail_on_unmatched,
-        } => runtime::report(file, check, output, fail_on_unmatched),
         Command::Diff {
             revision,
             staged,
             output,
             fail_on_coverage_loss,
         } => diff::run(revision.as_deref(), staged, output, fail_on_coverage_loss),
-        Command::Overrides {
-            distribution,
-            profile,
-            version,
-            python_version,
-        } => inspect_catalog(
-            distribution.as_deref(),
-            version.as_deref(),
-            &python_version,
-            profile.as_deref(),
-        ),
         Command::Check {
             project,
             output,
             explain_coverage,
             impact,
             fixes,
-            limit,
-            intervention_strategy,
             severity,
             write_baseline,
-            fail_on,
-            max_findings,
             all_paths,
             details,
             quiet,
             verbose,
         } => {
             if explain_coverage || impact {
-                return run_report(project, output, explain_coverage, &fixes, limit);
+                return run_report(project, output, explain_coverage, &fixes);
             }
             let (paths, common) = project.into_analysis();
             let options = AnalysisOptions {
-                intervention_strategy: intervention_strategy.map(Into::into),
                 severity: severity.map(Into::into),
                 output_format: output.map(Into::into),
                 write_baseline,
-                fail_on: fail_on.map(Into::into),
-                max_findings,
                 group_by_site: !all_paths,
                 ..common
             };
@@ -97,7 +73,7 @@ fn run_check(
             eprintln!("Analyzing {}", path.display());
         }
     }
-    let result = if quiet || details {
+    let result = if details {
         strato_core::analyze_paths_with_options(paths, options)
             .map(|check| (check, Projections::new()))
     } else {
@@ -125,7 +101,6 @@ fn run_report(
     output: Option<args::OutputFormat>,
     explain_coverage: bool,
     fixes: &[String],
-    limit: Option<std::num::NonZeroUsize>,
 ) -> i32 {
     let format = match output {
         None | Some(args::OutputFormat::Text) => args::ReportFormat::Text,
@@ -138,11 +113,10 @@ fn run_report(
     if explain_coverage {
         return coverage::run(project, format);
     }
-    let limit = limit.map_or(10, std::num::NonZeroUsize::get);
     let (paths, options) = project.into_analysis();
     match strato_core::analyze_impact(&paths, &options, fixes) {
         Ok(impact) => write_output(impact.exit_code, |out| {
-            output::impact::render(out, &impact, format, limit)
+            output::impact::render(out, &impact, format)
         }),
         Err(error) => handle_error(error),
     }
@@ -166,29 +140,6 @@ fn print_progress(analysis: &strato_core::AnalysisOutput, verbose: u8) {
             eprintln!("Skipped {path} ({reason})");
         }
     }
-}
-
-fn inspect_catalog(
-    distribution: Option<&str>,
-    version: Option<&str>,
-    python: &str,
-    profile: Option<&str>,
-) -> i32 {
-    let catalog = match strato_core::overrides::inspect(distribution, version, python) {
-        Ok(catalog) => catalog,
-        Err(error) => return handle_error(error.into()),
-    };
-    if let Some(name) = profile {
-        let Some(snippet) = catalog["release"]["profiles"][name].as_str() else {
-            eprintln!("No reviewed profile '{name}' for this distribution, version and target");
-            return 2;
-        };
-        return write_output(0, |out| writeln!(out, "{}", snippet.trim_end()));
-    }
-    write_output(0, |out| {
-        serde_json::to_writer_pretty(&mut *out, &catalog)?;
-        writeln!(out)
-    })
 }
 
 fn write_output(

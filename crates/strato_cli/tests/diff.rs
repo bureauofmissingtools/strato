@@ -88,18 +88,7 @@ fn a_new_async_entry_sharing_an_existing_intervention_fails_the_gate() {
     let root = dir.path();
     let base = check(root, "base", BASE, &[], 1);
     let head = format!("\n{BASE}async def second(): await shared()\n");
-    check(
-        root,
-        "head",
-        &head,
-        &[
-            "--severity",
-            "warning",
-            "--intervention-strategy",
-            "async-boundary",
-        ],
-        0,
-    );
+    check(root, "head", &head, &["--severity", "warning"], 0);
     let delta = diff(root, 1);
     assert_eq!(delta["unchanged"], 1);
     assert_eq!(delta["no_longer_observed"], json!([]));
@@ -154,7 +143,7 @@ fn repeated_interventions_and_new_terminals_are_distinct_and_stable() {
     assert!(text.contains("new blocking site"), "{text}");
 
     assert_eq!(diff(root, 1), delta);
-    check(root, "head", &format!("\n\n{BASE}"), &["--cache"], 1);
+    check(root, "head", &format!("\n\n{BASE}"), &[], 1);
     assert_eq!(diff(root, 0)["unchanged"], 1);
 }
 

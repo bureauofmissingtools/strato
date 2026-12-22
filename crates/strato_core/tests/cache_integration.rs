@@ -21,15 +21,18 @@ fn project() -> (TempDir, Utf8PathBuf) {
         &root.join("main.py"),
         "import time\n\nasync def handler():\n    time.sleep(1)\n",
     );
+    write(
+        &root.join("pyproject.toml"),
+        "[tool.strato]\ncache_enabled=true\n",
+    );
     (temp, root)
 }
 
-fn analyze(root: &Utf8Path, cache_enabled: Option<bool>, clear_cache: bool) -> serde_json::Value {
+fn analyze(root: &Utf8Path, use_cache: bool) -> serde_json::Value {
     strato_core::analyze_path_with_options(
         root.as_std_path(),
         &AnalysisOptions {
-            cache_enabled,
-            clear_cache,
+            no_cache: !use_cache,
             ..AnalysisOptions::defaults()
         },
     )
@@ -58,9 +61,9 @@ fn syntax_key(root: &Utf8Path, file_name: &str) -> StorageKey {
 fn fresh_and_cached_runs_produce_identical_diagnostics_and_warnings() {
     let (_temp, root) = project();
 
-    let fresh = analyze(&root, Some(false), true);
-    let cached_seed = analyze(&root, Some(true), true);
-    let cached_hit = analyze(&root, Some(true), false);
+    let fresh = analyze(&root, false);
+    let cached_seed = analyze(&root, true);
+    let cached_hit = analyze(&root, true);
 
     assert_eq!(fresh["diagnostics"], cached_seed["diagnostics"]);
     assert_eq!(fresh["warnings"], cached_seed["warnings"]);
@@ -72,7 +75,7 @@ fn fresh_and_cached_runs_produce_identical_diagnostics_and_warnings() {
 fn cache_hit_reuses_permitted_syntax_artifact() {
     let (_temp, root) = project();
 
-    let seeded = analyze(&root, Some(true), true);
+    let seeded = analyze(&root, true);
     let artifact = storage(&root)
         .read(&syntax_key(&root, "main.py"))
         .expect("read cache")
@@ -80,7 +83,7 @@ fn cache_hit_reuses_permitted_syntax_artifact() {
     let CacheArtifact::Syntax(cached) = artifact else {
         panic!("expected syntax cache artifact");
     };
-    let cached_hit = analyze(&root, Some(true), false);
+    let cached_hit = analyze(&root, true);
 
     assert_eq!(seeded["diagnostics"], cached_hit["diagnostics"]);
     assert_eq!(cached.syntax.call_sites[0].expression, "time.sleep(1)");
@@ -89,7 +92,7 @@ fn cache_hit_reuses_permitted_syntax_artifact() {
 #[test]
 fn cache_invalidates_when_file_content_hash_changes() {
     let (_temp, root) = project();
-    analyze(&root, Some(true), true);
+    analyze(&root, true);
     let old_hash = sha256_hex(
         fs::read(root.join("main.py"))
             .expect("read original")
@@ -100,7 +103,7 @@ fn cache_invalidates_when_file_content_hash_changes() {
         &root.join("main.py"),
         "import time\n\nasync def handler():\n    time.sleep(2)\n",
     );
-    analyze(&root, Some(true), false);
+    analyze(&root, true);
     let artifact = storage(&root)
         .read(&syntax_key(&root, "main.py"))
         .expect("read cache")
@@ -123,21 +126,21 @@ fn cache_invalidates_when_file_content_hash_changes() {
 #[test]
 fn cache_manifest_tracks_added_and_deleted_files() {
     let (_temp, root) = project();
-    analyze(&root, Some(true), true);
+    analyze(&root, true);
     let original = storage(&root)
         .read_manifest()
         .expect("read manifest")
         .expect("manifest exists");
 
     write(&root.join("helper.py"), "def helper():\n    return 1\n");
-    analyze(&root, Some(true), false);
+    analyze(&root, true);
     let with_added = storage(&root)
         .read_manifest()
         .expect("read manifest")
         .expect("manifest exists");
 
     fs::remove_file(root.join("helper.py")).expect("delete helper");
-    analyze(&root, Some(true), false);
+    analyze(&root, true);
     let after_delete = storage(&root)
         .read_manifest()
         .expect("read manifest")
@@ -153,15 +156,13 @@ fn reporting_options_do_not_invalidate_syntax() {
     let config = root.join("pyproject.toml");
     write(
         &config,
-        "[tool.strato]\nintervention_strategy = \"first-party-deepest\"\n",
+        "[tool.strato]\ncache_enabled=true\nseverity='error'\n",
     );
-    let options = |clear_cache| AnalysisOptions {
+    let options = AnalysisOptions {
         config: ConfigSource::Path(config.clone().into_std_path_buf()),
-        cache_enabled: Some(true),
-        clear_cache,
         ..AnalysisOptions::defaults()
     };
-    strato_core::analyze_path_with_options(root.as_std_path(), &options(true)).expect("analysis");
+    strato_core::analyze_path_with_options(root.as_std_path(), &options).expect("analysis");
     let before = storage(&root)
         .read_manifest()
         .expect("read manifest")
@@ -169,17 +170,20 @@ fn reporting_options_do_not_invalidate_syntax() {
 
     write(
         &config,
-        "[tool.strato]\nintervention_strategy = \"async-boundary\"\n",
+        "[tool.strato]\ncache_enabled=true\nseverity='warning'\n",
     );
-    strato_core::analyze_path_with_options(root.as_std_path(), &options(false)).expect("analysis");
+    strato_core::analyze_path_with_options(root.as_std_path(), &options).expect("analysis");
     let after = storage(&root)
         .read_manifest()
         .expect("read manifest")
         .expect("manifest exists");
 
     assert_eq!(before, after);
-    write(&config, "[tool.strato]\npython_version='3.10'\n");
-    strato_core::analyze_path_with_options(root.as_std_path(), &options(false)).expect("analysis");
+    write(
+        &config,
+        "[tool.strato]\ncache_enabled=true\npython_version='3.10'\n",
+    );
+    strato_core::analyze_path_with_options(root.as_std_path(), &options).expect("analysis");
     let changed = storage(&root).read_manifest().unwrap().unwrap();
     assert_ne!(before.config_hash, changed.config_hash);
 }
@@ -187,7 +191,7 @@ fn reporting_options_do_not_invalidate_syntax() {
 #[test]
 fn cache_invalidates_when_strato_version_changes() {
     let (_temp, root) = project();
-    analyze(&root, Some(true), true);
+    analyze(&root, true);
     let mut manifest = storage(&root)
         .read_manifest()
         .expect("read manifest")
@@ -197,7 +201,7 @@ fn cache_invalidates_when_strato_version_changes() {
         .write_manifest(&manifest)
         .expect("write old manifest");
 
-    analyze(&root, Some(true), false);
+    analyze(&root, true);
     let refreshed = storage(&root)
         .read_manifest()
         .expect("read manifest")
@@ -207,28 +211,7 @@ fn cache_invalidates_when_strato_version_changes() {
 }
 
 #[test]
-fn clear_cache_invalidates_only_owned_files() {
-    let (_temp, root) = project();
-    analyze(&root, Some(true), true);
-    let stale = root.join(".strato_cache").join("stale.txt");
-    write(&stale, "stale");
-
-    let key = syntax_key(&root, "main.py");
-    storage(&root).clear().unwrap();
-    assert!(storage(&root).read_manifest().unwrap().is_none());
-    assert!(storage(&root).read(&key).unwrap().is_none());
-    analyze(&root, Some(true), true);
-    assert_eq!(fs::read_to_string(stale).unwrap(), "stale");
-    assert!(
-        storage(&root)
-            .read_manifest()
-            .expect("read manifest")
-            .is_some()
-    );
-}
-
-#[test]
-fn clear_does_not_remove_files_in_a_configured_sibling_directory() {
+fn enabling_cache_preserves_files_in_a_configured_sibling_directory() {
     let (_temp, root) = project();
     let other = root.join("files");
     write(&other.join("manifest.bin"), "not a cache");
@@ -236,11 +219,11 @@ fn clear_does_not_remove_files_in_a_configured_sibling_directory() {
     let project = root.join("project");
     write(
         &project.join("pyproject.toml"),
-        "[tool.strato]\ncache_dir='../files'\n",
+        "[tool.strato]\ncache_enabled=true\ncache_dir='../files'\n",
     );
     write(&project.join("main.py"), "pass");
-    analyze(&project, Some(false), true);
-    analyze(&project, Some(true), true);
+    analyze(&project, false);
+    analyze(&project, true);
     assert_eq!(
         fs::read_to_string(other.join("strato-v2/manifest.bin")).unwrap(),
         "also not a cache"
@@ -262,10 +245,10 @@ fn warm_cache_preserves_identical_files_with_colliding_flattened_paths() {
     for name in ["a/b.py", "a_b.py"] {
         write(&root.join(name), "import time\ndef slow(): time.sleep(1)\n");
     }
-    let cold = analyze(&root, Some(true), true);
+    let cold = analyze(&root, true);
     assert_eq!(cold["diagnostics"].as_array().unwrap().len(), 1);
-    assert_eq!(analyze(&root, Some(true), false), cold);
-    assert_eq!(analyze(&root, Some(false), false), cold);
+    assert_eq!(analyze(&root, true), cold);
+    assert_eq!(analyze(&root, false), cold);
 
     // Even a matching content hash cannot authorize a different source path.
     let wrong = storage(&root)
@@ -275,13 +258,13 @@ fn warm_cache_preserves_identical_files_with_colliding_flattened_paths() {
     storage(&root)
         .write(&syntax_key(&root, "b.py"), &wrong)
         .unwrap();
-    assert_eq!(analyze(&root, Some(true), false), cold);
+    assert_eq!(analyze(&root, true), cold);
 }
 
 #[test]
 fn corrupt_cache_is_a_miss_and_is_repaired() {
     let (_temp, root) = project();
-    let cold = analyze(&root, Some(true), true);
+    let cold = analyze(&root, true);
     let namespace = root.join(".strato_cache/strato-v2");
     for entry in fs::read_dir(namespace).unwrap() {
         let path = entry.unwrap().path();
@@ -289,7 +272,7 @@ fn corrupt_cache_is_a_miss_and_is_repaired() {
             continue;
         }
         fs::write(&path, b"corrupt").unwrap();
-        assert_eq!(analyze(&root, Some(true), false), cold);
+        assert_eq!(analyze(&root, true), cold);
         assert_ne!(fs::read(&path).unwrap(), b"corrupt");
     }
 }
@@ -303,7 +286,7 @@ fn symlinked_cache_namespace_is_rejected() {
     fs::create_dir(root.join(".strato_cache")).unwrap();
     std::os::unix::fs::symlink(&target, root.join(".strato_cache/strato-v2")).unwrap();
     let storage = storage(&root);
-    assert!(storage.clear().is_err());
+    assert!(storage.read_manifest().is_err());
     assert!(
         storage
             .write_manifest(&strato_cache::CacheManifest::new(1))
@@ -319,7 +302,7 @@ fn sibling_stubs_use_their_canonical_hash_across_edits_and_renames() {
     let stub = root.join("types/client.pyi");
     write(
         &app.join("pyproject.toml"),
-        "[tool.strato]\nsrc_roots=['src']\nstub_paths=['../types']\n",
+        "[tool.strato]\ncache_enabled=true\nsrc_roots=['src']\nstub_paths=['../types']\n",
     );
     write(
         &app.join("src/main.py"),
@@ -330,18 +313,18 @@ fn sibling_stubs_use_their_canonical_hash_across_edits_and_renames() {
     let slow = "from strato import blocking\n@blocking\ndef fetch() -> None: ...\n";
     for (source, count) in [(safe, 0), (slow, 1), (safe, 0), (slow, 1)] {
         write(&stub, source);
-        let edited = analyze(&app, Some(true), false);
+        let edited = analyze(&app, true);
         assert_eq!(edited["diagnostics"].as_array().unwrap().len(), count);
-        assert_eq!(edited, analyze(&app, Some(true), false));
-        assert_eq!(edited, analyze(&app, Some(false), false));
+        assert_eq!(edited, analyze(&app, true));
+        assert_eq!(edited, analyze(&app, false));
         let manifest = storage(&app).read_manifest().unwrap().unwrap();
         let key = syntax_key(&app, "client.pyi");
         assert_eq!(key.key, stub.canonicalize_utf8().unwrap().as_str());
         assert_eq!(manifest.entries[&key], sha256_hex(source.as_bytes()));
     }
     fs::rename(stub, root.join("types/other.pyi")).unwrap();
-    let renamed = analyze(&app, Some(true), false);
-    assert_eq!(renamed, analyze(&app, Some(false), false));
+    let renamed = analyze(&app, true);
+    assert_eq!(renamed, analyze(&app, false));
     assert_eq!(renamed["diagnostics"], serde_json::json!([]));
 }
 
@@ -363,10 +346,7 @@ fn discovery_snapshot_drives_parser_and_semantics_even_if_file_changes() {
             .any(|call| call.expression == "time.sleep(1)")
     );
     // The next run sees the subsequent edit and cannot reuse old syntax.
-    assert_eq!(
-        analyze(&root, Some(true), false)["diagnostics"],
-        serde_json::json!([])
-    );
+    assert_eq!(analyze(&root, true)["diagnostics"], serde_json::json!([]));
 }
 
 #[test]
@@ -402,7 +382,7 @@ fn parallel_file_queries_preserve_paths_and_warning_order() {
             &format!("import missing_{index}\nfrom main import run\nasync def f(): run()\n"),
         );
     }
-    let report = analyze(&root, Some(true), false);
+    let report = analyze(&root, true);
     assert_eq!(report["diagnostics"].as_array().unwrap().len(), 36);
     assert_eq!(report["warnings"].as_array().unwrap().len(), 36);
     let cache = storage(&root);
@@ -411,6 +391,6 @@ fn parallel_file_queries_preserve_paths_and_warning_order() {
     for key in manifest.entries.keys() {
         assert!(cache.read(key).unwrap().is_some(), "missing {key:?}");
     }
-    assert_eq!(report, analyze(&root, Some(true), false));
-    assert_eq!(report, analyze(&root, Some(false), false));
+    assert_eq!(report, analyze(&root, true));
+    assert_eq!(report, analyze(&root, false));
 }

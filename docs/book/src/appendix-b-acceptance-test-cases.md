@@ -41,7 +41,7 @@ A38 and A39 cover the earlier A27 and A28 scenarios. To compare each with its co
 - A38 adds `legacy.slow`. Its configured run reports STRATO001. Without the addition there are zero findings.
 - A39 removes `time.sleep`. Its configured run has zero findings. Without the removal there is one STRATO001.
 
-A12 uses `async-boundary`. [Overriding the strategy](./suppressions.md#how-many-findings-count) changes grouping. A35 includes the six async callers that exercise its six dunder operations. A55 preserves three direct sites and selects the shortest representative via `alpha` for the grouped indirect paths.
+[A12](./suppressions.md#how-many-findings-count) groups two callers of one helper. A35 includes the six async callers that exercise its six dunder operations. A55 preserves three direct sites and selects the shortest representative via `alpha` for the grouped indirect paths.
 
 ## Fixture index
 

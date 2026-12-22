@@ -94,10 +94,12 @@ fn same_results_in_project_and_installed_code() {
                         .any(|link| !link.is_first_party && link.function == "sdk.reader.take")
             }));
         }
-        let opts = AnalysisOptions {
-            cache_enabled: Some(true),
-            ..AnalysisOptions::defaults()
-        };
+        fs::write(
+            dir.path().join("pyproject.toml"),
+            "[tool.strato]\ncache_enabled=true\n",
+        )
+        .unwrap();
+        let opts = AnalysisOptions::defaults();
         for _ in 0..2 {
             let next = analyze_path_with_options(dir.path(), &opts).unwrap();
             assert_eq!(next.report.to_json_value(), first.report.to_json_value());

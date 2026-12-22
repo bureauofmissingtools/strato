@@ -10,7 +10,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use globset::GlobSet;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use super::{DiscoverError, StratoConfig, compile_excludes, config_error, dotted_name};
+use super::{DiscoverError, StratoConfig, compile_excludes, config_error};
 use crate::types::{AnalysisWarning, FileKind};
 
 #[derive(Default)]
@@ -27,7 +27,6 @@ impl Inventory {
         selections: &[Utf8PathBuf],
         roots: &[Utf8PathBuf],
         graph_root: Option<&Utf8Path>,
-        modules: Option<&[String]>,
     ) -> Result<Self, DiscoverError> {
         // A nested project can inherit repository rules even when its
         // configuration and source roots live below the repository root.
@@ -71,9 +70,6 @@ impl Inventory {
         };
         for path in starts {
             scan.walk(path, true)?;
-        }
-        if let Some(modules) = modules {
-            scan.inventory.filter_modules(modules, roots)?;
         }
         for path in &config.stub_paths {
             scan.walk(path, false)?;
@@ -123,39 +119,6 @@ impl Inventory {
             });
         }
         Ok(inventory)
-    }
-
-    fn filter_modules(
-        &mut self,
-        modules: &[String],
-        roots: &[Utf8PathBuf],
-    ) -> Result<(), DiscoverError> {
-        if modules.is_empty() || modules.iter().any(|module| !dotted_name(module)) {
-            return config_error("Expected a comma-separated list of first-party module names");
-        }
-        self.files.retain(|path, _| {
-            let keep = roots.iter().any(|root| {
-                let Ok(relative) = path.strip_prefix(root) else {
-                    return false;
-                };
-                let dotted = relative
-                    .with_extension("")
-                    .as_str()
-                    .replace(['/', '\\'], ".");
-                modules.iter().any(|module| {
-                    dotted == *module
-                        || dotted
-                            .strip_prefix(module)
-                            .is_some_and(|tail| tail.starts_with('.'))
-                })
-            });
-            if !keep {
-                self.skipped
-                    .insert(path.clone(), "filtered by --first-party".into());
-            }
-            keep
-        });
-        Ok(())
     }
 }
 

@@ -117,18 +117,20 @@ fail_on_coverage_loss = true
 
 Start with `strato check . --severity warning -v` to review findings without failing on them under the default policy. Check [coverage](./known-limitations-scope-boundaries.md) before enabling a gate.
 
-- `--fail-on warning` counts advisory blocking findings toward the budget.
-- `--fail-on-warning` rejects analysis warnings, including unresolved imports.
-- `--fail-on-unresolved` rejects unknown call targets.
-- `--strict` combines the two coverage checks. Finding severity and budget still apply separately.
-- `--max-findings N` allows N qualifying findings after waivers and baseline filtering, before grouping.
+Use `--strict` to reject analysis warnings and unresolved calls. To set individual checks or a finding budget for the project, use the [policy settings](./appendix-d-configuration-schema.md#core-settings) in `pyproject.toml`. For example, this configuration counts warning-level findings and rejects analysis warnings.
+
+```toml
+[tool.strato]
+fail_on = "warning"
+fail_on_warning = true
+```
 
 ## Compare a reviewed baseline
 
 [Create and review a baseline once](./suppressions.md#review-existing-debt-once). Commit it. In the build, use it read-only.
 
 ```bash
-strato check . --baseline .strato-baseline.json --fail-on-warning --output json > report.json
+strato check . --baseline .strato-baseline.json --output json > report.json
 ```
 
 Preserve the command's status. A failed policy can still produce a usable report. Handle [missing output](./appendix-c-output-format-specifications.md#when-is-there-a-report) before parsing. To use the same policy in a hook or Action, set `baseline` and `fail_on_warning` under `[tool.strato]`.

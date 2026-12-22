@@ -21,11 +21,7 @@ Run `strato check .`. Expect exit 1.
 {{#include ../examples/profile.txt}}
 ```
 
-The primary location points at the synchronous read. Follow the chain back to `handler` to find where to move work off the event loop. To start there instead, run `strato check . --intervention-strategy async-boundary`.
-
-```text
-{{#include ../examples/boundary.txt}}
-```
+The primary location points at the synchronous read. Follow the chain back to `handler` to find where to move work off the event loop.
 
 ## Pass the function to the worker
 

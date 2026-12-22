@@ -1,3 +1,3 @@
 docs/book/theme/mermaid.min.js -diff linguist-vendored
-# The CLI embeds these profiles verbatim in the cross-platform release catalog.
+# Keep embedded library rules identical across wheel builds.
 crates/strato_core/library-overrides/*.toml text eol=lf

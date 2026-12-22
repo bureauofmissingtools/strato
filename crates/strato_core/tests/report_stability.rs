@@ -4,16 +4,14 @@ use std::{collections::BTreeSet, fs};
 use strato_core::{
     AnalysisOptions, analyze_path_with_options,
     reporter::{Diagnostic, ErrorCode},
-    types::InterventionStrategy,
 };
 
-fn diagnostics(source: &str, group: bool, strategy: InterventionStrategy) -> Vec<Diagnostic> {
+fn diagnostics(source: &str, group: bool) -> Vec<Diagnostic> {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("pyproject.toml"), "[tool.strato]\n").unwrap();
     fs::write(root.path().join("main.py"), source).unwrap();
     let mut options = AnalysisOptions::defaults();
     options.group_by_site = group;
-    options.intervention_strategy = Some(strategy);
     let result = analyze_path_with_options(root.path(), &options).unwrap();
     assert!(
         result.report.warnings.is_empty(),
@@ -27,40 +25,30 @@ fn diagnostics(source: &str, group: bool, strategy: InterventionStrategy) -> Vec
 fn repeated_interventions_are_distinct_and_stable_across_checkouts() {
     let source =
         "import time\ndef load(): time.sleep(5)\nasync def run():\n    load()\n    load()\n";
-    let first = diagnostics(source, false, InterventionStrategy::AsyncBoundary);
+    let first = diagnostics(source, false);
     assert_eq!(first.len(), 2);
     assert_eq!(first[0].intervention_location.line, 4);
     assert_eq!(first[1].intervention_location.line, 5);
     assert_ne!(first[0].fingerprint, first[1].fingerprint);
     assert_eq!(first[0].terminal_fingerprint, first[1].terminal_fingerprint);
     assert_eq!(first[0].terminal_location.line, 2);
-    let shifted = diagnostics(
-        &format!("# generated header\n{source}    load()\n"),
-        false,
-        InterventionStrategy::FirstPartyDeepest,
-    );
+    let shifted = diagnostics(&format!("# generated header\n{source}    load()\n"), false);
     assert_eq!(shifted.len(), 3);
     for (before, after) in first.iter().zip(&shifted) {
         assert_eq!(before.fingerprint, after.fingerprint);
         assert_eq!(before.terminal_fingerprint, after.terminal_fingerprint);
     }
-    let grouped = diagnostics(source, true, InterventionStrategy::FirstPartyDeepest);
+    let grouped = diagnostics(source, true);
     assert_eq!(grouped.len(), 1);
     assert_eq!(grouped[0].additional_paths.unwrap().get(), 1);
-    let boundary = diagnostics(source, true, InterventionStrategy::AsyncBoundary);
-    assert_eq!(boundary, first);
+    assert_eq!(grouped[0].primary_location.line, 2);
 }
 
 #[test]
 fn direct_code_and_fingerprint_do_not_depend_on_an_outer_async_caller() {
     let source = "import time\nasync def run(): time.sleep(3)\n";
-    let strategy = InterventionStrategy::FirstPartyDeepest;
-    let before = diagnostics(source, false, strategy);
-    let after = diagnostics(
-        &format!("{source}async def outer(): await run()\n"),
-        false,
-        strategy,
-    );
+    let before = diagnostics(source, false);
+    let after = diagnostics(&format!("{source}async def outer(): await run()\n"), false);
     assert_eq!(before.len(), 1);
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].code, ErrorCode::Strato001);
@@ -90,7 +78,7 @@ async def test():
     guarded(enabled=False)
     guarded(True)
 ";
-    let hits = diagnostics(source, false, InterventionStrategy::AsyncBoundary);
+    let hits = diagnostics(source, false);
     let lines = hits
         .iter()
         .map(|hit| hit.intervention_location.line)
@@ -107,7 +95,7 @@ async def test():
 fn multiline_and_non_ascii_ranges_have_exclusive_unicode_end_columns() {
     let source =
         "import time\nasync def handler():\n    数 = time.sleep(\n        1)\n    print(数)\n";
-    let hits = diagnostics(source, false, InterventionStrategy::FirstPartyDeepest);
+    let hits = diagnostics(source, false);
     assert_eq!(hits.len(), 1);
     let site = &hits[0].primary_location;
     assert_eq!((site.line, site.column), (3, 9));
@@ -133,7 +121,7 @@ async def send():
     Request(content=True)
     Request(content=True, stream=object())
 ";
-    let hits = diagnostics(source, false, InterventionStrategy::AsyncBoundary);
+    let hits = diagnostics(source, false);
     let lines = hits
         .iter()
         .map(|hit| (hit.intervention_location.line, hit.terminal_location.line))
@@ -152,9 +140,8 @@ async def route():
 async def other():
     (lambda: time.sleep(1))()
 ";
-    let strategy = InterventionStrategy::FirstPartyDeepest;
-    let before = diagnostics(source, false, strategy);
-    let after = diagnostics(&format!("# leading comment\n{source}"), false, strategy);
+    let before = diagnostics(source, false);
+    let after = diagnostics(&format!("# leading comment\n{source}"), false);
     assert_eq!(before.len(), 3);
     assert_eq!(after.len(), 3);
     assert_ne!(
@@ -286,9 +273,8 @@ async def handler():
     await wait(time.sleep)
     await wait(time.sleep)
 ";
-    let strategy = InterventionStrategy::AsyncBoundary;
-    let expanded = diagnostics(source, false, strategy);
-    let grouped = diagnostics(source, true, strategy);
+    let expanded = diagnostics(source, false);
+    let grouped = diagnostics(source, true);
     assert_eq!(expanded.len(), 2);
     assert_eq!(expanded[0].intervention_location.line, 6);
     assert_eq!(expanded[1].intervention_location.line, 8);
@@ -296,5 +282,6 @@ async def handler():
     let sync = source
         .replace("async def start", "def start")
         .replace("await start", "start");
-    assert_eq!(diagnostics(&sync, true, strategy).len(), 3);
+    assert_eq!(diagnostics(&sync, false).len(), 3);
+    assert_eq!(diagnostics(&sync, true).len(), 2);
 }

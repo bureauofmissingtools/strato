@@ -57,15 +57,6 @@ fn caller_and_helper_file_args_include_the_call_graph_without_unrelated_diagnost
             result.report.warnings
         );
     }
-    let manifest = discover_project(
-        project.join("src/pkg/routes.py"),
-        &AnalysisOptions {
-            selected_only: true,
-            ..options
-        },
-    )
-    .unwrap();
-    assert_eq!(manifest.files.len(), 1);
 }
 
 #[test]
@@ -86,20 +77,11 @@ fn gitignore_applies_to_ancestors_and_nested_overrides_without_hiding_skipped_in
     assert!(report.files[0].path.ends_with("old_keep.py"));
     assert_eq!(report.skipped.len(), 2);
     assert_eq!(report.warnings, []);
-    for selected_only in [true, false] {
-        let explicit = discover_paths(
-            &[&ignored, &kept],
-            &AnalysisOptions {
-                selected_only,
-                ..AnalysisOptions::defaults()
-            },
-        )
-        .unwrap();
-        assert_eq!(explicit.files.len(), 1);
-        assert!(
-            matches!(explicit.warnings.as_slice(),[AnalysisWarning::SkippedInput{path,reason}] if path.ends_with("skip.py") && reason.contains(".gitignore"))
-        );
-    }
+    let explicit = discover_paths(&[&ignored, &kept], &AnalysisOptions::defaults()).unwrap();
+    assert_eq!(explicit.files.len(), 1);
+    assert!(
+        matches!(explicit.warnings.as_slice(),[AnalysisWarning::SkippedInput{path,reason}] if path.ends_with("skip.py") && reason.contains(".gitignore"))
+    );
     let unfiltered = discover_project(
         root,
         &AnalysisOptions {

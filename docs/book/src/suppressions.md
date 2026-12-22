@@ -6,7 +6,7 @@ Fix the underlying call whenever possible. For a reviewed exception, choose the 
 
 Use `# noqa: STRATO001` or `# strato: ignore[STRATO002] expires=2027-03-31 -- APP-42` on the **same line** as the intervention or terminal call. Replace the code and date with your own. Expiry is optional and inclusive through that date in UTC. Bare `# noqa` does nothing. Expired or malformed Strato directives can produce warnings and leave the finding active.
 
-For [the A16 property example](./error-reporting-diagnostics.md#intervention-point-strategy), these are the results of placing `# noqa: STRATO003` on one line at a time.
+For [the A16 property example](./error-reporting-diagnostics.md#where-strato-points), these are the results of placing `# noqa: STRATO003` on one line at a time.
 
 | JSON field | Line | Result |
 |---|---:|---|
@@ -14,21 +14,21 @@ For [the A16 property example](./error-reporting-diagnostics.md#intervention-poi
 | `intervention_location` | 16 | Async caller waived. |
 | `terminal_location` | 9 | HTTP call waived for every matching caller. |
 
-The display strategy does not change the two eligible locations. Check `coverage.waived` and rerun with `--all-paths` to make sure you suppressed the intended calls.
+Check `coverage.waived` and rerun with `--all-paths` to make sure you suppressed the intended calls.
 
 ## How many findings count?
 
-A12 has two callers sharing a terminal. From the repository root, run this command to override the fixture's `async-boundary` setting.
+A12 has two callers sharing a terminal. From the repository root, run this command.
 
 ```bash
-strato check tests/fixtures/a12_multiple_callers --intervention-strategy first-party-deepest --max-findings 1
+strato check tests/fixtures/a12_multiple_callers
 ```
 
 ```text
 {{#include ../examples/grouped.txt}}
 ```
 
-**Exit 1.** The report has one diagnostic group, `additional_paths: 1`, `coverage.findings: 2` and two distinct fingerprints when expanded. A baseline would record two entries. With the fixture's own strategy, the two primary locations differ, so it displays two diagnostics.
+**Exit 1.** The report has one diagnostic group, `additional_paths: 1`, `coverage.findings: 2` and two distinct fingerprints when expanded. A baseline would record two entries.
 
 ## Review existing debt once
 
@@ -43,7 +43,7 @@ if [ "$status" -gt 1 ]; then exit "$status"; fi
 Read `findings.json`. Review coverage, policy failures and individual paths. Resolve unexpected gaps before accepting debt. After review, run this separately on the same revision.
 
 ```bash
-strato check . --write-baseline .strato-baseline.json --fail-on-warning
+strato check . --write-baseline .strato-baseline.json --strict
 ```
 
 Writing bypasses the finding budget and any configured baseline comparison. Inline waivers still apply. A failed coverage policy prevents publication. Strato writes atomically and refuses to replace unrelated files. A refresh can replace a valid baseline, so review its diff before committing it. Use [read-only comparison in CI](./ci.md).

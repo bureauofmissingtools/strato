@@ -3,7 +3,7 @@
 pub(crate) mod installed;
 
 use crate::{
-    AnalysisOptions, STRATO_VERSION,
+    AnalysisOptions,
     discovery::{DiscoverError, dotted_name},
     types::{AnalysisWarning, BlockingCategory, BlockingDatabase, BlockingEntry, FileManifest},
 };
@@ -55,7 +55,7 @@ static REVISION: LazyLock<String> = LazyLock::new(|| {
     strato_cache::sha256_hex(content.as_bytes())[..16].to_owned()
 });
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Library {
     module: String,
@@ -65,7 +65,7 @@ struct Library {
     release: Vec<Release>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Release {
     versions: Vec<Version>,
@@ -74,8 +74,6 @@ struct Release {
     #[serde(default)]
     platforms: Vec<String>,
     evidence: String,
-    #[serde(default)]
-    profiles: BTreeMap<String, String>,
     rules: Rules,
 }
 
@@ -86,17 +84,16 @@ impl Release {
     }
 }
 
-#[derive(Deserialize, Serialize, Default)]
+#[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Rules {
-    #[serde(skip_serializing_if = "Option::is_none")]
     self_returning_context_managers: Option<Vec<String>>,
     blocking: Vec<Family>,
     aliases: BTreeMap<String, String>,
     remove: Vec<String>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Family {
     owner: String,
@@ -174,13 +171,6 @@ fn overlaps<T: Eq>(a: &[T], b: &[T]) -> bool {
     a.is_empty() || b.is_empty() || a.iter().any(|v| b.contains(v))
 }
 
-fn only<'a>(table: &'a toml::Table, key: &str) -> Result<&'a toml::Value, &'static str> {
-    table
-        .get(key)
-        .filter(|_| table.len() == 1)
-        .ok_or("expected only tool.strato.property-dispatch")
-}
-
 impl Library {
     fn validate(&self) -> Result<(), &'static str> {
         if self.module.contains('.') || !dotted_name(&self.module) {
@@ -209,31 +199,6 @@ impl Library {
                 return Err("overlapping release selectors");
             }
             r.rules.validate(&self.module, &names)?;
-            for (name, snippet) in &r.profiles {
-                if name.is_empty() || name != &normalize(name) || !snippet.starts_with("# ") {
-                    return Err("a named profile needs a comment explaining its preconditions");
-                }
-                let config: toml::Table =
-                    toml::from_str(snippet).map_err(|_| "invalid profile TOML")?;
-                let rules = only(&config, "tool")?
-                    .as_table()
-                    .ok_or("invalid tool table")?;
-                let rules = only(rules, "strato")?
-                    .as_table()
-                    .ok_or("invalid strato table")?;
-                let rules = only(rules, "property-dispatch")?;
-                let dispatch = crate::discovery::parse_dispatch(rules)
-                    .map_err(|_| "invalid property dispatch profile")?;
-                if dispatch.is_empty()
-                    || dispatch.iter().any(|d| {
-                        [&d.caller, &d.declared, &d.implementation]
-                            .iter()
-                            .any(|n| n.split('.').next() != Some(&self.module))
-                    })
-                {
-                    return Err("empty or out-of-module profile");
-                }
-            }
         }
         Ok(())
     }
@@ -266,44 +231,6 @@ pub(crate) fn known_entry(name: &str) -> bool {
         .any(|r| r.rules.entries().any(|e| e.name == name))
 }
 
-/// Return the reviewable catalog, or check a particular version with the
-/// same selectors as an analysis. No Python environment or network required.
-pub fn inspect(
-    name: Option<&str>,
-    version: Option<&str>,
-    python: &str,
-) -> Result<serde_json::Value, DiscoverError> {
-    use serde_json::json;
-    crate::validate_python_version(python)?;
-    let mut output = json!({"strato":STRATO_VERSION, "revision":*REVISION});
-    let Some(name) = name else {
-        output["libraries"] = json!(*CATALOG);
-        return Ok(output);
-    };
-    let name = normalize(name);
-    let library = CATALOG
-        .get(name.as_str())
-        .ok_or_else(|| DiscoverError::Config {
-            message: format!("Unknown distribution '{name}'"),
-        })?;
-    output["distribution"] = json!(name);
-    if let Some(raw) = version {
-        let version = raw.parse::<Version>().map_err(|_| DiscoverError::Config {
-            message: format!("Invalid distribution version '{raw}'"),
-        })?;
-        let matched = library.find(&version, python, platform());
-        output["version"] = json!(version);
-        output["python"] = json!(python);
-        output["platform"] = json!(platform());
-        output["supported"] = json!(matched.is_some());
-        output["release"] = json!(matched);
-        output["base"] = json!(library.base);
-    } else {
-        output["library"] = json!(library);
-    }
-    Ok(output)
-}
-
 /// Runtime platform used by catalog selectors.
 #[must_use]
 pub fn platform() -> &'static str {
@@ -318,7 +245,7 @@ pub fn platform() -> &'static str {
 /// Libraries with only base rules need no installed metadata.
 #[derive(Serialize)]
 pub struct CatalogSummary {
-    /// Identifier shared with the overrides command.
+    /// Revision of the embedded library rules.
     pub revision: &'static str,
     /// Distributions that have no release-specific rules.
     pub base_only: BTreeSet<&'static str>,
@@ -379,7 +306,7 @@ pub enum Status {
 
 fn unsupported(name: &str, version: &Version, python: &str) -> String {
     format!(
-        "No reviewed overrides for {name} {version} on Python {python} ({}). Check 'uvx strato@latest overrides {name} {version} --python-version {python}'. If supported is true, run 'python -m pip install --upgrade strato' or use 'uvx strato@latest check .'.",
+        "No reviewed overrides for {name} {version} on Python {python} ({}). Run strato check --explain-coverage to review supported versions.",
         platform()
     )
 }

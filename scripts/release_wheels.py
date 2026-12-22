@@ -2,7 +2,6 @@
 
 import argparse
 import hashlib
-import json
 import shutil
 import tomllib
 from pathlib import Path
@@ -19,22 +18,23 @@ def collect(artifacts: Path, output: Path, url: str) -> None:
     workspace = tomllib.loads(manifest.read_text(encoding="utf-8"))["workspace"]
     version = workspace["package"]["version"]
     wheels = []
-    catalogs = set()
+    revisions = set()
     for runner, platform in PLATFORMS.items():
         directory = artifacts / f"wheels-{runner}"
         wheel = directory / f"strato-{version}-py3-none-{platform}.whl"
         if list(directory.glob("*.whl")) != [wheel]:
             raise ValueError(f"Expected only {wheel.name} in {directory}")
         wheels.append(wheel)
-        catalog = (directory / "overrides.json").read_bytes()
-        if json.loads(catalog)["strato"] != version:
-            raise ValueError(f"Wrong Strato version in {directory}/overrides.json")
-        catalogs.add(catalog)
-    if len(catalogs) != 1:
-        raise ValueError("Platform wheels have different library override catalogs")
+        revision = (
+            (directory / "catalog-revision.txt").read_text(encoding="utf-8").strip()
+        )
+        if len(revision) != 16 or not all(c in "0123456789abcdef" for c in revision):
+            raise ValueError(f"Invalid catalog revision in {directory}")
+        revisions.add(revision)
+    if len(revisions) != 1:
+        raise ValueError("Platform wheels have different library rule catalogs")
 
     output.mkdir()
-    (output / "overrides.json").write_bytes(catalogs.pop())
     links = ["<!doctype html>", "<title>Strato wheels</title>"]
     for source in wheels:
         wheel = output / source.name

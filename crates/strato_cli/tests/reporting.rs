@@ -145,6 +145,90 @@ fn verbose_reports_skipped_calls_without_polluting_json() {
 }
 
 #[test]
+fn quiet_keeps_the_ranked_shortlist_until_explicitly_expanded() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("main.py"),
+        "import time
+def noisy(): time.sleep(1); time.sleep(2); time.sleep(3)
+def shared(): time.sleep(1)
+def extra(): time.sleep(1)
+async def busy(): noisy(); extra()
+async def a(): shared()
+async def b(): shared()
+",
+    )
+    .unwrap();
+    let check = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_strato"))
+            .current_dir(root.path())
+            .arg("check")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(output.stderr, [] as [u8; 0]);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let normal = check(&[]);
+    let quiet = check(&["-q", "-vv"]);
+    let headers = |text: &str| {
+        text.lines()
+            .filter(|line| line.contains("error STRATO"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(headers(&quiet), headers(&normal));
+    assert!(quiet.lines().count() < normal.lines().count(), "{quiet}");
+    assert!(quiet.contains("shared -> time.sleep"), "{quiet}");
+    assert!(quiet.contains("--details"), "{quiet}");
+    assert!(!quiet.contains("priority:"), "{quiet}");
+    assert_eq!(
+        check(&["-q", "--details"]).matches("error STRATO").count(),
+        5
+    );
+    assert_eq!(
+        check(&["-q", "--all-paths"])
+            .matches("error STRATO")
+            .count(),
+        6
+    );
+    for format in ["json", "sarif"] {
+        assert_eq!(
+            check(&["--output", format]),
+            check(&["--output", format, "-q"])
+        );
+    }
+}
+
+#[test]
+fn quiet_preserves_analysis_failures_and_limits_warnings() {
+    let root = tempfile::tempdir().unwrap();
+    let check = |args: &[&str], expected| {
+        let output = Command::new(env!("CARGO_BIN_EXE_strato"))
+            .current_dir(root.path())
+            .args(["check", "--quiet", "--strict"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    fs::write(root.path().join("main.py"), "pass\n").unwrap();
+    assert_eq!(check(&[], 0), "");
+    fs::write(
+        root.path().join("main.py"),
+        "import missing_a\nimport missing_b\nimport missing_c\nimport missing_d\n",
+    )
+    .unwrap();
+    let quiet = check(&[], 1);
+    assert!(quiet.contains("Analysis failed:"), "{quiet}");
+    assert_eq!(quiet.matches("warning: ").count(), 3, "{quiet}");
+    assert!(quiet.contains("1 more warning"), "{quiet}");
+    assert_eq!(check(&["--details"], 1).matches("warning: ").count(), 4);
+}
+
+#[test]
 fn sibling_stub_origins_are_portable_and_respect_aliases() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("app");
