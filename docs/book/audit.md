@@ -22,11 +22,16 @@ Treat rankings and confidence as leads. Verify arguments, branches, worker dispa
 
 ## Reply in chat
 
-Write for a maintainer who knows this project but is new to Strato. Aim for under 250 words. Lead with the best next action, what could stall and why it matters. If no change is justified, say so.
+Write for a maintainer who knows this project but is new to Strato. Aim for under 300 words, excluding tables and graphs.
 
-Group by shared fix. Rank up to three actions by evidence of recurring impact, effort and risk. Keep benchmark-only advice separate.
+1. **Verdict.** Lead with one or two sentences identifying the best next action and what could stall, or explain why no change is justified.
 
-- Name the workflow and trigger. Link the change point and blocking call using project-relative file and line labels. Show a short chain only when it clarifies an indirect call. Label manually traced callers, related source-review findings and assumptions.
-- Suggest the smallest safe change, one important constraint and a concrete check. Verify thread safety before suggesting offloading. If impact is uncertain, recommend what to measure first.
+2. **Strato findings.** Group reported paths by recognizable workflow and blocking operation in a compact table. Show path counts by origin (application, benchmarks, tests and examples as applicable), distinct blocking locations and totals. Classify each path by the first frame of `chain`. Prioritize application findings and large groups. Combine the rest into “Other”.
 
-End with one scope line. Explain useful counts in plain language, separating application paths from tests and benchmarks. Flag material gaps and [clean scan limits](https://missingtools.dev/strato/known-limitations-scope-boundaries.html). Omit raw tables, rule IDs and process details unless requested.
+   Show the most consequential application call chains as a compact text tree. Merge shared prefixes and include project-relative `file:line` references at blocking operations. Omit the tree when it adds no information.
+
+   Briefly explain the counts and flag material coverage gaps. For a clean scan, summarize [what zero findings means](https://missingtools.dev/strato/known-limitations-scope-boundaries.html) instead of showing an empty table.
+
+3. **Recommendations.** Rank up to three fixes by likely impact, effort and risk. Link the change point. Explain the trigger, consequence, smallest safe change and how to verify it. Check thread safety before suggesting offloading. When impact is uncertain, say what to measure first. Explain why prominent findings can wait. Keep benchmark-only advice separate.
+
+Distinguish static findings from measurements and engineering judgment. Label manually traced callers, source-review findings and assumptions. Omit rule IDs and process details unless useful to the reader.
