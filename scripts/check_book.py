@@ -70,6 +70,7 @@ def check_navigation(page, origin, width):
     assert prompt.locator("a").get_attribute("href") == audit
     line = prompt.locator("code").inner_text().strip()
     assert len(line.splitlines()) == 1 and audit in line and "read-only" in line
+    assert "this project" in line
     assert prompt.locator(".clip-button").is_visible()
     assert prompt.locator("code").evaluate("e => e.scrollWidth <= e.clientWidth"), width
     page.keyboard.press("Control+k")

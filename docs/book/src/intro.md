@@ -12,7 +12,7 @@ Strato is a static analyzer that finds blocking calls in async Python. It traces
 
 **Ask your coding agent**
 
-<pre><code class="language-text nohighlight">Run a read-only audit of blocking calls in this repo. Report the most actionable performance fixes first. Follow <a href="https://missingtools.dev/strato/audit.md">https://missingtools.dev/strato/<wbr>audit.md</a></code></pre>
+<pre><code class="language-text nohighlight">Run a read-only audit of blocking calls in this project. Report the most actionable performance fixes first. Follow <a href="https://missingtools.dev/strato/audit.md">https://missingtools.dev/strato/<wbr>audit.md</a></code></pre>
 
 **Or run it yourself.** [Install uv](https://docs.astral.sh/uv/getting-started/installation/) and run this from your Python project root.
 
