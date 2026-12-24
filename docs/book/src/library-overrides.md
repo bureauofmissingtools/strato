@@ -25,6 +25,24 @@ Scans never contact an update server. After upgrading Strato, rerun the same che
 
 If coverage is still missing, [request a review](./appendix-e-repository-structure-implementation-plan.md#report-a-problem) with the installed version and a small example. For multiple versions, select the intended environment first.
 
+## Review an upgrade
+
+Run the first command in the environment with the old pins. Install the upgraded dependencies in the environment you want to compare, then run the second command against the same source. Use the same Strato binary and Python target. Run the [review script](https://github.com/bureauofmissingtools/strato/blob/main/scripts/review_overrides.py) from a Strato checkout with the paths to both saved reports.
+
+```bash
+strato check . --explain-coverage --output json > before.json
+strato check . --explain-coverage --output json > after.json
+python scripts/review_overrides.py before.json after.json
+```
+
+The script lists changed or missing selections and any currently unmatched versions in distribution order. It exits 0 even if review is needed, and 2 for an unreadable report. Only installed distributions with versioned rules are visible. For example, a simulated upgrade to an unreviewed release produces this row.
+
+```text
+aiohttp  3.14.5 (matched) -> 3.14.6 (unsupported)
+```
+
+Before changing the selector, check the new release's `aiohttp/cookiejar.py` and the public `CookieJar` export. In 3.14.5, `save` calls `open` on line 242 and `load` uses `Path.open` on lines 267 and 275. Record the new source locations, confirm the calls still run synchronously, and test an offloaded call as a control. The script leaves selectors and project dispatch settings unchanged.
+
 ## Conditional behavior
 
 An installed version alone cannot tell Strato which subclass a registry selects at runtime. If you can verify that mapping, configure a [property dispatch rule](./appendix-d-configuration-schema.md#runtime-property-dispatch). Recheck the mapping after an upgrade.

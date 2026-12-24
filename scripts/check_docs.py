@@ -233,6 +233,64 @@ def check_runtime(binary, root):
     assert not measure(0)
 
 
+def check_override_review(binary, root):
+    project = root / "upgrade"
+    project.mkdir()
+    (project / "pyproject.toml").write_text("[tool.strato]\n")
+    (project / "app.py").write_text(
+        "import asyncio\nfrom aiohttp import CookieJar\n"
+        "async def save(jar: CookieJar): jar.save('file')\n"
+        "async def worker(jar: CookieJar): await asyncio.to_thread(jar.save, 'file')\n"
+    )
+    reports = []
+    for version, status in [("3.14.5", 1), ("3.14.6", 0)]:
+        site = project / version
+        metadata = site / f"aiohttp-{version}.dist-info"
+        metadata.mkdir(parents=True)
+        (metadata / "METADATA").write_text(f"Name: aiohttp\nVersion: {version}\n")
+        flags = ["--site-packages", version, "--output", "json"]
+        check = json.loads(run(binary, project, status, *flags))
+        entries = [d["chain"][0]["function"] for d in check["diagnostics"]]
+        assert entries == (["save"] if status else [])
+        if not status:
+            assert any(w["kind"] == "library_override" for w in check["warnings"])
+        path = project / f"{version}.json"
+        path.write_text(
+            run(binary, project, 0, "--explain-coverage", *flags), encoding="utf-8"
+        )
+        reports.append(path)
+
+    def compare(before, after, expected):
+        result = subprocess.run(
+            [sys.executable, ROOT / "scripts/review_overrides.py", before, after],
+            text=True,
+            capture_output=True,
+        )
+        assert result.returncode == expected, result
+        return result.stdout
+
+    (example,) = blocks("library-overrides.md", "text")
+    assert compare(*reports, 0) == example
+    assert not compare(reports[0], reports[0], 0)
+    assert not compare(reports[0], project / "pyproject.toml", 2)
+    assert "unsupported" in compare(reports[1], reports[1], 0)
+    missing = project / "absent.json"
+    missing.write_text(
+        run(
+            binary,
+            project,
+            0,
+            "--explain-coverage",
+            "--output",
+            "json",
+            "--site-packages",
+            ".",
+        ),
+        encoding="utf-8",
+    )
+    assert compare(reports[0], missing, 0) == "aiohttp  3.14.5 (matched) -> absent\n"
+
+
 def check(binary, root):
     def project(name, files):
         directory = root / name
@@ -258,6 +316,7 @@ def check(binary, root):
         "impact.txt": check_impact(binary, root),
     }
     check_runtime(binary, root)
+    check_override_review(binary, root)
     chapter = "conditional-blocking.md"
     queue, client, declared = blocks(chapter)
     settings, sidecar = blocks(chapter, "toml")
