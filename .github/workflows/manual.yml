@@ -5,7 +5,6 @@ on:
     paths:
       - docs/book/**
       - tests/fixtures/**
-      - examples/**
       - README.md
       - scripts/check_book.py
       - scripts/install-docs.sh
@@ -59,7 +58,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git fetch --depth=1 origin main
-          git diff --quiet HEAD FETCH_HEAD -- docs/book tests/fixtures examples README.md scripts/check_book.py scripts/install-docs.sh .github/workflows/manual.yml
+          git diff --quiet HEAD FETCH_HEAD -- docs/book tests/fixtures README.md scripts/check_book.py scripts/install-docs.sh .github/workflows/manual.yml
           parents=()
           if test -n "$(git ls-remote origin refs/heads/docs-static)"; then
             git fetch --depth=1 origin refs/heads/docs-static

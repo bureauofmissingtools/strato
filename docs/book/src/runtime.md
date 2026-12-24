@@ -6,10 +6,10 @@ Use `strato check` to find paths that could block. Run `strato record` to see ho
 
 ## Record one blocking call
 
-Save this as `main.py` in an empty directory or use [the runtime example](https://github.com/bureauofmissingtools/strato/tree/main/examples/runtime) in a Strato checkout. The second sleep yields to the loop so a delayed timer has a chance to fire.
+Save this as `main.py` in an empty directory or use [`docs/book/examples/runtime`](https://github.com/bureauofmissingtools/strato/tree/main/docs/book/examples/runtime) in a Strato checkout. The second sleep yields to the loop so a delayed timer has a chance to fire.
 
 ```python
-{{#include ../../../examples/runtime/main.py}}
+{{#include ../examples/runtime/main.py}}
 ```
 
 Run the two commands separately from that directory. Use `python3` if that is your interpreter's name.

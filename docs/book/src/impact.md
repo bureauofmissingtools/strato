@@ -6,10 +6,10 @@ An async entry **clears** when it loses its last reported finding. The default t
 
 ## Compare helpers
 
-Run the examples from [`examples/impact`](https://github.com/bureauofmissingtools/strato/tree/main/examples/impact) in a Strato checkout. Alternatively, save this as `main.py` in an empty directory with the default settings. The analyzer reads only the source. You do not need the HTML or counter files.
+Run the examples from [`docs/book/examples/impact`](https://github.com/bureauofmissingtools/strato/tree/main/docs/book/examples/impact) in a Strato checkout. Alternatively, save this as `main.py` in an empty directory with the default settings. The analyzer reads only the source. You do not need the HTML or counter files.
 
 ```python
-{{#include ../../../examples/impact/main.py}}
+{{#include ../examples/impact/main.py}}
 ```
 
 Run `strato check .`. Expect exit 1 and **three findings**. The first suggestion is `render_page` at `main.py:16`. Offloading it would clear one of two async entries and remove two findings. Both `preview` and `dashboard` reach the shared fragment reader. Only `dashboard` reads the counter.

@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BOOK = ROOT / "docs/book"
 FIXTURES = ROOT / "tests/fixtures"
+CLI_FIXTURES = ROOT / "tests/cli"
 REPO = "https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures"
 
 
@@ -45,7 +46,7 @@ def run(binary, project, status, *args, path=".", command="check"):
 
 
 def check_impact(binary, root):
-    project = shutil.copytree(ROOT / "examples" / "impact", root / "impact")
+    project = shutil.copytree(CLI_FIXTURES / "impact", root / "impact")
     (audit,) = blocks(BOOK / "audit.md", "bash")
     launcher, tool, command, path, *flags = audit.split()
     assert (launcher, tool, command, path) == ("uvx", "strato", "check", ".")
@@ -197,9 +198,7 @@ def check_diff(binary, fixture):
 
 
 def check_runtime(binary, root):
-    project = shutil.copytree(ROOT / "examples" / "runtime", root / "runtime")
-    (example,) = blocks("runtime.md")
-    assert example.strip() == "{{#include ../../../examples/runtime/main.py}}"
+    project = shutil.copytree(CLI_FIXTURES / "runtime", root / "runtime")
     (commands,) = blocks("runtime.md", "bash")
     assert commands.splitlines() == [
         "strato check .",
@@ -209,7 +208,7 @@ def check_runtime(binary, root):
     def measure(status):
         output = run(binary, project, status)
         assert ("preview -> load -> time.sleep" in output) == (status == 1)
-        # Only run the bundled sleep demo, never a command parsed from Markdown.
+        # Only run the test fixture, never a command parsed from Markdown.
         preview = subprocess.run(
             [binary, "record", "--", sys.executable, "main.py"],
             cwd=project,

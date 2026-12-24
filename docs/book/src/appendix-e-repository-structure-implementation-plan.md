@@ -73,7 +73,9 @@ python scripts/check_book.py
 mdbook serve docs/book
 ```
 
-Edit `docs/book/src` and register each page in `SUMMARY.md`. Use relative Markdown links and one H1 followed by H2 sections. Include fixture inputs directly. To regenerate captured output and the fixture index, use `python scripts/check_docs.py target/debug/strato --write` and inspect the diff in `docs/book/examples`. Never edit `docs/book/book` by hand.
+Edit `docs/book/src` and register each page in `SUMMARY.md`. Use relative Markdown links and one H1 followed by H2 sections. Include fixture inputs directly. Never edit `docs/book/book` by hand.
+
+The impact and runtime chapters include projects from `docs/book/examples`. The CLI checks use independent fixtures in `tests/cli`. If you change a walkthrough, run its commands in the book project to verify the results. To regenerate captured output and the fixture index, use `python scripts/check_docs.py target/debug/strato --write` and inspect the diff in `docs/book/examples`.
 
 ## Find the implementation
 
