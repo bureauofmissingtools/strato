@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-13d4e5e1.js";
+            window.path_to_searchindex_js = "searchindex-419f772f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -238,7 +238,8 @@ python -m pip install playwright==1.51.0
 python scripts/check_book.py
 mdbook serve docs/book
 </code></pre>
-<p>Edit <code>docs/book/src</code> and register each page in <code>SUMMARY.md</code>. Use relative Markdown links and one H1 followed by H2 sections. Include fixture inputs directly. To regenerate captured output and the fixture index, use <code>python scripts/check_docs.py target/debug/strato --write</code> and inspect the diff in <code>docs/book/examples</code>. Never edit <code>docs/book/book</code> by hand.</p>
+<p>Edit <code>docs/book/src</code> and register each page in <code>SUMMARY.md</code>. Use relative Markdown links and one H1 followed by H2 sections. Include fixture inputs directly. Never edit <code>docs/book/book</code> by hand.</p>
+<p>The impact and runtime chapters include projects from <code>docs/book/examples</code>. The CLI checks use independent fixtures in <code>tests/cli</code>. If you change a walkthrough, run its commands in the book project to verify the results. To regenerate captured output and the fixture index, use <code>python scripts/check_docs.py target/debug/strato --write</code> and inspect the diff in <code>docs/book/examples</code>.</p>
 <h2 id="find-the-implementation"><a class="header" href="#find-the-implementation">Find the implementation</a></h2>
 <ul>
 <li><a href="https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_cli">strato_cli</a> handles options, rendering, wheels and the <a href="./appendix-b-acceptance-test-cases.html">acceptance runner</a>.</li>

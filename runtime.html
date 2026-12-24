@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-13d4e5e1.js";
+            window.path_to_searchindex_js = "searchindex-419f772f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -182,7 +182,7 @@
 <p>Use <code>strato check</code> to find paths that could block. Run <code>strato record</code> to see how often a supported operation ran on the event loop and how long it took.</p>
 <p><strong>Only record commands you trust.</strong> Recording executes the command with your permissions and environment. Choose a controlled workload and test data.</p>
 <h2 id="record-one-blocking-call"><a class="header" href="#record-one-blocking-call">Record one blocking call</a></h2>
-<p>Save this as <code>main.py</code> in an empty directory or use <a href="https://github.com/bureauofmissingtools/strato/tree/main/examples/runtime">the runtime example</a> in a Strato checkout. The second sleep yields to the loop so a delayed timer has a chance to fire.</p>
+<p>Save this as <code>main.py</code> in an empty directory or use <a href="https://github.com/bureauofmissingtools/strato/tree/main/docs/book/examples/runtime"><code>docs/book/examples/runtime</code></a> in a Strato checkout. The second sleep yields to the loop so a delayed timer has a chance to fire.</p>
 <pre><code class="language-python">import asyncio
 import time
 

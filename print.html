@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-13d4e5e1.js";
+            window.path_to_searchindex_js = "searchindex-419f772f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -408,7 +408,7 @@ main.py:12:20: error STRATO003: Async function 'handler' accesses blocking prope
 <p>Start with <code>strato check .</code>. On the <a href="#unstable">development build</a>, when several candidates compete for the shortlist, Strato estimates the effect of offloading each synchronous helper on its own. It checks for other routes to the same blocker and leaves the source unchanged.</p>
 <p>An async entry <strong>clears</strong> when it loses its last reported finding. The default text view ranks helper fixes by entries cleared, then entries affected, then findings removed. It counts only application and library callers when present. Direct calls have no helper projection. The finding budget still counts every unsuppressed path.</p>
 <h2 id="compare-helpers"><a class="header" href="#compare-helpers">Compare helpers</a></h2>
-<p>Run the examples from <a href="https://github.com/bureauofmissingtools/strato/tree/main/examples/impact"><code>examples/impact</code></a> in a Strato checkout. Alternatively, save this as <code>main.py</code> in an empty directory with the default settings. The analyzer reads only the source. You do not need the HTML or counter files.</p>
+<p>Run the examples from <a href="https://github.com/bureauofmissingtools/strato/tree/main/docs/book/examples/impact"><code>docs/book/examples/impact</code></a> in a Strato checkout. Alternatively, save this as <code>main.py</code> in an empty directory with the default settings. The analyzer reads only the source. You do not need the HTML or counter files.</p>
 <pre><code class="language-python">from pathlib import Path
 
 
@@ -506,7 +506,7 @@ async def dashboard() -&gt; str:
 <p>Use <code>strato check</code> to find paths that could block. Run <code>strato record</code> to see how often a supported operation ran on the event loop and how long it took.</p>
 <p><strong>Only record commands you trust.</strong> Recording executes the command with your permissions and environment. Choose a controlled workload and test data.</p>
 <h2 id="record-one-blocking-call"><a class="header" href="#record-one-blocking-call">Record one blocking call</a></h2>
-<p>Save this as <code>main.py</code> in an empty directory or use <a href="https://github.com/bureauofmissingtools/strato/tree/main/examples/runtime">the runtime example</a> in a Strato checkout. The second sleep yields to the loop so a delayed timer has a chance to fire.</p>
+<p>Save this as <code>main.py</code> in an empty directory or use <a href="https://github.com/bureauofmissingtools/strato/tree/main/docs/book/examples/runtime"><code>docs/book/examples/runtime</code></a> in a Strato checkout. The second sleep yields to the loop so a delayed timer has a chance to fire.</p>
 <pre><code class="language-python">import asyncio
 import time
 
@@ -2292,7 +2292,8 @@ python -m pip install playwright==1.51.0
 python scripts/check_book.py
 mdbook serve docs/book
 </code></pre>
-<p>Edit <code>docs/book/src</code> and register each page in <code>SUMMARY.md</code>. Use relative Markdown links and one H1 followed by H2 sections. Include fixture inputs directly. To regenerate captured output and the fixture index, use <code>python scripts/check_docs.py target/debug/strato --write</code> and inspect the diff in <code>docs/book/examples</code>. Never edit <code>docs/book/book</code> by hand.</p>
+<p>Edit <code>docs/book/src</code> and register each page in <code>SUMMARY.md</code>. Use relative Markdown links and one H1 followed by H2 sections. Include fixture inputs directly. Never edit <code>docs/book/book</code> by hand.</p>
+<p>The impact and runtime chapters include projects from <code>docs/book/examples</code>. The CLI checks use independent fixtures in <code>tests/cli</code>. If you change a walkthrough, run its commands in the book project to verify the results. To regenerate captured output and the fixture index, use <code>python scripts/check_docs.py target/debug/strato --write</code> and inspect the diff in <code>docs/book/examples</code>.</p>
 <h2 id="find-the-implementation"><a class="header" href="#find-the-implementation">Find the implementation</a></h2>
 <ul>
 <li><a href="https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_cli">strato_cli</a> handles options, rendering, wheels and the <a href="#acceptance-fixtures">acceptance runner</a>.</li>
