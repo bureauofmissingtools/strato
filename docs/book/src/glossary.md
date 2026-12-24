@@ -18,5 +18,5 @@
 - **Executor boundary** — a wrapper call where Strato treats the selected callback as offloaded.
 - **Propagation** — inferring which callers can reach a known blocking root.
 - **Strongly connected component (SCC)** — a maximal set of nodes that can all reach one another. Collapsing each component produces a directed acyclic condensation graph.
-- **ty** — the Python type checker in the vendored Ruff repository. Its Salsa database memoizes queries within a run.
+- **ty** — the Python type checker in the Ruff repository. Its Salsa database memoizes queries within a run.
 - **StratoTyFacade** — the adapter that exposes normalized semantic facts to the core.

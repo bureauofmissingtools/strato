@@ -53,7 +53,6 @@ runs:
         git init -q
         git fetch --depth=1 https://github.com/bureauofmissingtools/strato.git "$STRATO_REV"
         git checkout --detach "$STRATO_REV"
-        git submodule update --init --depth=1 vendor/ruff
         cargo build --locked -p strato_cli --target-dir target
         install -D target/debug/strato "$BIN/strato"
     # Save before the comparison so a rejected PR can reuse the build on its next push.

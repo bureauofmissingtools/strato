@@ -6,10 +6,9 @@
 
 ## Build and test
 
-From the repository root, use rustup and a current Python virtual environment. Initialize the pinned Ruff checkout before running Cargo.
+From the repository root, use rustup and a current Python virtual environment. Cargo fetches Ruff and ty at the revision pinned in the root [Cargo.toml](https://github.com/bureauofmissingtools/strato/blob/main/Cargo.toml).
 
 ```bash
-git submodule update --init --depth 1 vendor/ruff
 cargo build --locked -p strato_cli
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked --no-deps -- -D warnings
@@ -82,5 +81,5 @@ The impact and runtime chapters include projects from `docs/book/examples`. The 
 - [strato_cli](https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_cli) handles options, rendering, wheels and the [acceptance runner](./appendix-b-acceptance-test-cases.md).
 - [strato_core](https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_core) owns discovery, graph construction, blocking policy, propagation and reports.
 - [strato_cache](https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_cache) stores discovery and syntax artifacts.
-- [strato_ty_adapter](https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_ty_adapter) isolates Ruff and ty APIs. Review the [patch ledger](https://github.com/bureauofmissingtools/strato/blob/main/vendor/ruff-strato-patches.md) on every pin change. Record any vendor edits there and keep blocking policy in Strato.
+- [strato_ty_adapter](https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_ty_adapter) isolates Ruff and ty APIs. To upgrade, set every Ruff and ty dependency in the root `Cargo.toml` to the same full commit SHA. Run `cargo build -p strato_cli` to refresh `Cargo.lock`, review the lockfile diff and run the [build and test checks](#build-and-test).
 - [python/strato](https://github.com/bureauofmissingtools/strato/tree/main/python/strato) supplies the runtime decorators and typing marker.

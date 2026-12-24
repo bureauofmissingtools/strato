@@ -9,7 +9,7 @@ description = "Find blocking calls in async Python, including calls hidden behin
 readme = "README.md"
 requires-python = ">=3.7"
 license = "MIT"
-license-files = ["LICENSE", "vendor/ruff/LICENSE"]
+license-files = ["LICENSE"]
 authors = [{ name = "Krishna Penukonda", email = "krishna@penukonda.me" }]
 
 [project.urls]

@@ -1,6 +1,6 @@
 [package]
 name = "strato_ty_adapter"
-description = "Facade over vendored Ruff and ty semantic APIs for Strato."
+description = "Facade over Ruff and ty semantic APIs for Strato."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,16 +11,16 @@ documentation.workspace = true
 
 [dependencies]
 camino.workspace = true
-ruff_ranged_value = { path = "../../vendor/ruff/crates/ruff_ranged_value" }
-ruff_db = { path = "../../vendor/ruff/crates/ruff_db", features = ["os"] }
-ruff_notebook = { path = "../../vendor/ruff/crates/ruff_notebook" }
-ruff_python_ast = { path = "../../vendor/ruff/crates/ruff_python_ast" }
-ruff_text_size = { path = "../../vendor/ruff/crates/ruff_text_size" }
+ruff_ranged_value.workspace = true
+ruff_db.workspace = true
+ruff_notebook.workspace = true
+ruff_python_ast.workspace = true
+ruff_text_size.workspace = true
 thiserror.workspace = true
-ty_module_resolver = { path = "../../vendor/ruff/crates/ty_module_resolver" }
-ty_project = { path = "../../vendor/ruff/crates/ty_project" }
-ty_python_core = { path = "../../vendor/ruff/crates/ty_python_core" }
-ty_python_semantic = { path = "../../vendor/ruff/crates/ty_python_semantic" }
+ty_module_resolver.workspace = true
+ty_project.workspace = true
+ty_python_core.workspace = true
+ty_python_semantic.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

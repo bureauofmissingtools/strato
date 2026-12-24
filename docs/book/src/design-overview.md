@@ -10,7 +10,7 @@ Guessing which plugin, descriptor or callback will execute can produce a mislead
 
 ## Semantic substrate
 
-Python aliases, inheritance, re-exports and descriptors make a second import resolver expensive to maintain. Strato uses public APIs from a pinned Ruff checkout behind `strato_ty_adapter`. A small normalized interface limits the impact of upstream API changes. The current pin has no local patches. Follow the [upgrade ledger](https://github.com/bureauofmissingtools/strato/blob/main/vendor/ruff-strato-patches.md) when changing it.
+Python aliases, inheritance, re-exports and descriptors make a second import resolver expensive to maintain. Strato uses public APIs from a pinned revision of Ruff behind `strato_ty_adapter`. A small normalized interface limits the impact of upstream API changes.
 
 ## Blocking propagation
 

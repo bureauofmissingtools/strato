@@ -1,4 +1,4 @@
-//! Project database for the vendored ty integration boundary.
+//! Project database for the ty integration boundary.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -19,7 +19,7 @@ use ty_project::{ProjectDatabase, ProjectMetadata};
 use crate::facade::{FacadeError, FacadeResult};
 use crate::targets::{FileId, FileInfo};
 
-/// Strato-owned project handle around a vendored ty project database.
+/// Strato-owned project handle around a ty project database.
 #[derive(Clone, Debug)]
 pub struct StratoProject {
     root: PathBuf,

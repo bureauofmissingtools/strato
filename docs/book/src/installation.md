@@ -12,7 +12,7 @@ To run the latest commit on [`main`](https://github.com/bureauofmissingtools/str
 uvx --refresh --from "git+https://github.com/bureauofmissingtools/strato.git@main" strato check .
 ```
 
-`--refresh` checks the branch for updates. `uvx` fetches the repository and its Ruff submodule, then builds the native CLI from `crates/strato_cli`. The first build can take several minutes. To reproduce a specific commit, replace `@main` with `@` followed by its full SHA.
+`--refresh` checks the branch for updates. `uvx` fetches Strato and builds the native CLI from `crates/strato_cli`. The first build can take several minutes. To reproduce a specific commit, replace `@main` with `@` followed by its full SHA.
 
 ## GitHub release
 
@@ -26,12 +26,11 @@ To reproduce a specific GitHub build, replace `releases/latest/download` with `r
 
 ## Build from source
 
-Start with Git, rustup and a native linker. The first build downloads the pinned Rust toolchain and compiles Ruff and ty. From an existing checkout, skip the first two commands.
+Start with Git, rustup and a native linker. On the first build, rustup downloads the pinned toolchain and Cargo fetches Ruff and ty from GitHub. From an existing checkout, skip the first two commands.
 
 ```bash
 git clone https://github.com/bureauofmissingtools/strato.git
 cd strato
-git submodule update --init --depth 1 vendor/ruff
 cargo install --locked --path crates/strato_cli
 strato --version
 ```
@@ -63,7 +62,7 @@ python -m pip install strato
 strato --version
 ```
 
-For a local wheel, initialize the submodule as above. Use a current build interpreter such as Python 3.12. From the repository root, run the following commands in a fresh virtual environment.
+For a local wheel, use a current build interpreter such as Python 3.12. From the repository root, run the following commands in a fresh virtual environment.
 
 ```bash
 python -m pip install 'maturin>=1.9,<2'

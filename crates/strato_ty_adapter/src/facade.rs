@@ -56,8 +56,8 @@ pub enum FacadeError {
     /// The caller supplied an unknown facade file identifier.
     #[error("unknown file id: {0:?}")]
     UnknownFile(FileId),
-    /// Vendored Ruff/ty panicked while answering a semantic query.
-    #[error("vendored ty query panicked: {0}")]
+    /// Ruff or ty panicked while answering a semantic query.
+    #[error("ty query panicked: {0}")]
     VendoredPanic(String),
 }
 
@@ -290,7 +290,7 @@ impl StratoTyFacade {
         parsed_module(db, db.program_file(file).python_file(db)).load(db)
     }
 
-    /// Resolves a call target using vendored ty facts where they are publicly exposed.
+    /// Resolves a call target using ty facts where they are publicly exposed.
     pub fn resolve_call_target(
         &self,
         file: FileId,
@@ -299,7 +299,7 @@ impl StratoTyFacade {
         self.resolve_callable_reference(file, &call.func)
     }
 
-    /// Resolves a callable reference using vendored ty facts where they are publicly exposed.
+    /// Resolves a callable reference using ty facts where they are publicly exposed.
     pub fn resolve_callable_reference(
         &self,
         file: FileId,
@@ -308,7 +308,7 @@ impl StratoTyFacade {
         self.with_model(file, |facade, model| facade.reference(model, expr))
     }
 
-    /// Resolves an attribute target using vendored ty attribute definition facts.
+    /// Resolves an attribute target using ty attribute definition facts.
     pub fn resolve_attribute_target(
         &self,
         file: FileId,
@@ -332,7 +332,7 @@ impl StratoTyFacade {
         })
     }
 
-    /// Resolves a dunder target using public vendored ty operator definition helpers.
+    /// Resolves a dunder target using public ty operator definition helpers.
     pub fn resolve_dunder_target(
         &self,
         file: FileId,
@@ -357,7 +357,7 @@ impl StratoTyFacade {
             .collect()
     }
 
-    /// Returns true only when vendored ty can identify the call as event-loop `run_in_executor`.
+    /// Returns true only when ty can identify the call as event-loop `run_in_executor`.
     pub fn resolves_to_event_loop_run_in_executor(
         &self,
         file: FileId,

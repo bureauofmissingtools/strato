@@ -45,7 +45,7 @@ Consistent local arguments can supply a missing receiver type. Conflicting bindi
 
 ### Queries used by the adapter
 
-The current pin needs no vendor patches. The adapter uses ty name and attribute definitions, the semantic model's type and reaching-definition queries, static descriptor slots, member lookup and operator definitions. Public import aliases complement implementation names. The patch ledger in `vendor/ruff-strato-patches.md` records the pin and upgrade checks.
+The adapter uses ty name and attribute definitions, the semantic model's type and reaching-definition queries, static descriptor slots, member lookup and operator definitions. Public import aliases complement implementation names.
 
 ### What Strato does not consume from ty
 

@@ -1,4 +1,4 @@
-//! Stable adapter boundary over vendored Ruff and ty APIs.
+//! Stable adapter boundary over Ruff and ty APIs.
 
 mod callbacks;
 pub mod facade;
