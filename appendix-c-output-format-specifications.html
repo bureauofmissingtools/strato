@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c67e902.js";
+            window.path_to_searchindex_js = "searchindex-7c831192.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -202,12 +202,12 @@
 <h3 id="scan-and-summary"><a class="header" href="#scan-and-summary">Scan and summary</a></h3>
 <p>Since version 0.2.0, <code>scan</code> records the Strato version, full-project selection, path expansion, baseline and public API settings and a configuration fingerprint. <a href="./ci.html#compare-two-revisions">Diff</a> checks compatibility before comparing callers.</p>
 <p><code>summary.paths</code> equals <code>coverage.findings</code>. <code>summary.sites</code> counts distinct terminal positions. <code>origins</code> gives both counts for each source category present. A shared site can appear in multiple categories. <code>candidates</code> contains the full <a href="./error-reporting-diagnostics.html#choose-what-to-review">ranked list</a>, including tests and examples. Each candidate supplies an example terminal location and context, the function to review, category, operations, counts of paths, application paths and sites, and review guidance.</p>
-<p>The <a href="./installation.html#unstable">development build</a> adds <code>entry</code> (the example’s first chain frame), <code>confidence</code> and a priority <code>rationale</code>. When the function is a shared helper, <code>categories</code> lists all operation families and <code>category</code> describes the chosen example. Confidence applies to that example. Check each diagnostic before generalizing to the whole group.</p>
+<p>Each candidate also includes <code>entry</code> (the example’s first chain frame), <code>confidence</code> and a priority <code>rationale</code>. When the function is a shared helper, <code>categories</code> lists all operation families and <code>category</code> describes the chosen example. Confidence applies to that example. Check each diagnostic before generalizing to the whole group.</p>
 <h3 id="diagnostic-fields"><a class="header" href="#diagnostic-fields">Diagnostic fields</a></h3>
 <ul>
 <li><code>code</code> is STRATO001 through STRATO004. <code>severity</code> is <code>error</code> or <code>warning</code>. <code>message</code> and <code>help</code> are strings.</li>
 <li><code>category</code> describes the operation. <code>context</code> includes the entry file’s <code>source</code> (<code>application</code>, <code>test</code> or <code>example</code>), an <code>entry</code> role or <code>unknown</code>, an optional <code>framework</code> and a <code>repeated</code> flag for a loop or comprehension.</li>
-<li>On the development build, <code>confidence.level</code> is <code>high</code> or <code>conditional</code>. Read <code>confidence.reason</code> for the static evidence. SARIF includes the same object in <code>result.properties.confidence</code>. An optional <code>context.cached</code> marks potential cache misses or first imports.</li>
+<li><code>confidence.level</code> is <code>high</code> or <code>conditional</code>. Read <code>confidence.reason</code> for the static evidence. SARIF includes the same object in <code>result.properties.confidence</code>. An optional <code>context.cached</code> marks potential cache misses or first imports.</li>
 <li><code>primary_location</code> is displayed. <code>intervention_location</code> and <code>terminal_location</code> determine <a href="./suppressions.html#choose-the-line">waivers</a>. Each has project-relative <code>file</code>, one-based <code>line</code> and Unicode code point <code>column</code>. Optional <code>end_line</code> and <code>end_column</code> describe an exclusive end.</li>
 <li><code>related_locations</code> adds messages to source positions. <code>chain</code> lists functions in call order, with <code>is_async</code> and <code>is_first_party</code> flags. Unknown external files and lines are null. <code>additional_paths</code> is a positive integer only when more paths share the group.</li>
 <li><code>fingerprint</code> and <code>terminal_fingerprint</code> identify the intervention pair and blocking site respectively.</li>

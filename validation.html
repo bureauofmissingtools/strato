@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c67e902.js";
+            window.path_to_searchindex_js = "searchindex-7c831192.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -192,7 +192,7 @@
 </tbody>
 </table>
 </div>
-<p>These are design targets. Actual timings depend on the project and hardware.</p>
+<p>These are design targets. Actual timings depend on the project, installed dependencies and hardware. The <a href="https://github.com/bureauofmissingtools/strato/tree/main/benchmark">performance suite</a> measures fresh CLI processes on 30 workloads, including two 500-source projects. Each run compares the original and edited reports with cache-disabled controls. The syntax cache is opt-in. Strato rebuilds semantic facts and the call graph on every invocation.</p>
 <h2 id="reviewed-asyncio-examples"><a class="header" href="#reviewed-asyncio-examples">Reviewed asyncio examples</a></h2>
 <p>The runtime probes replace <code>time.sleep</code> with a recorder in 31 small Python examples. Two compare a file-backed getter and method with in-memory overrides on the same <a href="./call-graph-type-resolution.html#instance-fields-and-overrides">instance field</a>. Two pass a concrete receiver through async helpers and check that only the subclass satisfying an <code>isinstance</code> guard reaches the sleep. The first 21 examples also cover guards, generators, context managers, constructors, callbacks and direct and transitive calls.</p>
 <p>Ten cases based on <a href="./appendix-b-acceptance-test-cases.html#fixture-index">A59 through A62</a> record the thread, Python call stack and line that reached <code>time.sleep</code>. The probes compare the full chain and terminal line with <code>check --all-paths</code>.</p>
