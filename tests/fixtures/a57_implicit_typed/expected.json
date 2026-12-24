@@ -1,0 +1,54 @@
+{
+  "exit_code": 1,
+  "mode": "partial_json",
+  "assert": [
+    "diagnostics",
+    "warnings",
+    "coverage"
+  ],
+  "output": {
+    "version": "2.0",
+    "diagnostics": [
+      {
+        "code": "STRATO004",
+        "severity": "error",
+        "primary_location": {
+          "file": "main.py",
+          "line": 9,
+          "column": 11
+        },
+        "chain": [
+          {
+            "function": "log_status",
+            "file": "main.py",
+            "line": 8,
+            "is_async": true,
+            "is_first_party": true
+          },
+          {
+            "function": "RemoteObject.__str__",
+            "file": "main.py",
+            "line": 4,
+            "is_async": false,
+            "is_first_party": true
+          },
+          {
+            "function": "time.sleep",
+            "file": null,
+            "line": null,
+            "is_async": false,
+            "is_first_party": false
+          }
+        ]
+      }
+    ],
+    "warnings": [],
+    "coverage": {
+      "unresolved_calls": 0,
+      "unresolved_sites": {},
+      "policy_failures": [
+        "findings"
+      ]
+    }
+  }
+}

@@ -14,7 +14,7 @@ def helper():
 
 Strato reports `STRATO002` at line 7 and traces `handler -> helper -> time.sleep`. For a delay, use `await asyncio.sleep(1)` in the coroutine. For a synchronous I/O helper you need to keep, pass the function to `await asyncio.to_thread(helper)` on Python 3.9+.
 
-**Early alpha, asyncio first.** A clean run can miss dynamic dispatch, even in strict mode. [See a reproducible miss](https://missingtools.dev/strato/known-limitations-scope-boundaries.html) or [report a problem](https://github.com/bureauofmissingtools/strato/issues/new?template=analysis.yml).
+**Early alpha, asyncio first.** A clean run can miss dynamic dispatch, even in strict mode. [Inspect a coverage gap](https://missingtools.dev/strato/known-limitations-scope-boundaries.html) or [report a problem](https://github.com/bureauofmissingtools/strato/issues/new?template=analysis.yml).
 
 ## Quickstart with uvx
 

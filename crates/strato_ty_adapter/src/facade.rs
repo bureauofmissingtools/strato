@@ -17,7 +17,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::project::StratoProject;
 use crate::targets::{
     AdapterCallSemantic, AdapterFileSemantics, AdapterFileSyntax, CallableInfo, DefinitionKey,
-    DunderOperation, FileId, FileInfo, ResolvedTarget, SourceLocation,
+    DunderOperation, FileId, FileInfo, ResolvedTarget, SourceLocation, UnresolvedSite,
 };
 
 use crate::callbacks::{self, Use};
@@ -671,6 +671,23 @@ fn lambda_name(lambda: &ast::ExprLambda) -> String {
     format!("<lambda>@{}", u32::from(lambda.start()))
 }
 
+type ParameterKey = (String, String);
+
+#[derive(PartialEq, Eq)]
+enum LocalArgument<'db> {
+    Concrete(Type<'db>),
+    Literal,
+    Forwarded(ParameterKey),
+    Unknown,
+}
+
+struct DeferredMember {
+    index: usize,
+    key: ParameterKey,
+    member: String,
+    unknown_receiver: bool,
+}
+
 struct SemanticCollector<'s, 'db> {
     facade: &'db StratoTyFacade,
     model: &'s SemanticModel<'db>,
@@ -687,11 +704,11 @@ struct SemanticCollector<'s, 'db> {
     deferred_annotations: bool,
     nonblocking: BTreeSet<ruff_text_size::TextSize>,
     unselected_definitions: BTreeSet<std::path::PathBuf>,
-    unresolved_sites: Vec<SourceLocation>,
+    unresolved_sites: Vec<UnresolvedSite>,
     calls: Vec<AdapterCallSemantic>,
     unresolved_imports: BTreeSet<String>,
-    bindings: BTreeMap<(String, String), Option<Type<'db>>>,
-    deferred: Vec<(usize, (String, String), String)>,
+    bindings: BTreeMap<ParameterKey, LocalArgument<'db>>,
+    deferred: Vec<DeferredMember>,
 }
 
 impl SemanticCollector<'_, '_> {
@@ -768,40 +785,72 @@ impl SemanticCollector<'_, '_> {
                 continue;
             }
             let parameter = param.parameter.name.to_string();
-            let ty = call
+            let arg = call
                 .arguments
                 .find_keyword(&parameter)
                 .map(|kw| &kw.value)
-                .or_else(|| call.arguments.find_positional(index))
-                .and_then(|arg| arg.inferred_type(self.model));
+                .or_else(|| call.arguments.find_positional(index));
+            let input = match arg.and_then(|arg| arg.inferred_type(self.model)) {
+                Some(Type::LiteralValue(_)) => LocalArgument::Literal,
+                Some(ty) if !self.unknown_receiver(Some(ty)) => LocalArgument::Concrete(ty),
+                _ => match (&self.scope, arg.and_then(|arg| self.parameter_path(arg))) {
+                    (Some(scope), Some(name)) => LocalArgument::Forwarded((scope.clone(), name)),
+                    _ => LocalArgument::Unknown,
+                },
+            };
             self.bindings
                 .entry((qualified.clone(), parameter))
                 .and_modify(|previous| {
-                    if *previous != ty {
-                        *previous = None;
+                    if *previous != input {
+                        *previous = LocalArgument::Unknown;
                     }
                 })
-                .or_insert(ty);
+                .or_insert(input);
         }
     }
 
+    // Different literals (e.g. True and False) can pass through the same
+    // forwarder. They need no project dispatch. Never use this coverage
+    // proof to select an implementation or follow cyclic forwarding.
+    fn receives_literals<'a>(&'a self, mut key: &'a ParameterKey) -> bool {
+        for _ in 0..32 {
+            match self.bindings.get(key) {
+                Some(LocalArgument::Literal) => return true,
+                Some(LocalArgument::Forwarded(source)) => key = source,
+                _ => return false,
+            }
+        }
+        false
+    }
+
     fn finish(&mut self) {
-        for (index, key, member) in &self.deferred {
+        for DeferredMember {
+            index,
+            key,
+            member,
+            unknown_receiver,
+        } in &self.deferred
+        {
             // Explicit reads and calls are resolved per invocation by
             // project_semantics. The local hint is only for implicit protocols.
-            if self.calls[*index].kind == AdapterCallKind::ImplicitDunder
-                && let Some(Some(ty)) = self.bindings.get(key)
-            {
-                self.calls[*index].target = self.facade.member(self.model, *ty, member);
-            }
             let call = &self.calls[*index];
+            if call.kind == AdapterCallKind::ImplicitDunder {
+                if let Some(LocalArgument::Concrete(ty)) = self.bindings.get(key) {
+                    self.calls[*index].target = self.facade.member(self.model, *ty, member);
+                } else if *unknown_receiver && !self.receives_literals(key) {
+                    self.unresolved_sites
+                        .push(UnresolvedSite::implicit(call.location, member));
+                }
+                continue;
+            }
             if call.target.is_unknown()
                 && matches!(
                     call.kind,
                     AdapterCallKind::MethodCall | AdapterCallKind::SuperCall
                 )
             {
-                self.unresolved_sites.push(call.location);
+                self.unresolved_sites
+                    .push(UnresolvedSite::explicit(call.location));
             }
         }
     }
@@ -836,11 +885,12 @@ impl SemanticCollector<'_, '_> {
             {
                 return;
             }
-            self.deferred.push((
-                self.calls.len(),
-                (scope.clone(), name.id.to_string()),
-                member.to_owned(),
-            ));
+            self.deferred.push(DeferredMember {
+                index: self.calls.len(),
+                key: (scope.clone(), name.id.to_string()),
+                member: member.to_owned(),
+                unknown_receiver: self.unknown_receiver(receiver.inferred_type(self.model)),
+            });
         }
         self.push(range, target).kind = AdapterCallKind::ImplicitDunder;
     }
@@ -880,12 +930,7 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                                 continue;
                             }
                             for member in ["__enter__", "__exit__"] {
-                                self.emit_member(
-                                    &item.context_expr,
-                                    member,
-                                    w.range(),
-                                    ResolvedTarget::Unknown,
-                                );
+                                self.implicit(&item.context_expr, member, w.range());
                             }
                         }
                         self.visit_body(&w.body);

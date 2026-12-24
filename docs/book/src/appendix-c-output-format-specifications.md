@@ -47,7 +47,7 @@ When versioned libraries are detected, `coverage.library_overrides` maps each di
 
 - `python_version` and `source_roots` describe the analysis environment. `property_dispatch` appears only for active rules.
 - `selected_files` records the request after selection. `analyzed_files` and `failed_files` can include surrounding project sources. `source_files` counts attempts. `stub_files` tracks declarations separately.
-- `skipped` maps paths to reasons. `omitted_local_files` maps referring files to excluded local definitions' paths. `unresolved_imports` maps files to missing symbols or modules. `unresolved_sites` maps files to arrays of line and column positions.
+- `skipped` maps paths to reasons. `omitted_local_files` maps referring files to excluded local definitions' paths. `unresolved_imports` maps files to missing symbols or modules. `unresolved_sites` maps files to arrays of one-based line and Unicode column positions. For a skipped protocol call, `implicit_operation` names the method (for example, `__str__`). Entries sort by line, column and operation within each file. Two operations at one position, such as `__enter__` and `__exit__`, count separately.
 - `warning_count`, `unresolved_calls`, `waived`, `baselined` and `findings` are counts. `policy_failures` is an array of `findings`, `analysis_warnings`, `unresolved_calls` or `no_analyzable_sources`. An empty array means the policy passed.
 
 ### Grouped report

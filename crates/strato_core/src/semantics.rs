@@ -69,14 +69,7 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
                         );
                     }
                     if !semantics.unresolved_sites.is_empty() {
-                        unresolved_sites.insert(
-                            path.clone(),
-                            semantics
-                                .unresolved_sites
-                                .into_iter()
-                                .map(convert_location)
-                                .collect(),
-                        );
+                        unresolved_sites.insert(path.clone(), semantics.unresolved_sites);
                     }
                     if !semantics.unselected_definitions.is_empty() {
                         unselected_definitions.insert(

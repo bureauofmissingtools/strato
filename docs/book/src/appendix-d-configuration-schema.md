@@ -66,7 +66,7 @@ Fail on analysis warnings such as syntax errors, missing imports or skipped expl
 
 **`fail_on_unresolved`** (`bool`, default `false`)
 
-Fail when calls have no proven target.
+Fail when calls have no proven target, including [implicit operations on unknown receivers](./known-limitations-scope-boundaries.md). These count toward `unresolved_calls` and also fail `--strict`.
 
 **`baseline`** (`str`, default unset)
 

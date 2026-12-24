@@ -2,25 +2,22 @@
 
 Exit 0 means the configured policy passed. Advisory findings, accepted debt and gaps in analysis can all coexist with a passing run. Even `--strict` only checks the gaps Strato can count.
 
-## A missed call with perfect counters
+## A resolved built-in with an unknown receiver
 
-Save this as `main.py` in an empty directory and run `strato check . --strict -v`.
+Save [A56](./appendix-b-acceptance-test-cases.md#fixture-index) as `main.py` in an empty directory and run `strato check . --strict -v`.
 
 ```python
-import time
-
-class RemoteObject:
-    def __str__(self):
-        time.sleep(1)
-        return "remote"
-
-async def log_status(obj):
-    print(str(obj))
+{{#include ../../../tests/fixtures/a56_implicit_unknown/main.py}}
 ```
 
-**Exit 0, no warnings, zero unresolved calls.** Strato can resolve `str`. It has no evidence that `obj` is a `RemoteObject`, so it skips the implicit call to that class's `__str__`. If the real caller passes a `RemoteObject`, this will block.
+**Exit 1, one unresolved call, no blocking findings.** Strato resolves the built-in `str` but cannot tell which implementation of `__str__` will run. `strato check . --explain-coverage` shows the skipped operation at `main.py:9:11`. Without `--strict` or `fail_on_unresolved`, the check exits 0. Neither mode assumes that `obj` is a `RemoteObject`.
 
-Change only the signature to `async def log_status(obj: RemoteObject):` and run the same command. Now STRATO004 points at `str(obj)` on line 9 and the command exits 1. Only add a type hint that reflects the real input.
+Try changing just the signature, then repeat the strict check.
+
+- `async def log_status(obj: RemoteObject):` (A57) produces STRATO004 at `str(obj)` and exits 1. The chain reaches `time.sleep` through `RemoteObject.__str__`.
+- `async def log_status(obj: str):` (A58) exits 0 with no unresolved calls.
+
+Use an annotation only when it describes the actual input. The counters cover modeled operations. A library that chooses a concrete implementation from a runtime registry can still hide a [blocking property](./appendix-d-configuration-schema.md#runtime-property-dispatch).
 
 ## Investigate a missing finding
 
@@ -33,7 +30,7 @@ For otherwise clean inputs under the default policy, these are separate situatio
 | Import from a missing module (A51) | `unresolved_imports` and an import warning, even with zero unresolved calls | 1 |
 | Call an untyped callback (A31) | `unresolved_calls` and `unresolved_sites`, no warning required | 1 |
 | Resolve an external API without a blocking rule, such as `time.time()` | No blocking edge or gap required | 0 |
-| Implicit method on an unknown receiver, as above | The implicit edge may be missing from all counters | 0 |
+| Implicit method on an unknown receiver, as above | `unresolved_sites` names the skipped `implicit_operation` | 1 |
 
 Use [the fixture index](./appendix-b-acceptance-test-cases.md) to reproduce A31 and A51. Default checks of both fixtures exit 0.
 

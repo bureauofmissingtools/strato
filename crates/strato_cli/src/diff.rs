@@ -347,7 +347,10 @@ fn resolution_candidates(c: &Coverage) -> BTreeSet<(&str, &str)> {
         let Some(sites) = c.unresolved_sites.get(file) else {
             continue;
         };
-        let unresolved = sites.iter().collect::<BTreeSet<_>>();
+        let unresolved = sites
+            .iter()
+            .map(|site| &site.position)
+            .collect::<BTreeSet<_>>();
         for origin in origins {
             if origin.expression.is_none()
                 && unresolved.contains(&origin.position)

@@ -75,11 +75,15 @@ pub(crate) fn render_advice(out: &mut impl Write, coverage: &Coverage) -> io::Re
             .iter()
             .find_map(|(file, sites)| sites.first().map(|site| (file, site)))
     {
-        writeln!(
+        write!(
             out,
             "    First unresolved call at {file}:{}:{}",
-            site.line, site.column
+            site.position.line, site.position.column
         )?;
+        if let Some(name) = &site.implicit_operation {
+            write!(out, " (implicit {name} on an unknown receiver)")?;
+        }
+        writeln!(out)?;
     }
     writeln!(
         out,
@@ -292,11 +296,16 @@ impl<'a> Report<'a> {
             .iter()
             .flat_map(|(file, sites)| sites.iter().map(move |site| (file, site)));
         for (file, site) in sites.take(EXAMPLES) {
-            writeln!(
+            write!(
                 out,
-                "  {file}:{}:{}  unresolved call",
-                site.line, site.column
+                "  {file}:{}:{}  ",
+                site.position.line, site.position.column
             )?;
+            if let Some(name) = &site.implicit_operation {
+                writeln!(out, "skipped implicit {name} on an unknown receiver")?;
+            } else {
+                writeln!(out, "unresolved call")?;
+            }
         }
         if c.unresolved_calls > EXAMPLES
             || c.unresolved_imports.len() > EXAMPLES

@@ -2,7 +2,7 @@
 //! names returned by ty, so a locally shadowed builtin does not dispatch here.
 use std::collections::BTreeSet;
 
-use super::SemanticCollector;
+use super::{SemanticCollector, SourceLocation, UnresolvedSite};
 use crate::callbacks::{Use, execution};
 use crate::targets::{AdapterCallKind, DunderOperation, ResolvedTarget};
 use ruff_python_ast::{self as ast, CmpOp, ConversionFlag, Expr};
@@ -20,19 +20,59 @@ pub(super) enum Iteration {
     Both,
 }
 
-impl SemanticCollector<'_, '_> {
+impl<'db> SemanticCollector<'_, 'db> {
+    // member() deliberately skips types outside the project. That alone
+    // is not evidence of a gap, including unions such as int | None.
+    pub(super) fn unknown_receiver(&self, ty: Option<Type<'db>>) -> bool {
+        match ty {
+            None | Some(Type::Dynamic(_) | Type::TypeVar(_) | Type::ProtocolInstance(_)) => true,
+            Some(Type::Union(union)) => {
+                let db = self.model.db();
+                let env = self.model.program_environment();
+                union.elements(db).iter().any(|part| {
+                    !part.is_none(db) && !matches!(part, Type::LiteralValue(_))
+                    && !matches!(part.definition(db, &env), Some(TypeDefinition::StaticClass(def))
+                        if def.file(db).path(db).is_vendored_path())
+                })
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn implicit(&mut self, receiver: &Expr, name: &str, range: TextRange) {
         let before = self.calls.len();
         self.emit_member(receiver, name, range, ResolvedTarget::Unknown);
-        if name == "__bool__" && before == self.calls.len() {
+        // A parameter with local callers is revisited in finish(). Other
+        // dynamic expressions have no later opportunity to resolve.
+        if before == self.calls.len() && self.unknown_receiver(receiver.inferred_type(self.model)) {
+            self.skipped_protocol(range, name);
+        } else if name == "__bool__" && before == self.calls.len() {
             self.emit_member(receiver, "__len__", range, ResolvedTarget::Unknown);
         }
+    }
+
+    fn skipped_protocol(&mut self, range: TextRange, name: &str) {
+        self.unresolved_sites.push(UnresolvedSite::implicit(
+            SourceLocation::from_range(range),
+            name,
+        ));
     }
 
     /// The returned iterator receives __next__. A generator-based __iter__
     /// also suspends its own body until the first item is requested.
     pub(super) fn iteration(&mut self, receiver: &Expr, range: TextRange, stage: Iteration) {
-        let Some(ty @ Type::NominalInstance(_)) = receiver.inferred_type(self.model) else {
+        let inferred = receiver.inferred_type(self.model);
+        let Some(ty @ Type::NominalInstance(_)) = inferred else {
+            if self.unknown_receiver(inferred) {
+                self.skipped_protocol(
+                    range,
+                    if stage == Iteration::Advance {
+                        "__next__"
+                    } else {
+                        "__iter__"
+                    },
+                );
+            }
             return;
         };
         let db = self.model.db();
@@ -154,7 +194,25 @@ impl SemanticCollector<'_, '_> {
     }
 
     fn operator(&mut self, expr: &Expr, operation: DunderOperation<'_>) {
-        for target in self.facade.dunder(self.model, operation) {
+        let targets = self.facade.dunder(self.model, operation);
+        if targets.is_empty() {
+            let (receiver, name) = match operation {
+                DunderOperation::Binary(op) => (&op.left, op.op.dunder()),
+                DunderOperation::Unary(op) => (
+                    &op.operand,
+                    match op.op {
+                        ast::UnaryOp::Invert => "__invert__",
+                        ast::UnaryOp::UAdd => "__pos__",
+                        ast::UnaryOp::USub => "__neg__",
+                        ast::UnaryOp::Not => "__bool__",
+                    },
+                ),
+            };
+            if self.unknown_receiver(receiver.inferred_type(self.model)) {
+                self.skipped_protocol(expr.range(), name);
+            }
+        }
+        for target in targets {
             self.push(expr.range(), target).kind = AdapterCallKind::ImplicitDunder;
         }
     }

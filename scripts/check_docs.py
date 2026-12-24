@@ -307,12 +307,24 @@ def check(binary, root):
     run(binary, project("child", {"main.py": child}), 0, "--strict")
 
     (implicit,) = blocks("known-limitations-scope-boundaries.md")
-    clean = report(project("implicit", {"main.py": implicit}), 0, "--strict")
-    assert not clean["diagnostics"] and not clean["warnings"]
-    assert not clean["coverage"]["unresolved_calls"]
-    typed = implicit.replace("log_status(obj)", "log_status(obj: RemoteObject)")
-    (hit,) = report(project("typed", {"main.py": typed}), 1, "--strict")["diagnostics"]
+    unknown, typed, safe = (fixture(i) for i in (56, 57, 58))
+    assert implicit.strip() == f"{{{{#include ../../../tests/fixtures/{unknown.name}/main.py}}}}"
+    sample = (unknown / "main.py").read_text()
+    for project_path, hint in [(typed, "RemoteObject"), (safe, "str")]:
+        assert (project_path / "main.py").read_text() == sample.replace(
+            "log_status(obj)", f"log_status(obj: {hint})"
+        )
+    assert not report(unknown, 0)["diagnostics"]
+    gap = report(unknown, 1, "--strict")
+    assert not gap["diagnostics"] and not gap["warnings"]
+    assert gap["coverage"]["unresolved_calls"] == 1
+    assert gap["coverage"]["unresolved_sites"]["main.py"] == [
+        {"line": 9, "column": 11, "implicit_operation": "__str__"}
+    ]
+    assert "main.py:9:11  skipped implicit __str__" in run(binary, unknown, 0, "--explain-coverage")
+    (hit,) = report(typed, 1, "--strict")["diagnostics"]
     assert (hit["code"], hit["primary_location"]["line"]) == ("STRATO004", 9)
+    assert not report(safe, 0, "--strict")["coverage"]["unresolved_calls"]
 
     wrapper = "escape-hatches-executor-wrappers.md"
     _, pool, main = blocks(wrapper)

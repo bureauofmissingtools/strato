@@ -59,7 +59,7 @@ fn acceptance_fixtures_are_well_formed() {
         .iter()
         .map(|fixture| fixture.id.clone())
         .collect::<Vec<_>>();
-    let expected_ids = (1..=55)
+    let expected_ids = (1..=58)
         .filter(|id| !matches!(id, 27 | 28))
         .map(|id| format!("A{id}"))
         .collect::<Vec<_>>();
@@ -223,6 +223,9 @@ acceptance_fixture_test!(
 );
 acceptance_fixture_test!(acceptance_a54_auto_pyproject_config, "A54");
 acceptance_fixture_test!(acceptance_a55_shortest_path_tiebreak, "A55");
+acceptance_fixture_test!(acceptance_a56_implicit_unknown, "A56");
+acceptance_fixture_test!(acceptance_a57_implicit_typed, "A57");
+acceptance_fixture_test!(acceptance_a58_implicit_safe, "A58");
 
 fn assert_json_subset(expected: &Value, actual: &Value, context: &str) {
     match (expected, actual) {

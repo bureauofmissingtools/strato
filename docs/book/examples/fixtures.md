@@ -53,3 +53,6 @@
 | A53 | [Same Class Methods Across Modules Positive](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a53_same_class_methods_across_modules_positive) | 1 |
 | A54 | [Auto Pyproject Config](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a54_auto_pyproject_config) | 0 |
 | A55 | [Shortest Path Tiebreak](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a55_shortest_path_tiebreak) | 1 |
+| A56 | [Unknown string conversion](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a56_implicit_unknown) | 1 |
+| A57 | [Typed blocking string conversion](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a57_implicit_typed) | 1 |
+| A58 | [Safe string conversion](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a58_implicit_safe) | 0 |

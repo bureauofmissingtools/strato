@@ -18,6 +18,17 @@ pub struct Position {
     pub column: usize,
 }
 
+/// A skipped call and, for implicit dispatch, the protocol being attempted.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct UnresolvedCall {
+    /// Start of the operation in the source file.
+    #[serde(flatten)]
+    pub position: Position,
+    /// Method skipped because the receiver could not be determined.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub implicit_operation: Option<String>,
+}
+
 /// Source-independent comparison hints emitted only on expanded check reports.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CallOrigin {
@@ -57,7 +68,7 @@ pub struct Coverage {
     /// Number of calls with no proven target.
     pub unresolved_calls: usize,
     /// Positions of calls that could not be resolved.
-    pub unresolved_sites: BTreeMap<String, Vec<Position>>,
+    pub unresolved_sites: BTreeMap<String, Vec<UnresolvedCall>>,
     /// Attribution hints for unresolved async calls and blocking expressions.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub call_origins: BTreeMap<String, Vec<CallOrigin>>,
@@ -145,13 +156,16 @@ impl Coverage {
                 let mut positions = sites
                     .iter()
                     .map(|s| {
-                        let offset = s.start as usize;
+                        let offset = s.location.start as usize;
                         let line = starts.partition_point(|&i| i <= offset);
                         let column = file.source[starts[line - 1]..offset].chars().count() + 1;
-                        Position { line, column }
+                        UnresolvedCall {
+                            position: Position { line, column },
+                            implicit_operation: s.implicit_operation.clone(),
+                        }
                     })
                     .collect::<Vec<_>>();
-                positions.sort_by_key(|p| (p.line, p.column));
+                positions.sort();
                 output.unresolved_sites.insert(path, positions);
             }
         }
@@ -242,7 +256,7 @@ impl Coverage {
                 let terminal = observed.is_some_and(|sites| sites.contains(&pos));
                 let unknown = unresolved.is_some_and(|sites| {
                     sites
-                        .binary_search_by_key(&pos, |p| (p.line, p.column))
+                        .binary_search_by_key(&pos, |p| (p.position.line, p.position.column))
                         .is_ok()
                 });
                 if !terminal && !unknown {

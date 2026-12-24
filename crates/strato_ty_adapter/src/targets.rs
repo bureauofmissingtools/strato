@@ -268,14 +268,39 @@ pub struct AdapterCallSiteSyntax {
     pub location: SourceLocation,
 }
 
+/// A skipped explicit call or implicit protocol operation. Never a graph edge.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnresolvedSite {
+    /// Range of the expression that would cause dispatch.
+    pub location: SourceLocation,
+    /// Protocol method when the receiver is unknown.
+    pub implicit_operation: Option<String>,
+}
+
+impl UnresolvedSite {
+    pub(crate) fn explicit(location: SourceLocation) -> Self {
+        Self {
+            location,
+            implicit_operation: None,
+        }
+    }
+
+    pub(crate) fn implicit(location: SourceLocation, name: &str) -> Self {
+        Self {
+            location,
+            implicit_operation: Some(name.to_owned()),
+        }
+    }
+}
+
 /// Semantic facts for one file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterFileSemantics {
     pub(crate) dispatch: crate::facade::objects::Dispatch,
     /// Paths of source modules resolved outside the selected set.
     pub unselected_definitions: BTreeSet<PathBuf>,
-    /// Locations of explicit calls without a resolved target.
-    pub unresolved_sites: Vec<SourceLocation>,
+    /// Calls without a resolved target, including unknown protocol receivers.
+    pub unresolved_sites: Vec<UnresolvedSite>,
     /// Calls skipped because no target was proven.
     pub unresolved_calls: usize,
     /// Canonical module supplied by ty.

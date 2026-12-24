@@ -314,3 +314,83 @@ fn small_unresolved_counts_only_trigger_advice_when_the_gate_fails() {
         assert!(strict.contains("app.py:2:5"), "{strict}");
     }
 }
+
+#[test]
+fn implicit_gaps_are_sorted_with_explicit_calls_and_explain_the_gate() {
+    let dir = project(
+        "async def show(obj, fn):\n    é = 1; fn(str(obj), repr(obj.value))\n    with obj: pass\n",
+    );
+    fs::write(
+        dir.path().join("z.py"),
+        "async def other(x): return len(x)\n",
+    )
+    .unwrap();
+    let args = ["check", "--all-paths", "--output", "json"];
+    let first = run(&dir, &args, 0);
+    let check: Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(first, run(&dir, &args, 0));
+    assert_eq!(check["diagnostics"], json!([]));
+    assert_eq!(check["warnings"], json!([]));
+    assert_eq!(check["coverage"]["unresolved_calls"], 6);
+    assert_eq!(
+        check["coverage"]["unresolved_sites"],
+        json!({
+            "app.py": [
+                {"line": 2, "column": 12},
+                {"line": 2, "column": 15, "implicit_operation": "__str__"},
+                {"line": 2, "column": 25, "implicit_operation": "__repr__"},
+                {"line": 3, "column": 5, "implicit_operation": "__enter__"},
+                {"line": 3, "column": 5, "implicit_operation": "__exit__"}
+            ],
+            "z.py": [{"line": 1, "column": 28, "implicit_operation": "__len__"}]
+        })
+    );
+    assert_eq!(explain(&dir, &[], 0)["coverage"], check["coverage"]);
+    let strict = explain(&dir, &["--strict"], 1);
+    assert_eq!(
+        strict["coverage"]["policy_failures"],
+        json!(["unresolved_calls"])
+    );
+    let text = run(&dir, &["check", "--explain-coverage", "--strict"], 1);
+    assert_eq!(
+        text,
+        run(&dir, &["check", "--explain-coverage", "--strict"], 1)
+    );
+    assert!(
+        text.contains("app.py:2:15  skipped implicit __str__ on an unknown receiver"),
+        "{text}"
+    );
+    assert!(text.contains("Coverage gate failed  unresolved_calls"));
+}
+
+#[test]
+fn strict_uses_receiver_evidence_after_local_binding_and_respects_shadowing() {
+    let dir = project("def display(obj): return str(obj)\nasync def run(): return display(42)\n");
+    assert_eq!(
+        explain(&dir, &["--strict"], 0)["coverage"]["unresolved_calls"],
+        0
+    );
+    fs::write(
+        dir.path().join("app.py"),
+        "def str(x): return 'safe'\nasync def show(obj): return str(obj)\n",
+    )
+    .unwrap();
+    assert_eq!(
+        explain(&dir, &["--strict"], 0)["coverage"]["unresolved_calls"],
+        0
+    );
+    fs::write(dir.path().join("app.py"), "def display(obj): return str(obj)\ndef submit(x): return display(x)\nasync def show(obj): submit(True); submit(False); submit(obj)\n").unwrap();
+    fs::write(
+        dir.path().join("pyproject.toml"),
+        "[tool.strato]\nfail_on_unresolved = true\n",
+    )
+    .unwrap();
+    let text = run(&dir, &["check"], 1);
+    assert!(
+        text.contains(
+            "First unresolved call at app.py:1:26 (implicit __str__ on an unknown receiver)"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("STRATO004"));
+}

@@ -1,0 +1,29 @@
+{
+  "exit_code": 1,
+  "mode": "partial_json",
+  "assert": [
+    "diagnostics",
+    "warnings",
+    "coverage"
+  ],
+  "output": {
+    "version": "2.0",
+    "diagnostics": [],
+    "warnings": [],
+    "coverage": {
+      "unresolved_calls": 1,
+      "unresolved_sites": {
+        "main.py": [
+          {
+            "line": 9,
+            "column": 11,
+            "implicit_operation": "__str__"
+          }
+        ]
+      },
+      "policy_failures": [
+        "unresolved_calls"
+      ]
+    }
+  }
+}

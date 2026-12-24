@@ -1,0 +1,6 @@
+name = "Typed blocking string conversion"
+source_files = ["main.py"]
+config_files = ["pyproject.toml"]
+
+[run]
+args = ["check", ".", "--output", "json", "--strict"]

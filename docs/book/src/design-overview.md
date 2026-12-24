@@ -6,7 +6,7 @@ A synchronous helper can be safe to call in a worker and expensive on the event 
 
 ## Precision policy
 
-Guessing which plugin, descriptor or callback will execute can produce a misleading chain. Strato skips an unresolved target. This can hide real bugs. A known local definition with `BlockingStatus::Unknown` still participates in the graph and can become `PropagatedBlocking`. The [clean-run example](./known-limitations-scope-boundaries.md) shows a missing edge that strict mode cannot count.
+Guessing which plugin, descriptor or callback will execute can produce a misleading chain. Strato skips an unresolved target. This can hide real bugs. A known local definition with `BlockingStatus::Unknown` still participates in the graph and can become `PropagatedBlocking`. The [clean-run example](./known-limitations-scope-boundaries.md) shows how strict mode exposes a skipped string conversion.
 
 ## Semantic substrate
 

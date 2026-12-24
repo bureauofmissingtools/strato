@@ -106,6 +106,8 @@ Only `new_exposure` fails by default. Strato keeps `boundary_changed`, `possible
 
 Coverage losses include missing files or stubs, failed sources, additional unresolved calls, newly missing imports and new warnings. A deletion can be intentional. Unresolved calls are compared by count per file. Investigate unexpected changes with [coverage details](./supporting-systems.md#inspect-coverage). Disappearing paths alone cannot prove a fix.
 
+For example, removing the [receiver annotation](./known-limitations-scope-boundaries.md) from A57 puts the old STRATO004 path in `no_longer_observed`. The comparison also lists an `unresolved_calls` increase in `coverage_losses`. Run `check --output json` on the new revision to find `implicit_operation` in `coverage.unresolved_sites`. Changing to the safe receiver in A58 removes the path without a coverage loss.
+
 Use `--fail-on-coverage-loss` to gate losses, or commit the following setting. The policy applies if enabled on either side. Existing gaps shared by both scans do not fail it.
 
 ```toml

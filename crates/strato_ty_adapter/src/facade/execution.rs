@@ -240,8 +240,9 @@ impl<'db> SemanticCollector<'_, 'db> {
             if let Expr::Attribute(attr) = &*call.func {
                 self.member_site(attr, self.calls.len(), Some((call, usage)));
             }
-            self.unresolved_sites
-                .push(crate::targets::SourceLocation::from_range(call.range()));
+            self.unresolved_sites.push(super::UnresolvedSite::explicit(
+                super::SourceLocation::from_range(call.range()),
+            ));
             return;
         }
         self.bind_local_arguments(call, &target);

@@ -289,7 +289,10 @@ fn validate_expected_metadata(
     )?;
     for section in &expected.assert_sections {
         invalid_if(
-            !matches!(section.as_str(), "version" | "diagnostics" | "warnings"),
+            !matches!(
+                section.as_str(),
+                "version" | "diagnostics" | "warnings" | "coverage"
+            ),
             fixture,
             format!("expected.json asserts unknown JSON section '{section}'"),
         )?;

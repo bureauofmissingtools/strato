@@ -382,8 +382,9 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
             }
             if original.target.definition() != Some(&member.key) || site.usage.is_none() {
                 if original.target.is_unknown() && site.usage.is_some() {
-                    file.unresolved_sites
-                        .retain(|loc| *loc != original.location);
+                    file.unresolved_sites.retain(|site| {
+                        site.implicit_operation.is_some() || site.location != original.location
+                    });
                     file.unresolved_calls = file.unresolved_sites.len();
                 }
                 *original = site.specialize(original, member, None);
@@ -478,7 +479,9 @@ fn reconcile_coverage(
         }
     }
     for (i, location) in resolved {
-        files[i].unresolved_sites.retain(|site| *site != location);
+        files[i]
+            .unresolved_sites
+            .retain(|site| site.implicit_operation.is_some() || site.location != location);
         files[i].unresolved_calls = files[i].unresolved_sites.len();
     }
 }

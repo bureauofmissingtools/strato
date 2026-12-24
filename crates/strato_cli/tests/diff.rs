@@ -604,3 +604,49 @@ fn an_unmerged_index_fails_instead_of_scanning_conflict_markers() {
         assert!(run(root, args, 2).contains("index conflicts"));
     }
 }
+
+#[test]
+fn removing_receiver_evidence_loses_coverage_while_a_safe_type_does_not() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("pyproject.toml"),
+        "[tool.strato.diff]\nfail_on_coverage_loss=true\n",
+    )
+    .unwrap();
+    let source = |sample: &str| format!("{sample}\nasync def deferred(): return log_status\n");
+    let base = source(include_str!(
+        "../../../tests/fixtures/a57_implicit_typed/main.py"
+    ));
+    let unknown = source(include_str!(
+        "../../../tests/fixtures/a56_implicit_unknown/main.py"
+    ));
+    let safe = source(include_str!(
+        "../../../tests/fixtures/a58_implicit_safe/main.py"
+    ));
+    assert_eq!(
+        check(root, "base", &base, &[], 1)["diagnostics"][0]["code"],
+        "STRATO004"
+    );
+    let head = check(root, "head", &unknown, &[], 0);
+    assert_eq!(head["diagnostics"], json!([]));
+    assert_eq!(
+        head["coverage"]["unresolved_sites"]["main.py"][0]["implicit_operation"],
+        "__str__"
+    );
+    let loss = diff(root, 1);
+    assert_eq!(diff(root, 1), loss);
+    assert_eq!(loss["new_exposures"], json!([]));
+    assert_eq!(
+        loss["no_longer_observed"][0]["entry"]["function"],
+        "log_status"
+    );
+    assert_eq!(
+        loss["coverage_losses"],
+        json!([{"file":"main.py","kind":"unresolved_calls","detail":"1 additional unresolved call"}])
+    );
+    check(root, "head", &safe, &["--strict"], 0);
+    let resolved = diff(root, 0);
+    assert_eq!(resolved["coverage_losses"], json!([]));
+    assert_eq!(resolved["no_longer_observed"], loss["no_longer_observed"]);
+}
