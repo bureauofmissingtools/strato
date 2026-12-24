@@ -1,6 +1,6 @@
 # Run in CI
 
-Use `strato diff` to stop a pull request from introducing blocking paths. Existing paths can stay in the project. No baseline, report files or second checkout are required. For the Git interface, use the [development build](./installation.md#unstable) until the next release.
+Use `strato diff` to stop a pull request from introducing blocking paths. Existing paths can stay in the project. No baseline, report files or second checkout are required. Use Strato 0.5.0 or later for Git comparisons.
 
 ## GitHub Actions
 

@@ -8,7 +8,7 @@
 | Empty syntax cache | Under 5 s |
 | One changed source file | Under 1 s |
 
-These are design targets. Actual timings depend on the project and hardware.
+These are design targets. Actual timings depend on the project, installed dependencies and hardware. The [performance suite](https://github.com/bureauofmissingtools/strato/tree/main/benchmark) measures fresh CLI processes on 30 workloads, including two 500-source projects. Each run compares the original and edited reports with cache-disabled controls. The syntax cache is opt-in. Strato rebuilds semantic facts and the call graph on every invocation.
 
 ## Reviewed asyncio examples
 

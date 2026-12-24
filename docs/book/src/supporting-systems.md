@@ -1,6 +1,6 @@
 # CLI and exit codes
 
-This manual follows `main`. Use the [unstable build](./installation.md#unstable) for Git comparisons, automatic coverage advice and fix projections.
+This manual follows `main`. Use Strato 0.5.0 or later for Git comparisons, automatic coverage advice and fix projections.
 
 ## CLI interface
 

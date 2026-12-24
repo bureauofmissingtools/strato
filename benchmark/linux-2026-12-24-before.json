@@ -1,0 +1,1791 @@
+{
+  "metadata": {
+    "utc": "2026-12-24T13:54:57.385287+00:00",
+    "host": "linux-7950x3d",
+    "platform": "Linux-6.8.0-155-generic-x86_64-with-glibc2.39",
+    "cpu": "AMD Ryzen 9 7950X3D 16-Core Processor",
+    "logical_cpus": 32,
+    "ram_bytes": 67045781504,
+    "python": "3.12.3",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "checkout": "09a46677e0c05a9508306bb5a35ce16cb4a572c8",
+    "version": "strato 0.1.0",
+    "binary_sha256": "e6d0bc966fcb8c7dac0bb1a70e4057f3455e9a5a6f090dbd8be8440f60927168",
+    "samples": 3,
+    "warmups": 1
+  },
+  "cases": {
+    "service": {
+      "inputs": {
+        "sha256": "0aec54f8bba4c3327f1b7b106b215fe137837df27d0c5535ce93ab1ae8c39ef8",
+        "edit": "exports/retry.py",
+        "flags": [],
+        "sources": 6,
+        "stubs": 0,
+        "lines": 42,
+        "bytes": 1092
+      },
+      "reports": {
+        "original": {
+          "sha256": "d25286e27d6de17dafba5abff283fc48c71864bd30b3af06acc0f0907300f585",
+          "paths": 4,
+          "diagnostics": 4,
+          "warnings": 2,
+          "unresolved": 3
+        },
+        "edited": {
+          "sha256": "0be17d78753830fbb8cf449346b296fd8de26568f40cb0bed047f0cec40d4e2e",
+          "paths": 4,
+          "diagnostics": 4,
+          "warnings": 2,
+          "unresolved": 3
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [33.961, 30.487, 32.588],
+          "rss_kib": [41984, 41728, 41728],
+          "median_ms": 32.588,
+          "peak_kib": 41984
+        },
+        "unchanged": {
+          "ms": [33.289, 30.041, 29.781],
+          "rss_kib": [41984, 42240, 41984],
+          "median_ms": 30.041,
+          "peak_kib": 42240
+        },
+        "edited": {
+          "ms": [31.067, 29.602, 32.32],
+          "rss_kib": [41984, 41984, 41216],
+          "median_ms": 31.067,
+          "peak_kib": 41984
+        },
+        "no-cache": {
+          "ms": [28.522, 35.139, 28.331],
+          "rss_kib": [42496, 41728, 41984],
+          "median_ms": 28.522,
+          "peak_kib": 42496
+        },
+        "edited-no-cache": {
+          "ms": [33.662, 31.596, 31.695],
+          "rss_kib": [42496, 41728, 42240],
+          "median_ms": 31.695,
+          "peak_kib": 42496
+        }
+      }
+    },
+    "offload": {
+      "inputs": {
+        "sha256": "305577b07966257174f52efc885754737fb46781ff9edc82a4ee418477fb6390",
+        "edit": "retry.py",
+        "flags": [],
+        "sources": 101,
+        "stubs": 0,
+        "lines": 504,
+        "bytes": 9938
+      },
+      "reports": {
+        "original": {
+          "sha256": "6a3267aa6343acc89829c4256325849efcfcf784ee9a86c6b1dcce91d4b92b69",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 0,
+          "unresolved": 0
+        },
+        "edited": {
+          "sha256": "6a3267aa6343acc89829c4256325849efcfcf784ee9a86c6b1dcce91d4b92b69",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 0,
+          "unresolved": 0
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [34.02, 33.861, 31.48],
+          "rss_kib": [40192, 40960, 40192],
+          "median_ms": 33.861,
+          "peak_kib": 40960
+        },
+        "unchanged": {
+          "ms": [31.027, 30.803, 29.596],
+          "rss_kib": [40704, 41212, 39680],
+          "median_ms": 30.803,
+          "peak_kib": 41212
+        },
+        "edited": {
+          "ms": [29.779, 32.744, 29.659],
+          "rss_kib": [39424, 41472, 39680],
+          "median_ms": 29.779,
+          "peak_kib": 41472
+        },
+        "no-cache": {
+          "ms": [28.325, 32.244, 28.562],
+          "rss_kib": [40448, 39424, 40192],
+          "median_ms": 28.562,
+          "peak_kib": 40448
+        },
+        "edited-no-cache": {
+          "ms": [28.219, 31.294, 27.761],
+          "rss_kib": [39680, 40688, 40704],
+          "median_ms": 28.219,
+          "peak_kib": 40704
+        }
+      }
+    },
+    "pipeline": {
+      "inputs": {
+        "sha256": "83becb471ce39c1d2a2ff9cac8f1960cfdc52c2e9479d40ab41ce5bb0507316c",
+        "edit": "retry.py",
+        "flags": [],
+        "sources": 66,
+        "stubs": 0,
+        "lines": 264,
+        "bytes": 4707
+      },
+      "reports": {
+        "original": {
+          "sha256": "89b40f46909a6b53277abaaebcb3c41a4409a44cce0a27fd370d6a16e31b912e",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 0,
+          "unresolved": 0
+        },
+        "edited": {
+          "sha256": "3d44768ca34340766a06b39d7579302493d1c9522a01b8bba2ed34d6ac99a88c",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 0,
+          "unresolved": 0
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [25.454, 24.186, 24.551],
+          "rss_kib": [36096, 36096, 36608],
+          "median_ms": 24.551,
+          "peak_kib": 36608
+        },
+        "unchanged": {
+          "ms": [24.529, 23.174, 22.592],
+          "rss_kib": [35584, 36864, 35584],
+          "median_ms": 23.174,
+          "peak_kib": 36864
+        },
+        "edited": {
+          "ms": [23.436, 23.485, 25.426],
+          "rss_kib": [35840, 37120, 35072],
+          "median_ms": 23.485,
+          "peak_kib": 37120
+        },
+        "no-cache": {
+          "ms": [25.171, 23.539, 22.412],
+          "rss_kib": [36096, 36352, 35832],
+          "median_ms": 23.539,
+          "peak_kib": 36352
+        },
+        "edited-no-cache": {
+          "ms": [23.332, 22.918, 22.341],
+          "rss_kib": [35312, 35584, 35584],
+          "median_ms": 22.918,
+          "peak_kib": 35584
+        }
+      }
+    },
+    "recursive": {
+      "inputs": {
+        "sha256": "f320e43447bf05f0b34a7a561e8b695e12eac112bdca1f9be141cab8e30d86d1",
+        "edit": "retry.py",
+        "flags": [],
+        "sources": 2,
+        "stubs": 0,
+        "lines": 18,
+        "bytes": 274
+      },
+      "reports": {
+        "original": {
+          "sha256": "5727f7f97084342c2cf682576d36d49dd19f0786722f683b18f631ec0e59b7ff",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 0,
+          "unresolved": 2
+        },
+        "edited": {
+          "sha256": "79c602263d6b46aed177ea0034f8b8523d13328c6a5f4fe5d869d929e87ade44",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 0,
+          "unresolved": 2
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [18.937, 20.405, 22.289],
+          "rss_kib": [36608, 36352, 36096],
+          "median_ms": 20.405,
+          "peak_kib": 36608
+        },
+        "unchanged": {
+          "ms": [18.953, 19.166, 19.043],
+          "rss_kib": [36096, 36352, 36352],
+          "median_ms": 19.043,
+          "peak_kib": 36352
+        },
+        "edited": {
+          "ms": [18.279, 20.715, 18.872],
+          "rss_kib": [36096, 36352, 36352],
+          "median_ms": 18.872,
+          "peak_kib": 36352
+        },
+        "no-cache": {
+          "ms": [19.747, 19.052, 20.649],
+          "rss_kib": [36352, 36096, 35584],
+          "median_ms": 19.747,
+          "peak_kib": 36352
+        },
+        "edited-no-cache": {
+          "ms": [18.947, 19.481, 19.078],
+          "rss_kib": [35328, 35840, 36352],
+          "median_ms": 19.078,
+          "peak_kib": 36352
+        }
+      }
+    },
+    "shared-500": {
+      "inputs": {
+        "sha256": "25b14278669a964128038ea8be2bcd17f27dbd1556276158aa8e25839547c355",
+        "edit": "retry.py",
+        "flags": [
+          "--all-paths"
+        ],
+        "sources": 500,
+        "stubs": 0,
+        "lines": 2499,
+        "bytes": 38361
+      },
+      "reports": {
+        "original": {
+          "sha256": "7186274084db5f12f0782450e7669a9e3179af09948e2a2d769d781195ebf637",
+          "paths": 499,
+          "diagnostics": 499,
+          "warnings": 0,
+          "unresolved": 0
+        },
+        "edited": {
+          "sha256": "bdbf2318650c99dac702d5eceedcb94b6cfeca56164a1f4901b75de148e72113",
+          "paths": 499,
+          "diagnostics": 499,
+          "warnings": 0,
+          "unresolved": 0
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [65.465, 62.557, 63.371],
+          "rss_kib": [40436, 40448, 40192],
+          "median_ms": 63.371,
+          "peak_kib": 40448
+        },
+        "unchanged": {
+          "ms": [56.173, 54.1, 56.495],
+          "rss_kib": [40960, 40192, 40704],
+          "median_ms": 56.173,
+          "peak_kib": 40960
+        },
+        "edited": {
+          "ms": [53.401, 55.904, 54.684],
+          "rss_kib": [41216, 40704, 41472],
+          "median_ms": 54.684,
+          "peak_kib": 41472
+        },
+        "no-cache": {
+          "ms": [49.745, 53.561, 55.553],
+          "rss_kib": [41216, 39920, 39932],
+          "median_ms": 53.561,
+          "peak_kib": 41216
+        },
+        "edited-no-cache": {
+          "ms": [55.398, 55.649, 52.583],
+          "rss_kib": [40948, 39680, 40436],
+          "median_ms": 55.398,
+          "peak_kib": 40948
+        }
+      }
+    },
+    "grouped-800": {
+      "inputs": {
+        "sha256": "19c0283efc105cb4dcc3b9d0fa2551f43960c71f54a2a23fdcbeb97cebe05ab7",
+        "edit": "retry.py",
+        "flags": [],
+        "sources": 801,
+        "stubs": 0,
+        "lines": 4004,
+        "bytes": 61538
+      },
+      "reports": {
+        "original": {
+          "sha256": "fc704b2d25484da74fb7df045e2c7177fa23277e99123ff4bdf6ca58fcb0999c",
+          "paths": 800,
+          "diagnostics": 1,
+          "warnings": 0,
+          "unresolved": 0
+        },
+        "edited": {
+          "sha256": "e218225e4eb9aa298cbdcbdd7b0521e9c61da9df9c8fdf4af5de98649e698179",
+          "paths": 800,
+          "diagnostics": 1,
+          "warnings": 0,
+          "unresolved": 0
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [79.717, 82.592, 80.659],
+          "rss_kib": [45808, 44020, 44032],
+          "median_ms": 80.659,
+          "peak_kib": 45808
+        },
+        "unchanged": {
+          "ms": [60.982, 62.575, 63.378],
+          "rss_kib": [43764, 44016, 43520],
+          "median_ms": 62.575,
+          "peak_kib": 44016
+        },
+        "edited": {
+          "ms": [61.91, 62.82, 61.288],
+          "rss_kib": [44268, 44528, 44288],
+          "median_ms": 61.91,
+          "peak_kib": 44528
+        },
+        "no-cache": {
+          "ms": [57.164, 60.558, 61.18],
+          "rss_kib": [42752, 44288, 44796],
+          "median_ms": 60.558,
+          "peak_kib": 44796
+        },
+        "edited-no-cache": {
+          "ms": [56.952, 55.747, 60.591],
+          "rss_kib": [43776, 44800, 44288],
+          "median_ms": 56.952,
+          "peak_kib": 44800
+        }
+      }
+    },
+    "stack-500": {
+      "inputs": {
+        "sha256": "16f522c5b3e943e13a6d4f0f0d5199c02f9031ff0b901bc5544ef58d2eb7a9c2",
+        "edit": "exports/retry.py",
+        "flags": [],
+        "sources": 500,
+        "stubs": 1,
+        "lines": 154585,
+        "bytes": 5586895
+      },
+      "reports": {
+        "original": {
+          "sha256": "b23fcb6ac71c9ce39093d4de78b53f19311723f6641d0a81feb537804b2de2a7",
+          "paths": 33,
+          "diagnostics": 24,
+          "warnings": 308,
+          "unresolved": 9022
+        },
+        "edited": {
+          "sha256": "812ad3125af23b351438ba2f21aed4316e18a52c8a74338e97031360b3cc19f0",
+          "paths": 33,
+          "diagnostics": 24,
+          "warnings": 308,
+          "unresolved": 9022
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [1672.212, 1650.444, 1667.522],
+          "rss_kib": [529848, 532488, 529576],
+          "median_ms": 1667.522,
+          "peak_kib": 532488
+        },
+        "unchanged": {
+          "ms": [1631.352, 1637.797, 1773.527],
+          "rss_kib": [532304, 529860, 528220],
+          "median_ms": 1637.797,
+          "peak_kib": 532304
+        },
+        "edited": {
+          "ms": [1641.045, 1637.557, 1654.554],
+          "rss_kib": [531116, 531024, 529516],
+          "median_ms": 1641.045,
+          "peak_kib": 531116
+        },
+        "no-cache": {
+          "ms": [1656.971, 1676.771, 1658.53],
+          "rss_kib": [529264, 528224, 531076],
+          "median_ms": 1658.53,
+          "peak_kib": 531076
+        },
+        "edited-no-cache": {
+          "ms": [1678.426, 1660.361, 1647.752],
+          "rss_kib": [529424, 529920, 531388],
+          "median_ms": 1660.361,
+          "peak_kib": 531388
+        }
+      }
+    },
+    "aiobotocore": {
+      "inputs": {
+        "sha256": "7547321d3627a3d0d3148971693aa0055581cc67d0e4ed7cae8784514234bd74",
+        "edit": "aiobotocore/client.py",
+        "flags": [],
+        "sources": 32,
+        "stubs": 0,
+        "lines": 6539,
+        "bytes": 237137
+      },
+      "reports": {
+        "original": {
+          "sha256": "5c135b51fd7955bba8c65974e16324b3b814c8366b0aabf2b51ace5c4aa12ce5",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 78,
+          "unresolved": 1321
+        },
+        "edited": {
+          "sha256": "7fe09c210fa40829aee780aa7466a68748257b39e8dc610fa6458a07909c8c49",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 78,
+          "unresolved": 1321
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [217.9, 218.31, 220.227],
+          "rss_kib": [75520, 74240, 75008],
+          "median_ms": 218.31,
+          "peak_kib": 75520
+        },
+        "unchanged": {
+          "ms": [218.326, 215.674, 219.435],
+          "rss_kib": [75264, 75264, 75008],
+          "median_ms": 218.326,
+          "peak_kib": 75264
+        },
+        "edited": {
+          "ms": [219.614, 213.975, 215.63],
+          "rss_kib": [75520, 74496, 75520],
+          "median_ms": 215.63,
+          "peak_kib": 75520
+        },
+        "no-cache": {
+          "ms": [216.179, 212.656, 212.49],
+          "rss_kib": [75008, 75264, 73984],
+          "median_ms": 212.656,
+          "peak_kib": 75264
+        },
+        "edited-no-cache": {
+          "ms": [218.666, 215.902, 219.846],
+          "rss_kib": [74752, 75264, 74496],
+          "median_ms": 218.666,
+          "peak_kib": 75264
+        }
+      }
+    },
+    "aiofiles": {
+      "inputs": {
+        "sha256": "a4ad40b62c2d212ef1c70ff809b709c3f472f419b68ac18f3091488ecdb81957",
+        "edit": "aiofiles/threadpool/__init__.py",
+        "flags": [],
+        "sources": 10,
+        "stubs": 0,
+        "lines": 984,
+        "bytes": 24951
+      },
+      "reports": {
+        "original": {
+          "sha256": "74024614071240bbf187f82699056c199102028d4d1995f382ce670ab3500a8e",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 0,
+          "unresolved": 25
+        },
+        "edited": {
+          "sha256": "b3598996c44e360232c672c5bf1d00b01e780c15e8b379b04adb219b112ed723",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 0,
+          "unresolved": 25
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [53.217, 55.365, 55.28],
+          "rss_kib": [45824, 45568, 45312],
+          "median_ms": 55.28,
+          "peak_kib": 45824
+        },
+        "unchanged": {
+          "ms": [51.299, 53.462, 54.115],
+          "rss_kib": [46080, 46080, 46336],
+          "median_ms": 53.462,
+          "peak_kib": 46336
+        },
+        "edited": {
+          "ms": [54.391, 54.379, 55.106],
+          "rss_kib": [46592, 46336, 45824],
+          "median_ms": 54.391,
+          "peak_kib": 46592
+        },
+        "no-cache": {
+          "ms": [53.337, 51.738, 52.671],
+          "rss_kib": [45824, 46336, 45568],
+          "median_ms": 52.671,
+          "peak_kib": 46336
+        },
+        "edited-no-cache": {
+          "ms": [57.586, 57.482, 54.595],
+          "rss_kib": [46080, 45568, 46336],
+          "median_ms": 57.482,
+          "peak_kib": 46336
+        }
+      }
+    },
+    "aiosmtpd": {
+      "inputs": {
+        "sha256": "7c2501f9c0bd97de1806bf51bf53265b6a8c220122c1bc515acb47cc57c63296",
+        "edit": "aiosmtpd/smtp.py",
+        "flags": [],
+        "sources": 30,
+        "stubs": 0,
+        "lines": 10600,
+        "bytes": 373760
+      },
+      "reports": {
+        "original": {
+          "sha256": "1ef7e65b3b68ccb672785f0cf1e3072c52e27e84fb99f3fbf6c82e6b9b1fe017",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 31,
+          "unresolved": 1474
+        },
+        "edited": {
+          "sha256": "765278de1723cfbed119c0222cf6d4c8d5d48f110f536866cbae10dbb62036a2",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 31,
+          "unresolved": 1474
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [276.58, 274.07, 275.596],
+          "rss_kib": [96256, 96256, 96256],
+          "median_ms": 275.596,
+          "peak_kib": 96256
+        },
+        "unchanged": {
+          "ms": [274.797, 263.055, 278.072],
+          "rss_kib": [95744, 95744, 96000],
+          "median_ms": 274.797,
+          "peak_kib": 96000
+        },
+        "edited": {
+          "ms": [284.803, 274.59, 273.047],
+          "rss_kib": [95488, 95744, 96768],
+          "median_ms": 274.59,
+          "peak_kib": 96768
+        },
+        "no-cache": {
+          "ms": [271.025, 276.967, 271.961],
+          "rss_kib": [96256, 95744, 95744],
+          "median_ms": 271.961,
+          "peak_kib": 96256
+        },
+        "edited-no-cache": {
+          "ms": [268.96, 282.15, 278.206],
+          "rss_kib": [96512, 95744, 96256],
+          "median_ms": 278.206,
+          "peak_kib": 96512
+        }
+      }
+    },
+    "aiosqlite": {
+      "inputs": {
+        "sha256": "0106488dc361e7facb3b5aee646c2937975c3a934268e09d318bf6c0627a8e70",
+        "edit": "aiosqlite/core.py",
+        "flags": [],
+        "sources": 10,
+        "stubs": 0,
+        "lines": 1308,
+        "bytes": 42939
+      },
+      "reports": {
+        "original": {
+          "sha256": "a7dc5d0c4e31564fcf423983c9d54e8e5d4dd57aec4f0f6a82f921117cf3bda2",
+          "paths": 6,
+          "diagnostics": 6,
+          "warnings": 0,
+          "unresolved": 30
+        },
+        "edited": {
+          "sha256": "741d89ee2fe58de8ee0edcc72c17ae71ab2b35779dd486d9027977527e71bf0c",
+          "paths": 7,
+          "diagnostics": 7,
+          "warnings": 0,
+          "unresolved": 30
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [79.304, 80.803, 80.167],
+          "rss_kib": [52224, 51456, 51456],
+          "median_ms": 80.167,
+          "peak_kib": 52224
+        },
+        "unchanged": {
+          "ms": [79.928, 84.451, 84.334],
+          "rss_kib": [51712, 50944, 51712],
+          "median_ms": 84.334,
+          "peak_kib": 51712
+        },
+        "edited": {
+          "ms": [79.237, 82.888, 77.315],
+          "rss_kib": [51200, 51712, 51456],
+          "median_ms": 79.237,
+          "peak_kib": 51712
+        },
+        "no-cache": {
+          "ms": [79.197, 78.168, 82.556],
+          "rss_kib": [51968, 51456, 51200],
+          "median_ms": 79.197,
+          "peak_kib": 51968
+        },
+        "edited-no-cache": {
+          "ms": [78.236, 84.216, 80.319],
+          "rss_kib": [51968, 50944, 51200],
+          "median_ms": 80.319,
+          "peak_kib": 51968
+        }
+      }
+    },
+    "apscheduler": {
+      "inputs": {
+        "sha256": "74f1e6f0f6cdb968c1d24dd28985e1a1b0a37eaa6a2426553068814f533c2f31",
+        "edit": "apscheduler/schedulers/base.py",
+        "flags": [],
+        "sources": 39,
+        "stubs": 0,
+        "lines": 5566,
+        "bytes": 188048
+      },
+      "reports": {
+        "original": {
+          "sha256": "2450259080c256af779a8e352d351871ae2fc04d54592a02ea0ba5af453bd500",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 23,
+          "unresolved": 899
+        },
+        "edited": {
+          "sha256": "5b3a05ee9d56387a325b838e6f83e523846d378169257380537ce2648989ec7b",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 23,
+          "unresolved": 899
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [82.207, 84.016, 85.556],
+          "rss_kib": [65280, 65280, 65024],
+          "median_ms": 84.016,
+          "peak_kib": 65280
+        },
+        "unchanged": {
+          "ms": [85.265, 84.374, 89.393],
+          "rss_kib": [64512, 65280, 65792],
+          "median_ms": 85.265,
+          "peak_kib": 65792
+        },
+        "edited": {
+          "ms": [81.874, 83.742, 84.033],
+          "rss_kib": [65536, 66048, 66048],
+          "median_ms": 83.742,
+          "peak_kib": 66048
+        },
+        "no-cache": {
+          "ms": [81.903, 82.544, 80.877],
+          "rss_kib": [65024, 64768, 64768],
+          "median_ms": 81.903,
+          "peak_kib": 65024
+        },
+        "edited-no-cache": {
+          "ms": [83.744, 82.605, 86.781],
+          "rss_kib": [65280, 64512, 65280],
+          "median_ms": 83.744,
+          "peak_kib": 65280
+        }
+      }
+    },
+    "arq": {
+      "inputs": {
+        "sha256": "876f2ecc71cc45cb35c9e62f702da1a47bcd631aa4aec049ac26d12ade1d2304",
+        "edit": "arq/worker.py",
+        "flags": [],
+        "sources": 12,
+        "stubs": 0,
+        "lines": 2108,
+        "bytes": 76932
+      },
+      "reports": {
+        "original": {
+          "sha256": "a477a0d3e195db583d619be5fa8663f21e29c7bf23011bfb56ae739cfc71a493",
+          "paths": 12,
+          "diagnostics": 2,
+          "warnings": 7,
+          "unresolved": 183
+        },
+        "edited": {
+          "sha256": "7a641134c8769205e851b9df9a71e3d466694f718478b4baad51917d8a93e94c",
+          "paths": 13,
+          "diagnostics": 3,
+          "warnings": 7,
+          "unresolved": 183
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [374.196, 375.175, 369.857],
+          "rss_kib": [86016, 86016, 85760],
+          "median_ms": 374.196,
+          "peak_kib": 86016
+        },
+        "unchanged": {
+          "ms": [372.638, 372.927, 385.361],
+          "rss_kib": [86016, 86784, 84736],
+          "median_ms": 372.927,
+          "peak_kib": 86784
+        },
+        "edited": {
+          "ms": [366.69, 372.259, 371.925],
+          "rss_kib": [86016, 86016, 86016],
+          "median_ms": 371.925,
+          "peak_kib": 86016
+        },
+        "no-cache": {
+          "ms": [372.659, 373.031, 376.026],
+          "rss_kib": [86272, 86016, 85760],
+          "median_ms": 373.031,
+          "peak_kib": 86272
+        },
+        "edited-no-cache": {
+          "ms": [379.154, 374.518, 371.754],
+          "rss_kib": [86016, 85504, 85760],
+          "median_ms": 374.518,
+          "peak_kib": 86016
+        }
+      }
+    },
+    "asyncssh": {
+      "inputs": {
+        "sha256": "4bd29a39b64f2817161828a20901cf48bc52d280479d9f3e92060855e37e1a46",
+        "edit": "asyncssh/connection.py",
+        "flags": [],
+        "sources": 67,
+        "stubs": 0,
+        "lines": 46718,
+        "bytes": 1707773
+      },
+      "reports": {
+        "original": {
+          "sha256": "4b1ca0cfea71a8cfe2fbe7873518e595132eafb29ca91d9238dbf7da83adfb7e",
+          "paths": 129,
+          "diagnostics": 62,
+          "warnings": 20,
+          "unresolved": 865
+        },
+        "edited": {
+          "sha256": "e1b67b5fe668607013708a942c976992932782f176c1d09b1fe6562e698c347a",
+          "paths": 130,
+          "diagnostics": 63,
+          "warnings": 20,
+          "unresolved": 865
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [704.807, 699.491, 700.181],
+          "rss_kib": [201776, 202392, 202116],
+          "median_ms": 700.181,
+          "peak_kib": 202392
+        },
+        "unchanged": {
+          "ms": [713.4, 705.96, 707.162],
+          "rss_kib": [202688, 203220, 202820],
+          "median_ms": 707.162,
+          "peak_kib": 203220
+        },
+        "edited": {
+          "ms": [700.502, 698.064, 697.818],
+          "rss_kib": [201516, 202436, 201824],
+          "median_ms": 698.064,
+          "peak_kib": 202436
+        },
+        "no-cache": {
+          "ms": [702.369, 702.881, 698.965],
+          "rss_kib": [203572, 203084, 202280],
+          "median_ms": 702.369,
+          "peak_kib": 203572
+        },
+        "edited-no-cache": {
+          "ms": [699.174, 708.338, 706.99],
+          "rss_kib": [202016, 201712, 201988],
+          "median_ms": 706.99,
+          "peak_kib": 202016
+        }
+      }
+    },
+    "click": {
+      "inputs": {
+        "sha256": "9c51427b59af057f5194892fd2df9381efda6211e97a707563d531f4fd63c459",
+        "edit": "click/core.py",
+        "flags": [],
+        "sources": 16,
+        "stubs": 0,
+        "lines": 10205,
+        "bytes": 349894
+      },
+      "reports": {
+        "original": {
+          "sha256": "5fdeb5a68168ee27f53b8d8c8db61107f4f892163dbcbfbb3d499d3723629d17",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 0,
+          "unresolved": 166
+        },
+        "edited": {
+          "sha256": "a66bf0b0e66347dd113c7904dc66485e22baaae97b494f077864a6ba688df6a8",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 0,
+          "unresolved": 166
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [157.429, 162.639, 158.982],
+          "rss_kib": [73984, 73984, 73984],
+          "median_ms": 158.982,
+          "peak_kib": 73984
+        },
+        "unchanged": {
+          "ms": [157.308, 158.497, 162.252],
+          "rss_kib": [74240, 73472, 73728],
+          "median_ms": 158.497,
+          "peak_kib": 74240
+        },
+        "edited": {
+          "ms": [155.618, 159.59, 163.026],
+          "rss_kib": [73984, 73216, 74240],
+          "median_ms": 159.59,
+          "peak_kib": 74240
+        },
+        "no-cache": {
+          "ms": [159.614, 154.554, 171.822],
+          "rss_kib": [74496, 73472, 73472],
+          "median_ms": 159.614,
+          "peak_kib": 74496
+        },
+        "edited-no-cache": {
+          "ms": [159.09, 162.472, 157.313],
+          "rss_kib": [74240, 73216, 73216],
+          "median_ms": 159.09,
+          "peak_kib": 74240
+        }
+      }
+    },
+    "discord.py": {
+      "inputs": {
+        "sha256": "c698baf8a2d54c84320f62dc67f9bbd131d212d1ff99201f3ef0cc808b3183f7",
+        "edit": "discord/message.py",
+        "flags": [],
+        "sources": 128,
+        "stubs": 0,
+        "lines": 82084,
+        "bytes": 2842623
+      },
+      "reports": {
+        "original": {
+          "sha256": "3714a23d6383f67312060076c027a6e87ea8f60bf3dfddc8c0f2cdb1605a040c",
+          "paths": 4,
+          "diagnostics": 4,
+          "warnings": 13,
+          "unresolved": 2271
+        },
+        "edited": {
+          "sha256": "f4052799dcbe2fae1004c7c51bf14d86d3bc418ff5f4d45b67b7d4f69795b580",
+          "paths": 5,
+          "diagnostics": 5,
+          "warnings": 13,
+          "unresolved": 2271
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [642.395, 633.413, 630.376],
+          "rss_kib": [265584, 264448, 265164],
+          "median_ms": 633.413,
+          "peak_kib": 265584
+        },
+        "unchanged": {
+          "ms": [637.615, 632.186, 625.939],
+          "rss_kib": [265920, 265216, 264592],
+          "median_ms": 632.186,
+          "peak_kib": 265920
+        },
+        "edited": {
+          "ms": [632.001, 629.408, 647.861],
+          "rss_kib": [266436, 266980, 264352],
+          "median_ms": 632.001,
+          "peak_kib": 266980
+        },
+        "no-cache": {
+          "ms": [630.427, 642.065, 632.942],
+          "rss_kib": [265640, 265328, 263388],
+          "median_ms": 632.942,
+          "peak_kib": 265640
+        },
+        "edited-no-cache": {
+          "ms": [639.528, 634.163, 622.02],
+          "rss_kib": [265116, 265712, 263724],
+          "median_ms": 634.163,
+          "peak_kib": 265712
+        }
+      }
+    },
+    "fastapi": {
+      "inputs": {
+        "sha256": "c6e00ba89ebbeb44ecace97901d5cbc5ef822f33ae23dad8e62b040767410de1",
+        "edit": "fastapi/routing.py",
+        "flags": [],
+        "sources": 44,
+        "stubs": 0,
+        "lines": 17866,
+        "bytes": 643511
+      },
+      "reports": {
+        "original": {
+          "sha256": "2039a0262878b12c85abc1b3324f996be806afcfe4f85a03db38d3721fede744",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 105,
+          "unresolved": 392
+        },
+        "edited": {
+          "sha256": "6df2c0e529c11905847412e4bdd1f62be07f29340024532576cccd31577f619b",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 105,
+          "unresolved": 392
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [97.803, 91.199, 95.17],
+          "rss_kib": [71936, 71424, 71168],
+          "median_ms": 95.17,
+          "peak_kib": 71936
+        },
+        "unchanged": {
+          "ms": [85.845, 90.437, 85.882],
+          "rss_kib": [71936, 71936, 72448],
+          "median_ms": 85.882,
+          "peak_kib": 72448
+        },
+        "edited": {
+          "ms": [94.467, 91.654, 97.505],
+          "rss_kib": [71936, 71168, 71424],
+          "median_ms": 94.467,
+          "peak_kib": 71936
+        },
+        "no-cache": {
+          "ms": [87.743, 97.549, 90.072],
+          "rss_kib": [70912, 71168, 70912],
+          "median_ms": 90.072,
+          "peak_kib": 71168
+        },
+        "edited-no-cache": {
+          "ms": [92.063, 91.489, 94.776],
+          "rss_kib": [70400, 72448, 71168],
+          "median_ms": 92.063,
+          "peak_kib": 72448
+        }
+      }
+    },
+    "httpcore": {
+      "inputs": {
+        "sha256": "02dd7aefe53ae243b40f802760dea4a917c413ff5f1b94767e9c9a23fb0b2818",
+        "edit": "httpcore/_async/connection_pool.py",
+        "flags": [],
+        "sources": 31,
+        "stubs": 0,
+        "lines": 7139,
+        "bytes": 261935
+      },
+      "reports": {
+        "original": {
+          "sha256": "f7d685b2c9062e16381ea13baa8b20523bbeff5f9a82e51b8f0e4ae84fc6ccde",
+          "paths": 3,
+          "diagnostics": 2,
+          "warnings": 19,
+          "unresolved": 237
+        },
+        "edited": {
+          "sha256": "c386594ef00d00b96f5c06ddf6822b0fd8f2df3e1959c4e2f570fa77e2ce3029",
+          "paths": 4,
+          "diagnostics": 3,
+          "warnings": 19,
+          "unresolved": 237
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [126.669, 123.8, 124.14],
+          "rss_kib": [65536, 64256, 65280],
+          "median_ms": 124.14,
+          "peak_kib": 65536
+        },
+        "unchanged": {
+          "ms": [124.04, 126.856, 127.134],
+          "rss_kib": [65024, 65024, 65536],
+          "median_ms": 126.856,
+          "peak_kib": 65536
+        },
+        "edited": {
+          "ms": [131.409, 129.746, 123.437],
+          "rss_kib": [65024, 64512, 65280],
+          "median_ms": 129.746,
+          "peak_kib": 65280
+        },
+        "no-cache": {
+          "ms": [120.823, 127.939, 121.603],
+          "rss_kib": [64768, 64512, 65536],
+          "median_ms": 121.603,
+          "peak_kib": 65536
+        },
+        "edited-no-cache": {
+          "ms": [124.605, 124.466, 120.048],
+          "rss_kib": [64768, 64764, 65024],
+          "median_ms": 124.466,
+          "peak_kib": 65024
+        }
+      }
+    },
+    "httpx": {
+      "inputs": {
+        "sha256": "88bc9597e46beb1b7c34702ef8e67783046f10eaa95ee78434862798f131bdea",
+        "edit": "httpx/_client.py",
+        "flags": [],
+        "sources": 23,
+        "stubs": 0,
+        "lines": 8828,
+        "bytes": 284396
+      },
+      "reports": {
+        "original": {
+          "sha256": "2bf67aa624400cb71c86cb89e099397b5c41d87972a573cf7537fd33ec32e9c8",
+          "paths": 4,
+          "diagnostics": 1,
+          "warnings": 8,
+          "unresolved": 201
+        },
+        "edited": {
+          "sha256": "90db8978b51eb1131f33b2c4cdae0f7af6ee2227550608c16b6c85200ef149de",
+          "paths": 5,
+          "diagnostics": 2,
+          "warnings": 8,
+          "unresolved": 201
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [737.793, 749.931, 752.255],
+          "rss_kib": [149612, 149756, 149904],
+          "median_ms": 749.931,
+          "peak_kib": 149904
+        },
+        "unchanged": {
+          "ms": [744.111, 738.378, 755.746],
+          "rss_kib": [150760, 150564, 149696],
+          "median_ms": 744.111,
+          "peak_kib": 150760
+        },
+        "edited": {
+          "ms": [744.0, 747.173, 744.192],
+          "rss_kib": [149836, 149504, 148628],
+          "median_ms": 744.192,
+          "peak_kib": 149836
+        },
+        "no-cache": {
+          "ms": [743.142, 741.056, 746.995],
+          "rss_kib": [149844, 150160, 149584],
+          "median_ms": 743.142,
+          "peak_kib": 150160
+        },
+        "edited-no-cache": {
+          "ms": [735.753, 743.831, 739.546],
+          "rss_kib": [149876, 149760, 150296],
+          "median_ms": 739.546,
+          "peak_kib": 150296
+        }
+      }
+    },
+    "jinja2": {
+      "inputs": {
+        "sha256": "b99683f9161bf0838c5b1f92a7458eada21bf7bc61fb7a9f2a86a94355307587",
+        "edit": "jinja2/environment.py",
+        "flags": [],
+        "sources": 25,
+        "stubs": 0,
+        "lines": 14425,
+        "bytes": 490066
+      },
+      "reports": {
+        "original": {
+          "sha256": "3bb5e4584a8d72abaccd56990285c5b11ee0dbc76ce6fdb31d3bb977168b5625",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 1,
+          "unresolved": 373
+        },
+        "edited": {
+          "sha256": "caff824c9914134cb8ba8501f3bfc95490196c3b20107d1bb924dada2568e2ae",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 1,
+          "unresolved": 373
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [293.868, 292.902, 289.547],
+          "rss_kib": [97268, 97536, 97536],
+          "median_ms": 292.902,
+          "peak_kib": 97536
+        },
+        "unchanged": {
+          "ms": [286.241, 286.376, 289.66],
+          "rss_kib": [97536, 97280, 97536],
+          "median_ms": 286.376,
+          "peak_kib": 97536
+        },
+        "edited": {
+          "ms": [284.601, 301.605, 291.167],
+          "rss_kib": [97280, 98048, 98500],
+          "median_ms": 291.167,
+          "peak_kib": 98500
+        },
+        "no-cache": {
+          "ms": [283.09, 291.979, 289.621],
+          "rss_kib": [98304, 96768, 97280],
+          "median_ms": 289.621,
+          "peak_kib": 98304
+        },
+        "edited-no-cache": {
+          "ms": [287.308, 285.668, 298.333],
+          "rss_kib": [97792, 97280, 97792],
+          "median_ms": 287.308,
+          "peak_kib": 97792
+        }
+      }
+    },
+    "mcp": {
+      "inputs": {
+        "sha256": "3c49dc479372d99db1593c74f756888b7e8389e21e04158eb059ed374f89d85d",
+        "edit": "mcp/server/fastmcp/server.py",
+        "flags": [],
+        "sources": 72,
+        "stubs": 0,
+        "lines": 11411,
+        "bytes": 395613
+      },
+      "reports": {
+        "original": {
+          "sha256": "b3d2dd7d0d979579c133e43dc867b5d9ca6b74771d7f3aef214393234fae0a65",
+          "paths": 2,
+          "diagnostics": 2,
+          "warnings": 142,
+          "unresolved": 702
+        },
+        "edited": {
+          "sha256": "25dc8f313de3cebfcb5fe1940239b56042306ca84ad32ca7d719234307715ef4",
+          "paths": 3,
+          "diagnostics": 3,
+          "warnings": 142,
+          "unresolved": 702
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [121.727, 118.923, 111.529],
+          "rss_kib": [86168, 87296, 86192],
+          "median_ms": 118.923,
+          "peak_kib": 87296
+        },
+        "unchanged": {
+          "ms": [115.769, 116.63, 111.022],
+          "rss_kib": [86272, 86048, 87188],
+          "median_ms": 115.769,
+          "peak_kib": 87188
+        },
+        "edited": {
+          "ms": [116.708, 118.107, 109.383],
+          "rss_kib": [86272, 86256, 86336],
+          "median_ms": 116.708,
+          "peak_kib": 86336
+        },
+        "no-cache": {
+          "ms": [107.381, 116.568, 120.023],
+          "rss_kib": [86016, 86312, 86528],
+          "median_ms": 116.568,
+          "peak_kib": 86528
+        },
+        "edited-no-cache": {
+          "ms": [108.206, 111.259, 115.386],
+          "rss_kib": [87100, 85828, 87080],
+          "median_ms": 111.259,
+          "peak_kib": 87100
+        }
+      }
+    },
+    "pydantic": {
+      "inputs": {
+        "sha256": "99dd8ab3046f5e3a1bf44323c34ef7e8e469dae46891a40adde14c4850528b7b",
+        "edit": "pydantic/main.py",
+        "flags": [],
+        "sources": 104,
+        "stubs": 0,
+        "lines": 44041,
+        "bytes": 1689077
+      },
+      "reports": {
+        "original": {
+          "sha256": "eaedf2526f0b5e19fb509099818ed542375a5b0680effbb98b4d0e60f7c937b7",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 99,
+          "unresolved": 2520
+        },
+        "edited": {
+          "sha256": "781716f4e205a5c8556b1ae6680dec19a4791357999aa030b5b6cd7e05ddd538",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 99,
+          "unresolved": 2520
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [662.59, 660.344, 653.808],
+          "rss_kib": [203620, 202672, 202536],
+          "median_ms": 660.344,
+          "peak_kib": 203620
+        },
+        "unchanged": {
+          "ms": [668.303, 672.934, 663.212],
+          "rss_kib": [203240, 203096, 202848],
+          "median_ms": 668.303,
+          "peak_kib": 203240
+        },
+        "edited": {
+          "ms": [655.55, 654.717, 659.703],
+          "rss_kib": [202220, 204520, 203716],
+          "median_ms": 655.55,
+          "peak_kib": 204520
+        },
+        "no-cache": {
+          "ms": [656.279, 656.979, 651.817],
+          "rss_kib": [202616, 202564, 201712],
+          "median_ms": 656.279,
+          "peak_kib": 202616
+        },
+        "edited-no-cache": {
+          "ms": [661.993, 660.951, 656.111],
+          "rss_kib": [201856, 201692, 201636],
+          "median_ms": 660.951,
+          "peak_kib": 201856
+        }
+      }
+    },
+    "python-telegram-bot": {
+      "inputs": {
+        "sha256": "9b0b0e5166ecad9d4192a3286130a17473423e0c44edb36866a09f0c9ef9e9cd",
+        "edit": "telegram/ext/_extbot.py",
+        "flags": [],
+        "sources": 210,
+        "stubs": 0,
+        "lines": 73960,
+        "bytes": 2995879
+      },
+      "reports": {
+        "original": {
+          "sha256": "597c7deb956802c1feee82349177953d290359fffd7408d6bfff02addf3d0f23",
+          "paths": 169,
+          "diagnostics": 13,
+          "warnings": 9,
+          "unresolved": 512
+        },
+        "edited": {
+          "sha256": "a974f623ec618be35d4fddb444723adeb81e7ebedeef7ac71a4f1384c095598c",
+          "paths": 170,
+          "diagnostics": 14,
+          "warnings": 9,
+          "unresolved": 512
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [615.847, 607.47, 590.962],
+          "rss_kib": [199904, 200436, 200700],
+          "median_ms": 607.47,
+          "peak_kib": 200700
+        },
+        "unchanged": {
+          "ms": [596.989, 600.081, 592.989],
+          "rss_kib": [200688, 200948, 201724],
+          "median_ms": 596.989,
+          "peak_kib": 201724
+        },
+        "edited": {
+          "ms": [611.797, 596.607, 603.313],
+          "rss_kib": [200180, 200948, 201216],
+          "median_ms": 603.313,
+          "peak_kib": 201216
+        },
+        "no-cache": {
+          "ms": [593.181, 599.442, 615.658],
+          "rss_kib": [201464, 200428, 201472],
+          "median_ms": 599.442,
+          "peak_kib": 201472
+        },
+        "edited-no-cache": {
+          "ms": [592.001, 603.376, 594.993],
+          "rss_kib": [201984, 199168, 200948],
+          "median_ms": 594.993,
+          "peak_kib": 201984
+        }
+      }
+    },
+    "redis": {
+      "inputs": {
+        "sha256": "56f78132f6a367bb7766cbae8409e9101135fac4190547709cf6b374ccc036b7",
+        "edit": "redis/asyncio/cluster.py",
+        "flags": [],
+        "sources": 70,
+        "stubs": 0,
+        "lines": 31125,
+        "bytes": 1095659
+      },
+      "reports": {
+        "original": {
+          "sha256": "58d6f6264e447b62a1a71a2029c95b50b05b7c0bde26ab5ac934fb96b315c20b",
+          "paths": 10,
+          "diagnostics": 4,
+          "warnings": 4,
+          "unresolved": 2371
+        },
+        "edited": {
+          "sha256": "f52e630da3ed9374ff41e533ff2438d494b3cc99ad13c4901276dcca8db7c68b",
+          "paths": 11,
+          "diagnostics": 5,
+          "warnings": 4,
+          "unresolved": 2371
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [542.864, 571.304, 592.436],
+          "rss_kib": [164580, 164352, 162800],
+          "median_ms": 571.304,
+          "peak_kib": 164580
+        },
+        "unchanged": {
+          "ms": [535.552, 599.907, 544.524],
+          "rss_kib": [163832, 162264, 164096],
+          "median_ms": 544.524,
+          "peak_kib": 164096
+        },
+        "edited": {
+          "ms": [545.082, 564.349, 544.187],
+          "rss_kib": [164864, 164352, 163828],
+          "median_ms": 545.082,
+          "peak_kib": 164864
+        },
+        "no-cache": {
+          "ms": [539.786, 523.757, 544.712],
+          "rss_kib": [164040, 164344, 164088],
+          "median_ms": 539.786,
+          "peak_kib": 164344
+        },
+        "edited-no-cache": {
+          "ms": [538.722, 537.156, 543.927],
+          "rss_kib": [164092, 164608, 162804],
+          "median_ms": 538.722,
+          "peak_kib": 164608
+        }
+      }
+    },
+    "scrapy": {
+      "inputs": {
+        "sha256": "22aebd06a6132bb3488a99dcbbe5ab92d8364248b7f1559ed91bc69d7e83b832",
+        "edit": "scrapy/pipelines/files.py",
+        "flags": [],
+        "sources": 170,
+        "stubs": 0,
+        "lines": 25524,
+        "bytes": 888242
+      },
+      "reports": {
+        "original": {
+          "sha256": "5e118245a6032ede78f5273a2a4bfef2552d83d9723089b9a3a47efed6eed081",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 215,
+          "unresolved": 1372
+        },
+        "edited": {
+          "sha256": "ff1521bee274ab80ee4693a2c24d7608e8ecd56758a924efb3d83148d2f30e24",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 215,
+          "unresolved": 1372
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [510.357, 515.146, 508.562],
+          "rss_kib": [170744, 169984, 169720],
+          "median_ms": 510.357,
+          "peak_kib": 170744
+        },
+        "unchanged": {
+          "ms": [517.32, 510.519, 509.406],
+          "rss_kib": [169704, 169704, 169728],
+          "median_ms": 510.519,
+          "peak_kib": 169728
+        },
+        "edited": {
+          "ms": [514.076, 505.469, 502.162],
+          "rss_kib": [169216, 170228, 170748],
+          "median_ms": 505.469,
+          "peak_kib": 170748
+        },
+        "no-cache": {
+          "ms": [512.281, 515.692, 510.655],
+          "rss_kib": [170496, 170208, 169200],
+          "median_ms": 512.281,
+          "peak_kib": 170496
+        },
+        "edited-no-cache": {
+          "ms": [513.719, 500.083, 510.475],
+          "rss_kib": [170732, 169720, 168448],
+          "median_ms": 510.475,
+          "peak_kib": 170732
+        }
+      }
+    },
+    "sqlalchemy": {
+      "inputs": {
+        "sha256": "532411c615c87be02d370d1eb542ee637fe8860096359933c6922ab92818f0e5",
+        "edit": "sqlalchemy/orm/session.py",
+        "flags": [],
+        "sources": 255,
+        "stubs": 0,
+        "lines": 234667,
+        "bytes": 7929406
+      },
+      "reports": {
+        "original": {
+          "sha256": "25002deedba456809bea88e9e66b1ae2c182d26f8a9af1587f7438788a7f13e8",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 60,
+          "unresolved": 14018
+        },
+        "edited": {
+          "sha256": "a00a07fba46370f223db7c96df95b75be26ad84b913462a8e971e7bed4c05367",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 60,
+          "unresolved": 14018
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [1354.599, 1351.477, 1382.708],
+          "rss_kib": [559280, 561524, 560044],
+          "median_ms": 1354.599,
+          "peak_kib": 561524
+        },
+        "unchanged": {
+          "ms": [1349.991, 1390.261, 1398.204],
+          "rss_kib": [559384, 560020, 561384],
+          "median_ms": 1390.261,
+          "peak_kib": 561384
+        },
+        "edited": {
+          "ms": [1368.503, 1403.023, 1378.837],
+          "rss_kib": [558548, 560036, 560816],
+          "median_ms": 1378.837,
+          "peak_kib": 560816
+        },
+        "no-cache": {
+          "ms": [1345.705, 1364.858, 1370.319],
+          "rss_kib": [558496, 559968, 560908],
+          "median_ms": 1364.858,
+          "peak_kib": 560908
+        },
+        "edited-no-cache": {
+          "ms": [1366.333, 1363.268, 1353.181],
+          "rss_kib": [558272, 559736, 558972],
+          "median_ms": 1363.268,
+          "peak_kib": 559736
+        }
+      }
+    },
+    "starlette": {
+      "inputs": {
+        "sha256": "8f282b459268fef564f2e18ebe98503383b4bb9028575ad6f5cefe99b3afaf55",
+        "edit": "starlette/routing.py",
+        "flags": [],
+        "sources": 34,
+        "stubs": 0,
+        "lines": 6633,
+        "bytes": 246166
+      },
+      "reports": {
+        "original": {
+          "sha256": "3a249a0de264894f1885be489abd1288c3c44e15f632131ec92eb3e5b1cc286e",
+          "paths": 2,
+          "diagnostics": 2,
+          "warnings": 22,
+          "unresolved": 565
+        },
+        "edited": {
+          "sha256": "e827d6034f3cf780441eac81b6145597e7c4066749e6125b796bb812ca2facb6",
+          "paths": 3,
+          "diagnostics": 3,
+          "warnings": 22,
+          "unresolved": 565
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [673.221, 682.846, 667.381],
+          "rss_kib": [128256, 128768, 128512],
+          "median_ms": 673.221,
+          "peak_kib": 128768
+        },
+        "unchanged": {
+          "ms": [678.599, 669.047, 668.191],
+          "rss_kib": [128512, 128512, 129280],
+          "median_ms": 669.047,
+          "peak_kib": 129280
+        },
+        "edited": {
+          "ms": [673.95, 677.417, 673.936],
+          "rss_kib": [129280, 129280, 129024],
+          "median_ms": 673.95,
+          "peak_kib": 129280
+        },
+        "no-cache": {
+          "ms": [663.545, 669.419, 653.541],
+          "rss_kib": [130048, 129024, 129024],
+          "median_ms": 663.545,
+          "peak_kib": 130048
+        },
+        "edited-no-cache": {
+          "ms": [664.203, 667.106, 673.444],
+          "rss_kib": [128768, 128512, 129024],
+          "median_ms": 667.106,
+          "peak_kib": 129024
+        }
+      }
+    },
+    "tortoise-orm": {
+      "inputs": {
+        "sha256": "98bc61add818e1039dfd44ac1f3d8077d41773dbb4f87523f477d321e44133dc",
+        "edit": "tortoise/queryset.py",
+        "flags": [],
+        "sources": 92,
+        "stubs": 0,
+        "lines": 16446,
+        "bytes": 582386
+      },
+      "reports": {
+        "original": {
+          "sha256": "118a7d8928d26205cdbb85943b37d802282a28a04ea8856dd134eb77b11d45b7",
+          "paths": 21,
+          "diagnostics": 7,
+          "warnings": 110,
+          "unresolved": 965
+        },
+        "edited": {
+          "sha256": "9509fa8e9984dab9407a2fad8d4c22af98db33ad7654724cbb861a8d8bc5fa92",
+          "paths": 22,
+          "diagnostics": 8,
+          "warnings": 110,
+          "unresolved": 965
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [409.038, 447.842, 422.377],
+          "rss_kib": [125168, 123648, 125436],
+          "median_ms": 422.377,
+          "peak_kib": 125436
+        },
+        "unchanged": {
+          "ms": [411.236, 438.431, 429.695],
+          "rss_kib": [124668, 125696, 124928],
+          "median_ms": 429.695,
+          "peak_kib": 125696
+        },
+        "edited": {
+          "ms": [407.538, 424.869, 414.415],
+          "rss_kib": [125440, 124916, 125176],
+          "median_ms": 414.415,
+          "peak_kib": 125440
+        },
+        "no-cache": {
+          "ms": [414.717, 414.363, 405.181],
+          "rss_kib": [124416, 124396, 124408],
+          "median_ms": 414.363,
+          "peak_kib": 124416
+        },
+        "edited-no-cache": {
+          "ms": [408.094, 411.995, 412.382],
+          "rss_kib": [124916, 125440, 125176],
+          "median_ms": 411.995,
+          "peak_kib": 125440
+        }
+      }
+    },
+    "uvicorn": {
+      "inputs": {
+        "sha256": "faec5468ff18e46f5bbaae8ce1ed621bbb6c3826a344a7f1067be7af994fed55",
+        "edit": "uvicorn/protocols/http/h11_impl.py",
+        "flags": [],
+        "sources": 38,
+        "stubs": 0,
+        "lines": 5262,
+        "bytes": 188059
+      },
+      "reports": {
+        "original": {
+          "sha256": "fe11d111e9e81583ece2c3bada03920cb712be7efeeb4dcf4da1bceebc949055",
+          "paths": 5,
+          "diagnostics": 5,
+          "warnings": 26,
+          "unresolved": 253
+        },
+        "edited": {
+          "sha256": "87266ec6a8be7437f0a32617d54413043291aad367596caf5f8ee1a4aa5051c4",
+          "paths": 6,
+          "diagnostics": 6,
+          "warnings": 26,
+          "unresolved": 253
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [473.38, 475.804, 474.786],
+          "rss_kib": [111104, 110592, 110592],
+          "median_ms": 474.786,
+          "peak_kib": 111104
+        },
+        "unchanged": {
+          "ms": [471.32, 468.283, 472.236],
+          "rss_kib": [111360, 110336, 110848],
+          "median_ms": 471.32,
+          "peak_kib": 111360
+        },
+        "edited": {
+          "ms": [469.58, 469.64, 472.519],
+          "rss_kib": [110080, 111348, 111104],
+          "median_ms": 469.64,
+          "peak_kib": 111348
+        },
+        "no-cache": {
+          "ms": [472.195, 470.69, 472.065],
+          "rss_kib": [110336, 110336, 111360],
+          "median_ms": 472.065,
+          "peak_kib": 111360
+        },
+        "edited-no-cache": {
+          "ms": [470.755, 467.816, 471.996],
+          "rss_kib": [111360, 110336, 110336],
+          "median_ms": 470.755,
+          "peak_kib": 111360
+        }
+      }
+    },
+    "websockets": {
+      "inputs": {
+        "sha256": "50c37f1007583f5c3d75728e162fa8d2284d0ee020549a7938395e1e291fe1c1",
+        "edit": "websockets/asyncio/connection.py",
+        "flags": [],
+        "sources": 47,
+        "stubs": 1,
+        "lines": 17144,
+        "bytes": 606993
+      },
+      "reports": {
+        "original": {
+          "sha256": "8a19e2ccd6f531492198ef31c9ec6ced8bb2238d6c6635ba9610aeaabd9a5652",
+          "paths": 0,
+          "diagnostics": 0,
+          "warnings": 8,
+          "unresolved": 290
+        },
+        "edited": {
+          "sha256": "4a661e36443a1d25e1098c0a8b6f7dce6a0892bd2dd94c675e0a513cbee3be3d",
+          "paths": 1,
+          "diagnostics": 1,
+          "warnings": 8,
+          "unresolved": 290
+        }
+      },
+      "measurements": {
+        "fresh": {
+          "ms": [124.201, 116.995, 121.64],
+          "rss_kib": [85248, 84736, 85504],
+          "median_ms": 121.64,
+          "peak_kib": 85504
+        },
+        "unchanged": {
+          "ms": [124.976, 125.613, 122.854],
+          "rss_kib": [84992, 86016, 84480],
+          "median_ms": 124.976,
+          "peak_kib": 86016
+        },
+        "edited": {
+          "ms": [126.747, 124.105, 121.066],
+          "rss_kib": [86272, 84480, 85504],
+          "median_ms": 124.105,
+          "peak_kib": 86272
+        },
+        "no-cache": {
+          "ms": [121.932, 118.388, 119.279],
+          "rss_kib": [84992, 84728, 84736],
+          "median_ms": 119.279,
+          "peak_kib": 84992
+        },
+        "edited-no-cache": {
+          "ms": [124.169, 117.179, 127.23],
+          "rss_kib": [85248, 85500, 85236],
+          "median_ms": 124.169,
+          "peak_kib": 85500
+        }
+      }
+    }
+  }
+}

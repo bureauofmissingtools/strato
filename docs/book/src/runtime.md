@@ -25,7 +25,7 @@ On Python 3.9 or newer, replace `load()` inside `preview` with `await asyncio.to
 
 ## Interpret a recording
 
-The [development build](./installation.md#unstable) prints loop coverage, timer lag and up to three sites ranked by total elapsed time to stderr after a successful run. The program keeps stdout. Each recording replaces `strato-runtime.json` by default. Choose separate filenames with [`--output FILE`](./supporting-systems.md#record-options) to compare runs.
+Strato prints loop coverage, timer lag and up to three sites ranked by total elapsed time to stderr after a successful run. The program keeps stdout. Each recording replaces `strato-runtime.json` by default. Choose separate filenames with [`--output FILE`](./supporting-systems.md#record-options) to compare runs.
 
 Open the JSON file to see all `observations`. Each entry gives a project-relative file and line when known, the operation, call count, total and maximum milliseconds, and number of calls at or above `threshold_ms` (10 by default). Short calls still contribute to the count and total. Times from concurrent workers can add up to more than the elapsed time of the job.
 
@@ -52,7 +52,7 @@ A duration includes processing inside the client, callbacks and profiler overhea
 ## Check probe coverage
 
 - **Startup.** Strato uses a temporary `sitecustomize` on `PYTHONPATH`. Run the Python interpreter directly without `-I`, `-E` or `-S`. The target environment does not need Strato installed.
-- **Processes.** On systems with Python fork hooks, the development build combines measurements from the original interpreter and new loops in forked workers. Each worker saves its cumulative measurements when a loop run returns, even if the worker later uses `os._exit`. Wait for workers to finish and let the original interpreter exit normally. A killed worker can lose measurements since its last completed run. Separate interpreters started by spawn or exec do not inherit the probe. Record their workload directly.
+- **Processes.** On systems with Python fork hooks, Strato combines measurements from the original interpreter and new loops in forked workers. Each worker saves its cumulative measurements when a loop run returns, even if the worker later uses `os._exit`. Wait for workers to finish and let the original interpreter exit normally. A killed worker can lose measurements since its last completed run. Separate interpreters started by spawn or exec do not inherit the probe. Record their workload directly.
 - **Loops.** Check `profiled_runs` against `loop_runs`. The probe watches the thread running the standard `asyncio.BaseEventLoop.run_forever` method. An existing profiler can prevent call profiling and replacing the probe during a run can interrupt it. Executor threads and alternative loop implementations can escape observation.
 - **Operations.** The probe covers selected implementations. Different drivers, patched methods, async clients, import machinery and native calls without profiler events can escape detection.
 - **Data.** The recording omits arguments such as query text, URLs and file paths passed to operations, along with locals and source text. External or unknown paths have no file or line. Check `dropped_calls` for calls excluded by the limit of 4,096 distinct sites per process and in the combined recording.

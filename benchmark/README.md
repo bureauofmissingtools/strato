@@ -5,8 +5,9 @@ Each case times five separate invocations of `strato check . --output json` per 
 The suite runs independently of the regression fixtures and CI. It never installs,
 imports or runs the Python projects it scans.
 
-See the [mixed-project profile and optimization plan](profile-stack-500.md) for
-phase timings, cache hit counts and scheduling experiments.
+See the [full before-and-after results](performance-2026-12-24.md) for
+all 30 projects. The [initial mixed-project profile](profile-stack-500.md)
+breaks down phase timings, cache hit counts and scheduling experiments.
 
 ## Run and compare
 
@@ -151,5 +152,5 @@ and 9,022 unresolved calls. Reports matched their respective controls.
 
 On this host the mixed project's unchanged median was 25 ms faster with caching,
 while the edited median was 6 ms slower. Both differences are smaller than the
-variation within each set of samples. Profile the mixed scan before assuming
-syntax reuse will close the gap.
+variation within each set of samples. The [follow-up profile](profile-stack-500.md)
+shows where Strato spent the remaining time.

@@ -1,6 +1,6 @@
 # Prioritize blocking fixes
 
-Start with `strato check .`. On the [development build](./installation.md#unstable), when several candidates compete for the shortlist, Strato estimates the effect of offloading each synchronous helper on its own. It checks for other routes to the same blocker and leaves the source unchanged.
+Start with `strato check .`. When several candidates compete for the shortlist, Strato estimates the effect of offloading each synchronous helper on its own. It checks for other routes to the same blocker and leaves the source unchanged.
 
 An async entry **clears** when it loses its last reported finding. The default text view ranks helper fixes by entries cleared, then entries affected, then findings removed. It counts only application and library callers when present. Direct calls have no helper projection. The finding budget still counts every unsuppressed path.
 
