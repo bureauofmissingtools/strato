@@ -42,7 +42,7 @@ See [supported platforms and version pinning](https://missingtools.dev/strato/in
 
 Strato groups blocking sites by function and operation, separates tests and examples, and shows up to three candidates. Run `strato check . --details` for all groups.
 
-To see how often supported calls run, [record a trusted asyncio workload](https://missingtools.dev/strato/runtime.html) before and after your change. For example, if your project has a representative benchmark, run `strato record -- python benchmark.py`. This executes your program. Compare throughput or latency under the same load and rerun `strato check .` to verify the fix.
+To see how often supported calls run, [record a trusted asyncio workload](https://missingtools.dev/strato/runtime.html) before and after your change. For example, if your project has a representative workload, run `strato record -- python workload.py`. This executes your program. Compare throughput or latency under the same load and rerun `strato check .` to verify the fix.
 
 ## Catch regressions in a pull request
 

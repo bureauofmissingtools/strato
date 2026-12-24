@@ -328,8 +328,8 @@ def check(binary, root):
     assert wrapped["coverage"]["analyzed_files"] == ["main.py", "pool.py"]
     assert [d["primary_location"]["line"] for d in wrapped["diagnostics"]] == [7]
     small, dispatch, large = blocks("appendix-d-configuration-schema.md", "toml")
-    assert dispatch.strip() == "{{#include ../../../tests/corpus/aiohttp-file-payload.toml}}"
-    model = (ROOT / "tests/corpus/aiohttp-file-payload.toml").read_text(encoding="utf-8")
+    assert dispatch.strip() == "{{#include ../../../examples/aiohttp-file-payload.toml}}"
+    model = (ROOT / "examples/aiohttp-file-payload.toml").read_text(encoding="utf-8")
     payload = project(
         "model",
         {

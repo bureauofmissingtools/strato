@@ -73,7 +73,7 @@ Strato follows concrete construction through plain initializer stores, local cop
 
 A direct write replaces earlier evidence for that object, including through a local alias. A conditional write, deletion or passing the object to code that could mutate it can lose field information. An earlier local copy of the field still refers to its original value. The analysis tracks up to three nested field names to bound recursive forwarding. It handles straight-line initializers and single inheritance. Complex initializers, arbitrary decorators, custom attribute hooks and indirect mutation can leave gaps.
 
-See the [receiver regression cases](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/tests/object_dispatch.rs) and the [aiohttp validation](./validation.md#reviewed-asyncio-examples). A factory or registry can hide the concrete type. For a verified runtime mapping, use [property dispatch](./appendix-d-configuration-schema.md#runtime-property-dispatch).
+See the [receiver regression cases](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/tests/object_dispatch.rs). A factory or registry can hide the concrete type. For a verified runtime mapping, use [property dispatch](./appendix-d-configuration-schema.md#runtime-property-dispatch).
 
 ## External symbols
 

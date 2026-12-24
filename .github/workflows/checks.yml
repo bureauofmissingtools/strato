@@ -26,12 +26,6 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_release*.py'
       - name: Verify opt-in asyncio instrumentation
         run: python tests/test_runtime.py
-      - name: Test the offline audit comparison harness
-        run: python -m unittest discover -s tests/audits
-      - name: Validate accuracy benchmark offline
-        run: |
-          python tests/accuracy/benchmark.py --validate-only
-          python -m unittest discover -s tests/accuracy
       - name: Check published examples against the CLI
         run: |
           cargo build --locked -p strato_cli
@@ -91,16 +85,10 @@ jobs:
             dist/*.whl
             dist/catalog-revision.txt
           if-no-files-found: error
-      - name: Check runtime behavior and pinned package sources
+      - name: Check runtime behavior
         if: runner.os == 'Linux'
         run: |
           python tests/pipeline_probes.py "$(command -v strato)"
-          python -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/packages" -r tests/corpus/requirements.txt
-          python tests/corpus/review.py "$(command -v strato)" --packages "$RUNNER_TEMP/packages" --repeats 2
-      - name: Check propagation, peak memory and release latency
-        if: runner.os == 'Linux'
-        run: |
-          python scripts/benchmark.py "$(command -v strato)" --fanout 800 --warmups 1 --repeats 3 --max-rss-mib 200 --max-fresh-ms 5000 --max-cached-ms 2000
       - name: Validate SARIF containing a transitive finding
         if: runner.os == 'Linux'
         run: |

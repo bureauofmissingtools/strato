@@ -18,7 +18,7 @@ Python aliases, inheritance, re-exports and descriptors make a second import res
 
 ## Caching strategy
 
-Strato persists only [its own discovery and syntax artifacts](./analysis-pipeline.md#caching-strategy). A change to a dependency can change the meaning of an unchanged file. Recomputing semantic facts avoids carrying stale edges into the next run. [Matched benchmarks](./validation.md#compare-matched-inputs) measure the cost.
+Strato persists only [its own discovery and syntax artifacts](./analysis-pipeline.md#caching-strategy). A change to a dependency can change the meaning of an unchanged file. Recomputing semantic facts avoids carrying stale edges into the next run.
 
 ## Determinism contract
 
