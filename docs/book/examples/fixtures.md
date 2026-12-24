@@ -56,3 +56,7 @@
 | A56 | [Unknown string conversion](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a56_implicit_unknown) | 1 |
 | A57 | [Typed blocking string conversion](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a57_implicit_typed) | 1 |
 | A58 | [Safe string conversion](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a58_implicit_safe) | 0 |
+| A59 | [Returned callback invoked later](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a59_returned_callback) | 1 |
+| A60 | [Stored islice consumed later](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a60_consumed_islice) | 1 |
+| A61 | [Unresolved callback in a mutable container](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a61_stored_callback) | 0 |
+| A62 | [Generator consumed by deque](https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a62_deque_generator) | 1 |

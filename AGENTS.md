@@ -32,7 +32,7 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 - Track planned, active and completed work under the [Strato initiative](https://linear.app/missing-tools/initiative/strato-31dbe28410f4) in the `missing-tools` Linear workspace (team `BUE`). Create missing projects and issues there.
 
 ## Acceptance Fixtures
-- Production-style fixture cases live in `tests/fixtures/a01_*` through `a55_*` (A27 and A28 are covered by A38 and A39). Fixtures can include multiple modules, stubs, configuration and `expected.json`.
+- Production-style fixture cases live in `tests/fixtures/a01_*` through `a62_*` (A27 and A28 are covered by A38 and A39). Fixtures can include multiple modules, stubs, configuration and `expected.json`.
 - Some fixtures include local `pyproject.toml` with `[tool.strato.executor-wrappers]`; keep fixture config paths relative to the fixture root.
 
 ## Design Constraints

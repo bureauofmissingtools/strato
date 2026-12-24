@@ -43,6 +43,8 @@ A38 and A39 cover the earlier A27 and A28 scenarios. To compare each with its co
 
 [A12](./suppressions.md#how-many-findings-count) groups two callers of one helper. A35 includes the six async callers that exercise its six dunder operations. A55 preserves three direct sites and selects the shortest representative via `alpha` for the grouped indirect paths.
 
+[A56 through A58](./known-limitations-scope-boundaries.md) compare unknown, blocking and safe string conversions under `--strict`. [A59 through A62](./validation.md#reviewed-asyncio-examples) also run as Python programs in the runtime probes.
+
 ## Fixture index
 
 {{#include ../examples/fixtures.md}}

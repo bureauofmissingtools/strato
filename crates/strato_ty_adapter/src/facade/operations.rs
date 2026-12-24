@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::{SemanticCollector, SourceLocation, UnresolvedSite};
-use crate::callbacks::{Use, execution};
+use crate::callbacks::{Use, callable, execution};
 use crate::targets::{AdapterCallKind, DunderOperation, ResolvedTarget};
 use ruff_python_ast::{self as ast, CmpOp, ConversionFlag, Expr};
 use ruff_text_size::{Ranged, TextRange};
@@ -39,14 +39,51 @@ impl<'db> SemanticCollector<'_, 'db> {
         }
     }
 
+    // A generator function without a return annotation may have a dynamic
+    // result type. The body still proves which iterator is being resumed.
+    fn known_generator(&self, receiver: &Expr) -> bool {
+        let db = self.model.db();
+        let module;
+        let value = if receiver.is_name_expr() {
+            let Some(DefinitionKind::Assignment(assignment)) =
+                self.local_definition(receiver).map(|def| def.kind(db))
+            else {
+                return false;
+            };
+            if assignment.unpack().is_some() {
+                return false;
+            }
+            module = self.facade.load_module(self.model.file());
+            assignment.value(&module)
+        } else {
+            receiver
+        };
+        let Expr::Call(call) = value else {
+            return value.is_generator_expr();
+        };
+        let Some(def) = callable(self.model, &call.func) else {
+            return false;
+        };
+        let DefinitionKind::Function(f) = def.kind(db) else {
+            return false;
+        };
+        let source = self.facade.load_module(def.file(db));
+        let f = f.node(&source);
+        f.decorator_list.is_empty()
+            && execution(f, &SemanticModel::new(db, def.program_file(db))) == Use::Iterate
+    }
+
     pub(super) fn implicit(&mut self, receiver: &Expr, name: &str, range: TextRange) {
         let before = self.calls.len();
         self.emit_member(receiver, name, range, ResolvedTarget::Unknown);
         // A parameter with local callers is revisited in finish(). Other
         // dynamic expressions have no later opportunity to resolve.
-        if before == self.calls.len() && self.unknown_receiver(receiver.inferred_type(self.model)) {
+        if before != self.calls.len() || (name == "__next__" && self.known_generator(receiver)) {
+            return;
+        }
+        if self.unknown_receiver(receiver.inferred_type(self.model)) {
             self.skipped_protocol(range, name);
-        } else if name == "__bool__" && before == self.calls.len() {
+        } else if name == "__bool__" {
             self.emit_member(receiver, "__len__", range, ResolvedTarget::Unknown);
         }
     }
@@ -63,7 +100,7 @@ impl<'db> SemanticCollector<'_, 'db> {
     pub(super) fn iteration(&mut self, receiver: &Expr, range: TextRange, stage: Iteration) {
         let inferred = receiver.inferred_type(self.model);
         let Some(ty @ Type::NominalInstance(_)) = inferred else {
-            if self.unknown_receiver(inferred) {
+            if self.unknown_receiver(inferred) && !self.known_generator(receiver) {
                 self.skipped_protocol(
                     range,
                     if stage == Iteration::Advance {

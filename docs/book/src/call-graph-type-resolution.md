@@ -29,11 +29,13 @@ sort edges and remove duplicates
 
 Decorator evaluation, default expressions and class bodies execute in the enclosing scope. The body of a function has a separate execution scope. Simple decorators that return an identifiable wrapper can change the implementation reached on invocation.
 
-Creating a coroutine or generator evaluates its arguments. Its body waits for an appropriate consumer. For a generator expression, creation also evaluates its outer iterable and obtains the iterator. The adapter recognizes direct awaits, common asyncio schedulers, loops, and consumers such as `next` and `list`. It can resume a suspended value from a single reaching assignment. Unconsumed generators and closed coroutines do not create body-execution paths. A coroutine can still have an independently reportable async body. Unreachable statements are skipped where control-flow facts establish that they cannot run.
+Creating a coroutine or generator evaluates its arguments. Its body waits for an appropriate consumer. For a generator expression, creation also evaluates its outer iterable and obtains the iterator. The adapter recognizes direct awaits, common asyncio schedulers, loops, and consumers such as `next`, `list` and `collections.deque`. A two-argument `itertools.islice` advances its input when consumed with a positive literal stop or `None`. A zero stop leaves the input suspended. Dynamic bounds and longer signatures are outside this model. It can resume a suspended value from a single reaching assignment. Unconsumed generators and closed coroutines do not create body-execution paths. A coroutine can still have an independently reportable async body. Unreachable statements are skipped where control-flow facts establish that they cannot run.
 
 ### Callee resolution
 
-The adapter follows resolved definitions, re-exports and inherited members, including inherited initializers. A single reaching assignment can identify a lambda or `functools.partial`. Inline callback forwarding uses the invoked parameter and its call site, so logging before invocation does not break the chain. Consistent local arguments can supply a missing receiver type. Conflicting bindings are left unresolved.
+The adapter follows resolved definitions, re-exports and inherited members, including inherited initializers. A single reaching assignment can identify a lambda or `functools.partial`. Inline callback forwarding uses the invoked parameter and its call site, so logging before invocation does not break the chain. For a local function whose entire body returns its single positional parameter, the adapter can follow a named synchronous callback passed through it. Returning the callback alone does not execute it. A [mutable container lookup](./validation.md#reviewed-asyncio-examples) can still lose the target.
+
+Consistent local arguments can supply a missing receiver type. Conflicting bindings are left unresolved.
 
 ## Semantic resolution with Ruff and ty
 

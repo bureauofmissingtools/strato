@@ -1,6 +1,6 @@
-"""Run with Python 3.12 and a path to strato. No network or project files needed.
-Only the small examples written below are executed. time.sleep is replaced by a
-recorder so these probes do not block. Exit 1 means a behavioral gap was observed.
+"""Run with Python 3.12 and a path to strato. No network needed.
+Only the small examples below and fixtures A59–A62 are executed. A recorder
+replaces time.sleep. Exit 1 means an unexpected behavioral gap was observed.
 """
 
 import asyncio
@@ -9,6 +9,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from unittest.mock import patch
 
@@ -168,6 +169,107 @@ for name, expr in {
     )
 
 
+def execution_cases():
+    """Use the same minimal programs for acceptance and runtime evidence."""
+    fixtures = Path(__file__).resolve().parent / "fixtures"
+
+    def source(case):
+        return (fixtures / case / "main.py").read_text(encoding="utf-8")
+
+    callback = source("a59_returned_callback")
+    items = source("a60_consumed_islice")
+    stored = source("a61_stored_callback")
+    yield "returned_callback", callback, "loop"
+    yield "deferred_callback", callback.replace("saved()", "return saved"), "deferred"
+    yield (
+        "worker_callback",
+        callback.replace("saved()", "await asyncio.to_thread(saved)"),
+        "worker",
+    )
+    yield "consumed_islice", items, "loop"
+    yield "deferred_islice", items.replace("list(items)", "items"), "deferred"
+    yield "empty_islice", items.replace("rows(), 1", "rows(), 0"), "deferred"
+    yield (
+        "worker_islice",
+        items.replace("list(items)", "await asyncio.to_thread(list, items)"),
+        "worker",
+    )
+    yield "deque_generator", source("a62_deque_generator"), "loop"
+    yield "stored_callback", stored, "unknown"
+    yield "stored_deferred", stored.replace("saved[0]()", "return saved"), "deferred"
+
+
+def check_execution(name, code, mode):
+    folder = project(name, {"main.py": code})
+    source = folder / "main.py"
+    loop_thread = threading.get_ident()
+    events = []
+
+    def record(_seconds):
+        # Read only frames in this probe. Workers have no run() frame.
+        frame = sys._getframe(1)
+        terminal = frame.f_lineno
+        path = [("time.sleep", None, None)]
+        while frame and frame.f_code.co_filename == str(source):
+            fn = frame.f_code
+            path.append((fn.co_name, source.name, fn.co_firstlineno))
+            frame = frame.f_back
+        thread = "loop" if threading.get_ident() == loop_thread else "worker"
+        events.append((thread, tuple(reversed(path)), terminal))
+
+    with patch("time.sleep", new=record):
+        ns = runpy.run_path(str(source))
+        asyncio.run(ns["run"]())
+
+    status, data = scan(folder, ".", "--python-version", "3.12", "--all-paths")
+    reported = [
+        (
+            tuple(
+                (link["function"], link["file"], link["line"]) for link in d["chain"]
+            ),
+            d["terminal_location"]["line"],
+        )
+        for d in data["diagnostics"]
+    ]
+    expected_threads = {"deferred": [], "worker": ["worker"]}.get(mode, ["loop"])
+    observed = [(path, line) for thread, path, line in events if thread == "loop"]
+    gaps = data["coverage"]["unresolved_sites"]
+    if mode == "unknown":
+        # A61 executes a mutable container lookup. Pin the miss to the
+        # invocation site so losing coverage cannot silently pass this case.
+        matches = (
+            observed
+            == [
+                (
+                    (
+                        ("run", "main.py", 6),
+                        ("block", "main.py", 3),
+                        ("time.sleep", None, None),
+                    ),
+                    4,
+                )
+            ]
+            and not reported
+            and gaps == {"main.py": [{"line": 8, "column": 5}]}
+        )
+        label = "known miss (mutable callback container)"
+    else:
+        matches = reported == observed and not gaps
+        label = mode
+    check(
+        name,
+        [thread for thread, _, _ in events] == expected_threads
+        and matches
+        and status == int(bool(reported))
+        and not data["warnings"]
+        and all(
+            d["code"] == "STRATO002" and d["terminal_location"]["file"] == source.name
+            for d in data["diagnostics"]
+        ),
+        f"{label}, events={events}, reported={reported}, gaps={gaps}",
+    )
+
+
 def run():
     for name, code in RUNTIME.items():
         if not code.startswith("from __future__"):
@@ -185,8 +287,12 @@ def run():
             and (not name.startswith("payload_") or sleep.call_count == len(reported)),
             f"runtime sleep calls={sleep.call_count}, reported={reported}",
         )
+    cases = list(execution_cases())
+    for name, code, mode in cases:
+        check_execution(name, code, mode)
     print(
-        f"Runtime disagreements {len(GAPS)} / {len(RUNTIME)} deliberately chosen examples"
+        f"Unexpected disagreements {len(GAPS)} / {len(RUNTIME) + len(cases)} runtime cases "
+        "(one known miss in A61)"
     )
     for name, call, expected in [
         ("offloaded", "load", 0),
@@ -315,5 +421,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         ROOT = Path(temp)
         run()
-    print("Gaps, including documented limitations", GAPS)
+    print("Unexpected gaps", GAPS)
     sys.exit(bool(GAPS))

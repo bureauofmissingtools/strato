@@ -320,3 +320,67 @@ async def handler():
     assert_eq!(hits.len(), 1, "{hits:#?}");
     assert_eq!(hits[0].primary_location.line, 6);
 }
+
+#[test]
+fn only_proven_returned_callbacks_run_at_the_later_invocation() {
+    assert_handlers(
+        r"
+import asyncio, time
+def keep(cb): return cb
+def replace(cb): return safe
+def safe(): pass
+def block(): time.sleep(1)
+def suspended():
+    time.sleep(1)
+    yield 1
+async def immediate(): keep(block)()
+async def later():
+    saved = keep(block)
+    saved()
+async def pending(): return keep(block)
+async def offload():
+    saved = keep(block)
+    await asyncio.to_thread(saved)
+async def reassigned():
+    saved = keep(block)
+    saved = safe
+    saved()
+async def replaced(): replace(block)()
+async def unused(): keep(suspended)()
+async def ambiguous(flag):
+    if flag: saved = keep(block)
+    else: saved = keep(safe)
+    saved()
+async def dynamic(keep): keep(block)()
+",
+        &["immediate", "later"],
+    );
+}
+
+#[test]
+fn iterator_consumers_require_known_identity_and_advancing_bounds() {
+    assert_handlers(
+        r"
+import asyncio, time
+from itertools import islice as take
+from collections import deque as drain
+def rows():
+    time.sleep(1)
+    yield 1
+async def direct(): return list(take(rows(), 1))
+async def delayed():
+    stream = rows()
+    batch = take(stream, None)
+    return next(batch)
+async def exhausted(): return drain(rows(), maxlen=0)
+async def worker(): return await asyncio.to_thread(list, take(rows(), 1))
+async def later(): return take(rows(), 1)
+async def zero(): return list(take(rows(), 0))
+async def unknown(limit): return list(take(rows(), limit))
+async def shadowed(take, drain):
+    drain(rows())
+    return list(take(rows(), 1))
+",
+        &["delayed", "direct", "exhausted"],
+    );
+}

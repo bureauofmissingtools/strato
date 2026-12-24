@@ -1,0 +1,54 @@
+{
+  "exit_code": 1,
+  "mode": "partial_json",
+  "assert": [
+    "diagnostics",
+    "warnings",
+    "coverage"
+  ],
+  "output": {
+    "version": "2.0",
+    "diagnostics": [
+      {
+        "code": "STRATO002",
+        "severity": "error",
+        "primary_location": {
+          "file": "main.py",
+          "line": 5,
+          "column": 5
+        },
+        "chain": [
+          {
+            "function": "run",
+            "file": "main.py",
+            "line": 10,
+            "is_async": true,
+            "is_first_party": true
+          },
+          {
+            "function": "block",
+            "file": "main.py",
+            "line": 4,
+            "is_async": false,
+            "is_first_party": true
+          },
+          {
+            "function": "time.sleep",
+            "file": null,
+            "line": null,
+            "is_async": false,
+            "is_first_party": false
+          }
+        ]
+      }
+    ],
+    "warnings": [],
+    "coverage": {
+      "unresolved_calls": 0,
+      "unresolved_sites": {},
+      "policy_failures": [
+        "findings"
+      ]
+    }
+  }
+}

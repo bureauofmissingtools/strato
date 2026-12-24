@@ -136,7 +136,7 @@ impl SemanticCollector<'_, '_> {
                         self.consumer(call, names, usage);
                     }
                     for (index, arg) in call.arguments.args.iter().enumerate() {
-                        if lazy_input(names, index) {
+                        if lazy_input(call, names, index) {
                             self.iteration(arg, call.range(), Iteration::Advance);
                             self.resume(arg, usage);
                         }
@@ -175,10 +175,20 @@ fn suspended(model: &SemanticModel<'_>, arg: &Expr) -> bool {
     ) != Use::Value
 }
 
-pub(super) fn lazy_input(names: &BTreeSet<String>, index: usize) -> bool {
+pub(super) fn lazy_input(call: &ast::ExprCall, names: &BTreeSet<String>, index: usize) -> bool {
     names.iter().any(|name| match name.as_str() {
         "builtins.iter" | "builtins.enumerate" => index == 0,
         "builtins.zip" | "itertools.chain" => true,
+        // islice(source, 0) does not advance source, even when exhausted.
+        // Do not guess about dynamic bounds or the start/stop/step form.
+        "itertools.islice" if index == 0 && call.arguments.keywords.is_empty() => {
+            match call.arguments.args.as_ref() {
+                [_, Expr::NoneLiteral(_)] => true,
+                [_, Expr::NumberLiteral(n)] => matches!(&n.value,
+                    ast::Number::Int(stop) if stop.as_usize().is_some_and(|n| n > 0 && isize::try_from(n).is_ok())),
+                _ => false,
+            }
+        }
         "builtins.map" | "builtins.filter" => index > 0,
         _ => false,
     })

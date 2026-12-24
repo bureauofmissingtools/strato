@@ -20,7 +20,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         // A lambda or partial has no named function definition in ty.
         // Use its single reaching assignment, never a same-named local.
         if target.is_unknown()
-            && let Some(def) = self.assignment(expr)
+            && let Some(def) = self.local_definition(expr)
         {
             let db = self.model.db();
             let module = self.facade.load_module(self.model.file());
@@ -30,14 +30,23 @@ impl<'db> SemanticCollector<'_, 'db> {
                     let parent = qualified.rsplit_once('.').map(|(prefix, _)| prefix);
                     return self.lambda_target(parent, lambda);
                 }
-                Some(Expr::Call(partial)) => return self.partial_target(partial),
+                Some(Expr::Call(call)) => {
+                    if matches!(def.kind(db), DefinitionKind::Assignment(a) if a.unpack().is_none())
+                        && let Some(target) = self.returned_callback(call)
+                    {
+                        return target;
+                    }
+                    return self.partial_target(call);
+                }
                 _ => {}
             }
         }
         if target.is_unknown()
-            && let Expr::Call(partial) = expr
+            && let Expr::Call(call) = expr
         {
-            return self.partial_target(partial);
+            return self
+                .returned_callback(call)
+                .unwrap_or_else(|| self.partial_target(call));
         }
         target
     }
@@ -50,12 +59,51 @@ impl<'db> SemanticCollector<'_, 'db> {
         )))
     }
 
-    fn assignment(&self, expr: &Expr) -> Option<Definition<'db>> {
+    pub(super) fn local_definition(&self, expr: &Expr) -> Option<Definition<'db>> {
         let reaching = self.model.reaching_definitions(expr.as_name_expr()?)?;
         let [def] = reaching.definitions() else {
             return None;
         };
-        (def.file(self.model.db()) == self.model.file()).then_some(*def)
+        (reaching.identifies_all_bindings() && def.file(self.model.db()) == self.model.file())
+            .then_some(*def)
+    }
+
+    // An identity function returns a value. Only the later invocation or
+    // a recognized consumer runs it. Require a single plain local function
+    // on both sides. A returned coroutine or generator is still suspended.
+    fn returned_callback(&self, call: &ast::ExprCall) -> Option<ResolvedTarget> {
+        let [arg] = call.arguments.args.as_ref() else {
+            return None;
+        };
+        if !call.arguments.keywords.is_empty() {
+            return None;
+        }
+        let db = self.model.db();
+        let identity = self.local_definition(&call.func)?;
+        let callback = self.local_definition(arg)?;
+        let module = self.facade.load_module(self.model.file());
+        let function = |def: Definition<'db>| {
+            let DefinitionKind::Function(f) = def.kind(db) else {
+                return None;
+            };
+            let f = f.node(&module);
+            (f.decorator_list.is_empty() && callbacks::execution(f, self.model) == Use::Value)
+                .then_some(f)
+        };
+        let identity = function(identity)?;
+        let [ast::Stmt::Return(ret)] = identity.body.as_slice() else {
+            return None;
+        };
+        let returned = ret.value.as_deref()?.as_name_expr()?;
+        let params = &identity.parameters;
+        if params.len() != 1
+            || params.args.len() + params.posonlyargs.len() != 1
+            || params.index(returned.id.as_str()) != Some(0)
+        {
+            return None;
+        }
+        function(callback)?;
+        Some(self.facade.definition_target(callback))
     }
 
     fn partial_target(&self, call: &ast::ExprCall) -> ResolvedTarget {
@@ -300,9 +348,9 @@ impl<'db> SemanticCollector<'_, 'db> {
             names
                 .iter()
                 .find_map(|name| match name.as_str() {
-                    "builtins.list" | "builtins.tuple" | "builtins.set" | "builtins.dict"
-                    | "builtins.frozenset" | "builtins.next" | "builtins.sum" | "builtins.any"
-                    | "builtins.all" | "builtins.sorted" => Some(Use::Iterate),
+                    "collections.deque" | "builtins.list" | "builtins.tuple" | "builtins.set"
+                    | "builtins.dict" | "builtins.frozenset" | "builtins.next" | "builtins.sum"
+                    | "builtins.any" | "builtins.all" | "builtins.sorted" => Some(Use::Iterate),
                     "builtins.max" | "builtins.min" if call.arguments.args.len() == 1 => {
                         Some(Use::Iterate)
                     }
@@ -323,7 +371,7 @@ impl<'db> SemanticCollector<'_, 'db> {
             _ => None,
         };
         for (i, arg) in call.arguments.args.iter().enumerate() {
-            if lazy.is_some_and(|names| super::consumers::lazy_input(names, i)) {
+            if lazy.is_some_and(|names| super::consumers::lazy_input(call, names, i)) {
                 self.iteration(arg, call.range(), Iteration::Advance);
                 self.consume(arg, Use::Iterate);
             } else if use_args != Use::Value && (i == 0 || all_args) {
