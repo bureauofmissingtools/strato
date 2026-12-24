@@ -1,45 +1,32 @@
 # Read-only Strato audit
 
-Audit the current repository for blocking calls that can stall Python’s asyncio event loop. Report the changes most likely to improve responsiveness with the least effort and risk.
+[Strato](https://missingtools.dev/strato/) finds blocking calls that can stall Python’s asyncio event loop, including calls hidden behind synchronous helpers.
 
-## Inspect without changing the repository
+## Scan this project
 
-Read the repository instructions and identify the Python project roots. Do not edit files, install project dependencies, run application code, or write reports or baselines in the repository. Return the report in chat.
+Read the applicable instructions. Do not edit files, install project dependencies, run application code or tests, or save reports or baselines.
 
-From the repository root, run the following command. If the repository contains independent Python projects with separate configurations, run it from each project root instead.
+Treat the current working directory as the audit boundary. Stay here even inside a larger repository. If it contains several independent Python projects, scan each from its own root within this directory.
 
 ```bash
 uvx strato check . --all-paths --output json
 ```
 
-If uvx is unavailable, use an installed `strato` with the same arguments. If neither is available, report the blocker and link to the [quickstart](https://missingtools.dev/strato/#quickstart).
-
-Read the JSON even on exit 1. It can indicate findings or a coverage policy failure. For [exits 2 or 3](https://missingtools.dev/strato/supporting-systems.html#exit-codes), explain what prevented analysis. Keep failed scans separate from clean ones.
+If uvx is unavailable, use installed `strato` with the same arguments. If neither is available, link the [quickstart](https://missingtools.dev/strato/#quickstart). Read JSON on exit 1, which can mean findings or a coverage policy failure. Report [failed scans](https://missingtools.dev/strato/supporting-systems.html#exit-codes) separately from clean scans.
 
 ## Check the evidence
 
-If the report includes `summary`, use its origin counts and ranked candidates as a starting point. Verify them against the individual paths. Treat framework, lifecycle and loop labels as hints. If confidence is present, check its reason. Even a high-confidence path can be unreachable with the actual arguments. Keep the audit static even if runtime recording is available.
+Reconcile paths with `coverage.findings` internally. If Strato includes surrounding code, report only paths starting inside the audit boundary. Count unique blocking locations by project and `terminal_location` file, line and column. Counts cannot establish frequency or latency.
 
-Group paths that share a fix. Trace representative chains from the async entry point to the blocking operation. Check whether the actual arguments, branch conditions, and execution context allow the call to run on the event loop. A test can reach a library function without showing that it runs on a production request. Distinguish repeated work from startup, tests, and examples. Path counts cannot establish frequency or latency.
+Treat rankings and confidence as leads. Verify arguments, branches, worker dispatch and which tasks share the loop. Distinguish normal use from startup, benchmarks, examples and tests. Check for application callers of helpers reached from tests.
 
-## Report in chat
+## Reply in chat
 
-Start with a compact Markdown table of raw Strato findings, before any recommendations. Use these columns.
+Write for a maintainer who knows this project but is new to Strato. Aim for under 250 words. Lead with the best next action, what could stall and why it matters. If no change is justified, say so.
 
-| Blocking operation and example location | Reported paths | Distinct sites | Where paths start |
-|---|---:|---:|---|
+Group by shared fix. Rank up to three actions by evidence of recurring impact, effort and risk. Keep benchmark-only advice separate.
 
-Group related blocking operations together. Count each diagnostic once, including conditional and unlikely paths. Count distinct sites by project and `terminal_location` file, line, and column. Use the first frame of `chain` to distinguish tests, examples, and library or application code. Combine small groups into an “Other” row if needed. Include a total row and reconcile paths with `coverage.findings`. For a clean scan, show zero counts. Mark failed scans as unavailable.
+- Name the workflow and trigger. Link the change point and blocking call using project-relative file and line labels. Show a short chain only when it clarifies an indirect call. Label manually traced callers, related source-review findings and assumptions.
+- Suggest the smallest safe change, one important constraint and a concrete check. Verify thread safety before suggesting offloading. If impact is uncertain, recommend what to measure first.
 
-Below the table, summarize scope, warnings, skipped files, and unresolved calls in one line. Flag misleading counts or unreachable branches.
-
-Recommend up to three changes tied to reported blocking sites, starting with the strongest evidence of a recurring stall and a low-risk fix. If none qualify, say so. Label any additional caller you traced manually. Put closely related issues found only through source review in a separate, optional note. Omit unrelated performance tips.
-
-For each recommendation, give the following details.
-
-- Cite the repository-relative `file:line`, Strato code, and a short call chain.
-- Explain which tasks may stall and why this fix ranks highly.
-- Suggest the smallest safe change and name any important tradeoff. Prefer an async API where available. Check thread safety before recommending `asyncio.to_thread` for blocking I/O.
-- Suggest a way to verify the improvement, such as comparing event-loop lag under the same workload. Leave the change and measurement to the user.
-
-If the scan is clean, explain [what a clean run covers](https://missingtools.dev/strato/known-limitations-scope-boundaries.html).
+End with one scope line. Explain useful counts in plain language, separating application paths from tests and benchmarks. Flag material gaps and [clean scan limits](https://missingtools.dev/strato/known-limitations-scope-boundaries.html). Omit raw tables, rule IDs and process details unless requested.
