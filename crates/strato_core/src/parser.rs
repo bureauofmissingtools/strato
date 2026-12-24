@@ -182,18 +182,20 @@ impl<'a> SyntaxCache<'a> {
             return Ok(Ok(cached.syntax));
         }
 
-        let syntax = facade.syntax_in_file(file.id()).map(convert_file_syntax);
-        if let Ok(syntax) = &syntax {
-            self.storage.write(
-                &key,
-                &CacheArtifact::Syntax(CachedFileResult {
-                    content_hash: hash.clone(),
-                    raw_decorators: raw_decorators(syntax),
-                    syntax: syntax.clone(),
-                }),
-            )?;
-        }
-        Ok(syntax)
+        let syntax = match facade.syntax_in_file(file.id()) {
+            Ok(data) => convert_file_syntax(data),
+            Err(error) => return Ok(Err(error)),
+        };
+        let artifact = CacheArtifact::Syntax(CachedFileResult {
+            content_hash: hash.clone(),
+            raw_decorators: raw_decorators(&syntax),
+            syntax,
+        });
+        self.storage.write(&key, &artifact)?;
+        let CacheArtifact::Syntax(cached) = artifact else {
+            unreachable!()
+        };
+        Ok(Ok(cached.syntax))
     }
 }
 

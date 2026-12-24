@@ -356,3 +356,41 @@ async def unrelated(): time.sleep(2)
     assert_eq!(callers(&result), ["poll High"]);
     assert_eq!(result.coverage.waived, 0);
 }
+
+#[test]
+fn newly_discovered_dependency_precedes_queued_files_at_the_budget_limit() {
+    use std::fmt::Write;
+    let mut source = String::from("import sdk.first\n");
+    for index in 0..47 {
+        writeln!(source, "import sdk.task{index:02}").unwrap();
+    }
+    source.push_str("async def main():\n    sdk.first.run()\n");
+    for index in 0..47 {
+        writeln!(source, "    sdk.task{index:02}.run()").unwrap();
+    }
+    let dir = project(&source);
+    let sdk = install(&dir).join("sdk");
+    fs::write(sdk.join("__init__.py"), "").unwrap();
+    fs::write(
+        sdk.join("first.py"),
+        "from sdk import early\ndef run(): early.wait()\n",
+    )
+    .unwrap();
+    fs::write(
+        sdk.join("early.py"),
+        "import time\ndef wait(): time.sleep(1)\n",
+    )
+    .unwrap();
+    for index in 0..47 {
+        fs::write(sdk.join(format!("task{index:02}.py")), "def run(): pass\n").unwrap();
+    }
+    let output = scan(&dir);
+    assert_eq!(output.coverage.dependency_files.len(), 48);
+    assert!(output.coverage.dependency_files.contains("sdk/early.py"));
+    assert!(output.coverage.dependency_files.contains("sdk/task45.py"));
+    assert_eq!(
+        output.coverage.skipped["site-packages/sdk/task46.py"],
+        "Dependency analysis budget reached"
+    );
+    assert_eq!(output.report.diagnostics.len(), 1);
+}

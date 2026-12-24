@@ -3,10 +3,13 @@
 mod branches;
 mod constructors;
 mod consumers;
+mod enrollment;
+pub use enrollment::{Dependency, Enrollment, ProjectSemantics};
 mod execution;
 mod imports;
 pub(crate) mod objects;
 mod operations;
+mod references;
 mod sockets;
 mod syntax;
 use syntax::SyntaxCollector;
@@ -99,10 +102,9 @@ impl StratoTyFacade {
                 .project
                 .project_file(id)
                 .ok_or(FacadeError::UnknownFile(id))?;
-            Ok((
-                id,
-                source_text(self.project.db(), file.raw).as_str().to_owned(),
-            ))
+            let source = source_text(self.project.db(), file.raw).as_str().to_owned();
+            self.project.set_source_size(id, source.len());
+            Ok((id, source))
         })?
     }
 
@@ -214,19 +216,22 @@ impl StratoTyFacade {
 
     /// Resolve calls across the complete set of successfully collected files.
     /// The dispatch pass uses only owned, run-local facts.
-    pub fn project_semantics(&self) -> Vec<(FileInfo, FacadeResult<AdapterFileSemantics>)> {
-        let mut files =
-            self.map_files(|facade, file| (file.clone(), facade.semantic_facts_in_file(file.id())));
-        let mut sources = files
-            .iter_mut()
-            .filter_map(|(_, result)| result.as_mut().ok())
-            .collect::<Vec<_>>();
-        objects::resolve(&mut sources);
-        files
+    pub fn project_semantics(&self) -> ProjectSemantics {
+        enrollment::resolve(
+            self.map_files(|facade, file| (file.clone(), facade.semantic_facts_in_file(file.id()))),
+        )
     }
 
     /// Extracts normalized semantic facts for a file without exposing parser nodes.
     pub fn semantic_facts_in_file(&self, file: FileId) -> FacadeResult<AdapterFileSemantics> {
+        self.collect_semantics(file, &references::References::new())
+    }
+
+    fn collect_semantics(
+        &self,
+        file: FileId,
+        references: &references::References,
+    ) -> FacadeResult<AdapterFileSemantics> {
         let Some(project_file) = self.project.project_file(file) else {
             return Err(FacadeError::UnknownFile(file));
         };
@@ -238,6 +243,8 @@ impl StratoTyFacade {
             let program = db.program_file(project_file.raw);
             let model = SemanticModel::new(db, program);
             let mut collector = SemanticCollector {
+                modules: BTreeMap::new(),
+                references,
                 facade: self,
                 model: &model,
                 source: source.as_str(),
@@ -689,6 +696,8 @@ struct DeferredMember {
 }
 
 struct SemanticCollector<'s, 'db> {
+    modules: BTreeMap<String, Option<String>>,
+    references: &'s references::References,
     facade: &'db StratoTyFacade,
     model: &'s SemanticModel<'db>,
     source: &'s str,
@@ -723,11 +732,16 @@ impl SemanticCollector<'_, '_> {
         let is_event_loop_run_in_executor = is_executor(&target);
         let module_name = target.definition().and_then(|def| {
             let (path, _) = def.as_str().rsplit_once(':')?;
+            if let Some(module) = self.modules.get(path) {
+                return module.clone();
+            }
             let db = self.model.db();
             let file =
                 ruff_db::files::system_path_to_file(db, ruff_db::system::SystemPath::new(path))
                     .ok()?;
-            module_name(db, db.program_file(file))
+            let module = module_name(db, db.program_file(file));
+            self.modules.insert(path.to_owned(), module.clone());
+            module
         });
         self.calls.push(AdapterCallSemantic {
             conditions: self.conditions.clone(),

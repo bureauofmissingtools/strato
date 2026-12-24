@@ -291,7 +291,8 @@ struct ProjectGraph {
     coverage: coverage::Coverage,
 }
 
-fn prepare_project(
+fn prepare_project<'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
     paths: &[impl AsRef<std::path::Path>],
     options: &AnalysisOptions,
 ) -> Result<ProjectGraph, AnalysisError> {
@@ -311,7 +312,9 @@ fn prepare_project(
         &mut warnings,
         &site_packages,
     )?;
-    let mut semantics = semantics::analyze_semantics(&parsed)?;
+    let roots = site_packages.as_deref().unwrap_or_default();
+    let (initial, enrollment) = parsed.facade.begin_enrollment(roots);
+    let mut semantics = semantics::normalize(&parsed, initial);
     let filter = if options.comparison {
         policy::Filter::default()
     } else {
@@ -321,11 +324,21 @@ fn prepare_project(
         &mut parsed,
         &mut manifest,
         &mut semantics,
-        site_packages.as_deref().unwrap_or_default(),
+        roots,
+        enrollment,
         &mut warnings,
     );
-    // Release Salsa before building the graph and explanations.
-    drop(parsed.facade);
+    // Graph construction uses owned facts. Reclaim the frozen ty database
+    // concurrently and join before returning, even on an analysis error.
+    // If spawning fails the builder drops the closure (and facade) locally.
+    let facade = parsed.facade;
+    if std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
+        let _ = std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn_scoped(scope, move || drop(facade));
+    } else {
+        drop(facade);
+    }
     warnings.extend(parsed.warnings);
     warnings.extend(semantics.warnings.clone());
     warnings.extend(derived_warnings(
@@ -382,45 +395,47 @@ fn with_analysis<T>(
     options: &AnalysisOptions,
     consume: impl FnOnce(AnalysisRun<'_>) -> Result<T, AnalysisError>,
 ) -> Result<T, AnalysisError> {
-    let ProjectGraph {
-        manifest,
-        syntax_by_path,
-        mut graph,
-        warnings,
-        coverage,
-        filter,
-    } = prepare_project(paths, options)?;
-    let propagation = propagator::propagate_for_project(
-        &mut graph,
-        &syntax_by_path,
-        &manifest.config.root,
-        options.public_api,
-    );
-    let limited = manifest.files.iter().any(|f| {
-        f.is_first_party
-            && f.kind == types::FileKind::Source
-            && !manifest.selected_paths.contains(&f.path)
-    });
-    let source_text_by_path = manifest
-        .files
-        .into_iter()
-        .map(|file| (file.path, std::sync::Arc::unwrap_or_clone(file.source)))
-        .collect::<BTreeMap<_, _>>();
-    consume(AnalysisRun {
-        input: ReportInput {
-            project_root: &manifest.config.root,
-            graph: &graph,
-            propagation: &propagation,
-            syntax_by_path: &syntax_by_path,
-            source_text_by_path: &source_text_by_path,
-            blocking_database: &manifest.blocking_database,
-            warnings: &warnings,
-            severity: manifest.config.severity,
-        },
-        config: &manifest.config,
-        filter,
-        coverage,
-        limited,
+    std::thread::scope(|scope| {
+        let ProjectGraph {
+            manifest,
+            syntax_by_path,
+            mut graph,
+            warnings,
+            coverage,
+            filter,
+        } = prepare_project(scope, paths, options)?;
+        let propagation = propagator::propagate_for_project(
+            &mut graph,
+            &syntax_by_path,
+            &manifest.config.root,
+            options.public_api,
+        );
+        let limited = manifest.files.iter().any(|f| {
+            f.is_first_party
+                && f.kind == types::FileKind::Source
+                && !manifest.selected_paths.contains(&f.path)
+        });
+        let source_text_by_path = manifest
+            .files
+            .into_iter()
+            .map(|file| (file.path, std::sync::Arc::unwrap_or_clone(file.source)))
+            .collect::<BTreeMap<_, _>>();
+        consume(AnalysisRun {
+            input: ReportInput {
+                project_root: &manifest.config.root,
+                graph: &graph,
+                propagation: &propagation,
+                syntax_by_path: &syntax_by_path,
+                source_text_by_path: &source_text_by_path,
+                blocking_database: &manifest.blocking_database,
+                warnings: &warnings,
+                severity: manifest.config.severity,
+            },
+            config: &manifest.config,
+            filter,
+            coverage,
+            limited,
+        })
     })
 }
 

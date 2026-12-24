@@ -190,3 +190,78 @@ fn expr_stmt(stmt: &Stmt) -> &Expr {
         .value
         .as_ref()
 }
+
+#[test]
+fn enrollment_matches_full_collection_after_transitive_membership_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = camino::Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
+    let app = root.join("app.py");
+    let stable = root.join("stable.py");
+    let bridge = root.join("bridge.py");
+    let leaf = root.join("leaf.py");
+    std::fs::write(
+        &app,
+        "from bridge import work as run\nasync def main(): run()\n",
+    )
+    .unwrap();
+    std::fs::write(&stable, "def use(receiver): receiver.pause()\n").unwrap();
+    std::fs::write(&leaf, "def pause(): pass\n").unwrap();
+    // Large enough to exercise concurrent callee resolution. A call through a
+    // parameter in an unchanged file acquires a receiver only after enrollment.
+    let source = format!(
+        "from leaf import pause\nfrom stable import use\nclass Worker:\n    def pause(self): pause()\ndef work():\n    use(Worker())\n{}",
+        "    pause()  # repeated dependency call\n".repeat(240)
+    );
+    std::fs::write(&bridge, source).unwrap();
+    let project = StratoProject::from_paths(&root, [&app, &stable]).unwrap();
+    let mut facade = StratoTyFacade::new(project);
+    let (initial, mut enrollment) = facade.begin_enrollment(std::slice::from_ref(&root));
+    assert_eq!(initial, facade.project_semantics());
+    assert!(
+        initial[0]
+            .1
+            .as_ref()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|call| { call.definition_path.as_deref() == Some(bridge.as_std_path()) })
+    );
+    for path in [&bridge, &leaf] {
+        let data = enrollment.include(path).unwrap();
+        let (id, _) = facade.include_dependency(path).unwrap();
+        assert_eq!(data.calls, facade.semantic_facts_in_file(id).unwrap().calls);
+    }
+    let final_files = enrollment.finish();
+    assert_eq!(final_files, facade.project_semantics());
+    assert_ne!(initial[0], final_files[0]);
+    assert_ne!(initial[1], final_files[1]);
+}
+
+#[test]
+fn balanced_queue_preserves_order_and_returns_every_result_once() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let root = camino::Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
+    let sources = (0..41)
+        .map(|i| {
+            let path = root.join(format!("file{i:02}.py"));
+            let source = "pass\n".repeat(i + 1);
+            std::fs::write(&path, &source).unwrap();
+            (path, Arc::new(source))
+        })
+        .collect();
+    let project =
+        StratoProject::from_snapshot(root.as_std_path(), sources, &[], &[], "3.9").unwrap();
+    let facade = StratoTyFacade::new(project);
+    let results = facade
+        .map_files(|worker, file| (file.id().index(), worker.project().source_size(file.id())));
+    assert_eq!(
+        results,
+        (0..41).map(|i| (i, (i + 1) * 5)).collect::<Vec<_>>()
+    );
+    for workers in [1, 2, 4, 8, 16] {
+        let order = (0..41).rev().collect::<Vec<_>>();
+        let values = facade.map_ordered(&order, workers, |_, i| i);
+        assert_eq!(values, (0..41).collect::<Vec<_>>());
+    }
+}

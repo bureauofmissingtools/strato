@@ -2,7 +2,7 @@
 
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
 };
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -276,6 +276,13 @@ pub(crate) fn build_report_with_options(
     mut filter: Option<&mut dyn FnMut(&Diagnostic) -> bool>,
     collect_calls: bool,
 ) -> Report {
+    if !input.propagation.has_entries() {
+        return Report {
+            version: REPORT_VERSION,
+            diagnostics: Vec::new(),
+            warnings: report_warnings(&input),
+        };
+    }
     let mut context = ReportContext::new(&input);
     context.collect_calls = collect_calls;
     let selected = context.selection(&input, selection);
@@ -384,8 +391,8 @@ pub(crate) fn sorted_warnings(items: &[AnalysisWarning], root: &Utf8Path) -> Vec
 pub(crate) struct ReportContext {
     collect_calls: bool,
     execution: ContextIndex,
-    occurrences: BTreeMap<(SourceLocation, NodeId), usize>,
-    definitions: BTreeMap<String, DefinitionLocation>,
+    occurrences: Vec<((SourceLocation, NodeId), usize)>,
+    definitions: HashMap<String, DefinitionLocation>,
     dependencies: BTreeSet<String>,
     stub_origins: BTreeMap<String, ReportLocation>,
     line_starts: BTreeMap<Utf8PathBuf, Vec<usize>>,
@@ -422,7 +429,7 @@ impl ReportContext {
     }
 
     pub(crate) fn new(input: &ReportInput<'_>) -> Self {
-        let mut definitions = BTreeMap::new();
+        let mut definitions = HashMap::with_capacity(input.graph.nodes().len());
         let line_starts = input
             .source_text_by_path
             .iter()
@@ -437,20 +444,21 @@ impl ReportContext {
             if syntax.kind == FileKind::Stub {
                 continue;
             }
+            let module = display_module(path, input.project_root);
+            let relative = relative_path(path, input.project_root);
+            let Some(source) = input.source_text_by_path.get(path) else {
+                continue;
+            };
+            let starts = &line_starts[path];
             for function in &syntax.functions {
-                if let Some(location) = location_for(
-                    path,
-                    function.location,
-                    input.project_root,
-                    input.source_text_by_path,
-                    &line_starts,
-                ) {
+                if let Some(location) =
+                    indexed_location(&relative, function.location, source, starts)
+                {
                     let identity = crate::types::definition_key(path, function);
                     let definition = DefinitionLocation {
                         path: path.clone(),
                         display_name: first_party_display_name(
-                            path,
-                            input.project_root,
+                            &module,
                             &function.qualified_name,
                             function.is_async,
                         ),
@@ -497,25 +505,34 @@ impl ReportContext {
 /// repeated definitions or anonymous functions cannot mask each other.
 fn site_occurrences(
     input: &ReportInput<'_>,
-    definitions: &BTreeMap<String, DefinitionLocation>,
-) -> BTreeMap<(SourceLocation, NodeId), usize> {
-    let mut sites = BTreeMap::new();
+    definitions: &HashMap<String, DefinitionLocation>,
+) -> Vec<((SourceLocation, NodeId), usize)> {
+    let mut sites = Vec::with_capacity(input.graph.edges().len());
     for edge in input.graph.edges() {
-        sites.insert((edge.location, edge.from), 0);
+        sites.push(((edge.location, edge.from), 0));
         if let Some(site) = edge.via_location.zip(edge.via) {
-            sites.insert(site, 0);
+            sites.push((site, 0));
         }
     }
-    let mut counts = BTreeMap::new();
-    for (&(location, id), occurrence) in &mut sites {
-        let Some(definition) = definitions.get(&input.graph.nodes()[id.0].identity) else {
+    sites.sort_unstable_by_key(|&(key, _)| key);
+    sites.dedup_by_key(|(key, _)| *key);
+    let by_id: Vec<_> = input
+        .graph
+        .nodes()
+        .iter()
+        .map(|node| definitions.get(&node.identity))
+        .collect();
+    let mut counts = HashMap::with_capacity(sites.len());
+    for (key, occurrence) in &mut sites {
+        let (location, id) = *key;
+        let Some(definition) = by_id[id.0] else {
             continue;
         };
         let Some(expr) = expression(input, definition, location) else {
             continue;
         };
         let next = counts
-            .entry((&definition.path, definition.lexical_name(), expr))
+            .entry((definition.path.as_str(), definition.lexical_name(), expr))
             .or_insert(0);
         *occurrence = *next;
         *next += 1;
@@ -544,7 +561,11 @@ fn site_fingerprint(
     let id = input.graph.node_id(&link.function_name)?;
     let definition = context.definitions.get(&link.function_name)?;
     let expr = expression(input, definition, site)?;
-    let ordinal = context.occurrences.get(&(site, id))?;
+    let index = context
+        .occurrences
+        .binary_search_by_key(&(site, id), |&(key, _)| key)
+        .ok()?;
+    let ordinal = context.occurrences[index].1;
     let identity = (
         "strato.site.v1",
         &definition.location.file,
@@ -1050,6 +1071,20 @@ fn location_for(
 ) -> Option<ReportLocation> {
     let source = source_text_by_path.get(path)?;
     let starts = line_starts.get(path)?;
+    indexed_location(
+        &relative_path(path, project_root),
+        source_location,
+        source,
+        starts,
+    )
+}
+
+fn indexed_location(
+    file: &str,
+    source_location: SourceLocation,
+    source: &str,
+    starts: &[usize],
+) -> Option<ReportLocation> {
     let offset = usize::try_from(source_location.start).ok()?;
     let line = starts.partition_point(|start| *start <= offset);
     let column = source.get(starts[line - 1]..offset)?.chars().count() + 1;
@@ -1057,7 +1092,7 @@ fn location_for(
     let end_line = starts.partition_point(|start| *start <= end);
     let end_column = source.get(starts[end_line - 1]..end)?.chars().count() + 1;
     Some(ReportLocation {
-        file: relative_path(path, project_root),
+        file: file.to_owned(),
         line,
         column,
         end_line: Some(end_line),
@@ -1080,15 +1115,7 @@ pub(crate) fn relative_path(path: &Utf8Path, project_root: &Utf8Path) -> String 
     path.as_str().replace('\\', "/")
 }
 
-fn first_party_display_name(
-    path: &Utf8Path,
-    project_root: &Utf8Path,
-    qualified_name: &str,
-    is_async: bool,
-) -> String {
-    if is_async {
-        return display_name(qualified_name);
-    }
+fn display_module(path: &Utf8Path, project_root: &Utf8Path) -> String {
     let relative = path.strip_prefix(project_root).unwrap_or(path);
     let relative = relative
         .iter()
@@ -1099,11 +1126,22 @@ fn first_party_display_name(
             |(i, _)| relative.iter().skip(i + 1).collect::<Utf8PathBuf>(),
         );
     let stem_path = relative.with_extension("");
-    let module = stem_path.as_str().replace('\\', "/").replace('/', ".");
-    let module = module.strip_suffix(".__init__").unwrap_or(&module);
+    let mut module = stem_path.as_str().replace('\\', "/").replace('/', ".");
+    if let Some(prefix) = module.strip_suffix(".__init__") {
+        module.truncate(prefix.len());
+    }
+    module
+}
+
+fn first_party_display_name(module: &str, qualified_name: &str, is_async: bool) -> String {
+    if is_async {
+        return display_name(qualified_name);
+    }
     if module == "main"
         || module.rsplit('.').next() == Some("main")
-        || qualified_name.starts_with(&format!("{module}."))
+        || qualified_name
+            .strip_prefix(module)
+            .is_some_and(|suffix| suffix.starts_with('.'))
     {
         display_name(qualified_name)
     } else {

@@ -13,7 +13,11 @@ use ty_python_semantic::SemanticModel;
 
 impl<'db> SemanticCollector<'_, 'db> {
     pub(super) fn target(&self, expr: &Expr) -> ResolvedTarget {
-        let target = self.facade.reference(self.model, expr);
+        let target = self
+            .references
+            .get(&expr.range())
+            .cloned()
+            .unwrap_or_else(|| self.facade.reference(self.model, expr));
         if let Expr::Lambda(lambda) = expr {
             return self.lambda_target(self.scope.as_deref(), lambda);
         }

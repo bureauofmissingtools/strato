@@ -1,6 +1,7 @@
 //! Project database for the ty integration boundary.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
@@ -24,8 +25,9 @@ use crate::targets::{FileId, FileInfo};
 pub struct StratoProject {
     root: PathBuf,
     db: ProjectDatabase,
-    files: Arc<[ProjectFile]>,
+    files: Arc<Vec<ProjectFile>>,
     raw_files: Arc<HashSet<File>>,
+    external: RefCell<Option<HashSet<File>>>,
     python_version: String,
 }
 
@@ -33,6 +35,7 @@ pub struct StratoProject {
 pub(crate) struct ProjectFile {
     pub(crate) id: FileId,
     pub(crate) raw: File,
+    bytes: usize,
 }
 
 impl StratoProject {
@@ -128,6 +131,11 @@ impl StratoProject {
             }),
             ..Options::default()
         });
+        paths.sort();
+        let sizes: Vec<_> = paths
+            .iter()
+            .map(|path| sources.get(path.as_utf8_path()).map_or(0, |s| s.len()))
+            .collect();
         let system = crate::snapshot::SnapshotSystem {
             os: OsSystem::new(&system_root),
             sources,
@@ -139,7 +147,6 @@ impl StratoProject {
         // Freeze file inputs before concurrent read-only queries.
         db.freeze();
         db.freeze_open_files();
-        paths.sort();
         let mut files = Vec::with_capacity(paths.len());
         for (index, path) in paths.into_iter().enumerate() {
             let raw = system_path_to_file(&db, &path)
@@ -147,6 +154,7 @@ impl StratoProject {
             files.push(ProjectFile {
                 id: FileId::new(index),
                 raw,
+                bytes: sizes[index],
             });
         }
 
@@ -156,6 +164,7 @@ impl StratoProject {
             db,
             files: files.into(),
             raw_files: Arc::new(raw_files),
+            external: RefCell::default(),
             python_version: python_version.to_owned(),
         })
     }
@@ -164,9 +173,7 @@ impl StratoProject {
         let raw = system_path_to_file(&self.db, ruff_db::system::SystemPath::new(path.as_str()))
             .map_err(|err| FacadeError::FileLoad(format!("{path}: {err}")))?;
         let id = FileId::new(self.files.len());
-        let mut files = self.files.to_vec();
-        files.push(ProjectFile { id, raw });
-        self.files = files.into();
+        Arc::make_mut(&mut self.files).push(ProjectFile { id, raw, bytes: 0 });
         Arc::make_mut(&mut self.raw_files).insert(raw);
         Ok(id)
     }
@@ -205,8 +212,28 @@ impl StratoProject {
             .filter(|file| file.id == id)
     }
 
+    pub(crate) fn source_size(&self, id: FileId) -> usize {
+        self.files[id.index()].bytes
+    }
+
+    pub(crate) fn set_source_size(&mut self, id: FileId, bytes: usize) {
+        Arc::make_mut(&mut self.files)[id.index()].bytes = bytes;
+    }
+
     pub(crate) fn contains_raw_file(&self, file: File) -> bool {
-        self.raw_files.contains(&file)
+        if self.raw_files.contains(&file) {
+            return true;
+        }
+        if let Some(external) = self.external.borrow_mut().as_mut() {
+            external.insert(file);
+        }
+        false
+    }
+
+    pub(crate) fn track_external<T>(&self, collect: impl FnOnce() -> T) -> (T, HashSet<File>) {
+        self.external.replace(Some(HashSet::new()));
+        let result = collect();
+        (result, self.external.take().expect("tracking active"))
     }
 
     /// Returns deterministic file metadata for all project Python files.

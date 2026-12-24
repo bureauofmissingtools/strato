@@ -369,6 +369,7 @@ impl GraphBuilder<'_> {
                     Some((name.clone(), selector))
                 })
             }
+            SemanticTarget::FirstPartyDefinition(_) if self.executor_wrappers.is_empty() => None,
             SemanticTarget::FirstPartyDefinition(key) => configured(key).or_else(|| {
                 let module = call.module_name.as_ref()?;
                 let node = self.graph.node_id(key)?;

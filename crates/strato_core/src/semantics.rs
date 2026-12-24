@@ -29,6 +29,13 @@ pub fn analyze_with_database(
 
 /// Query normalized semantic facts through the adapter facade.
 pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, SemanticError> {
+    Ok(normalize(parsed, parsed.facade.project_semantics()))
+}
+
+pub(crate) fn normalize(
+    parsed: &ParsedProject,
+    files: strato_ty_adapter::facade::ProjectSemantics,
+) -> SemanticFacts {
     let mut unresolved_calls = 0;
     let mut unselected_definitions = BTreeMap::new();
     let mut unresolved_sites = BTreeMap::new();
@@ -39,8 +46,7 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
     let mut calls_by_path = BTreeMap::new();
     let mut warnings = Vec::new();
 
-    for (file, facts) in parsed.facade.project_semantics() {
-        let path = utf8_path(file.path());
+    for (file, facts) in files {
         match facts {
             Ok(semantics) => {
                 unresolved_calls += semantics.unresolved_calls;
@@ -105,13 +111,13 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
                 }
             }
             Err(error) => warnings.push(AnalysisWarning::Adapter {
-                path: Some(path),
+                path: Some(utf8_path(file.path())),
                 error: error.to_string(),
             }),
         }
     }
 
-    Ok(SemanticFacts {
+    SemanticFacts {
         unselected_definitions,
         unresolved_sites,
         startup_imports,
@@ -121,7 +127,7 @@ pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, Semant
         module_names,
         calls_by_path,
         warnings,
-    })
+    }
 }
 
 pub(crate) fn convert_call(call: adapter::AdapterCallSemantic) -> SemanticCall {

@@ -12,6 +12,7 @@ use crate::{
 };
 use camino::{Utf8Path, Utf8PathBuf};
 use std::collections::{BTreeMap, BTreeSet};
+use strato_ty_adapter::facade::{Enrollment, ProjectSemantics};
 
 const MAX_FILES: usize = 48;
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
@@ -44,12 +45,33 @@ fn modeled_api(call: &SemanticCall, manifest: &FileManifest) -> bool {
     let SemanticTarget::ExternalQualifiedNames(names) = &call.target else {
         return false;
     };
+    modeled_names(names, manifest)
+}
+
+fn modeled_names(names: &BTreeSet<String>, manifest: &FileManifest) -> bool {
     let db = &manifest.blocking_database;
     names.iter().any(|name| {
         (db.matches_blocking_target(name) && !db.rules.contains_key(name))
             || manifest.config.blocking.remove.contains(name)
             || name.starts_with("strato.")
     })
+}
+
+fn dependency_candidate(
+    call: &strato_ty_adapter::targets::AdapterCallSemantic,
+    roots: &[Utf8PathBuf],
+    manifest: &FileManifest,
+) -> Option<Utf8PathBuf> {
+    let path = Utf8Path::from_path(call.definition_path.as_deref()?)?;
+    if call.kind == SemanticCallKind::Annotation || !roots.iter().any(|r| path.starts_with(r)) {
+        return None;
+    }
+    if let strato_ty_adapter::targets::ResolvedTarget::ExternalQualifiedNames(names) = &call.target
+        && modeled_names(names, manifest)
+    {
+        return None;
+    }
+    Some(path.to_owned())
 }
 
 fn package<'a>(roots: &[Utf8PathBuf], path: &'a Utf8Path) -> Option<(&'a str, &'a Utf8Path)> {
@@ -164,21 +186,22 @@ pub(crate) fn load(
     manifest: &mut FileManifest,
     facts: &mut SemanticFacts,
     roots: &[Utf8PathBuf],
+    mut enrollment: Enrollment,
     warnings: &mut Vec<AnalysisWarning>,
 ) -> Dependencies {
     let mut deps = Dependencies::default();
     if roots.is_empty() {
         return deps;
     }
-    let mut pending = BTreeSet::new();
+    let mut pending: BTreeSet<_> = facts
+        .calls_by_path
+        .values()
+        .flatten()
+        .filter_map(|call| candidate(call, roots, manifest))
+        .collect();
     let mut visited = BTreeSet::new();
     let mut packages = BTreeSet::new();
     let mut budget = MAX_BYTES;
-    for call in facts.calls_by_path.values().flatten() {
-        if let Some(path) = candidate(call, roots, manifest) {
-            pending.insert(path);
-        }
-    }
     while let Some(path) = pending.pop_first() {
         if !visited.insert(path.clone()) || parsed.syntax_by_path.contains_key(&path) {
             continue;
@@ -222,16 +245,7 @@ pub(crate) fn load(
             continue;
         }
         budget -= metadata.len();
-        let result = parsed
-            .facade
-            .include_dependency(&path)
-            .and_then(|(id, source)| {
-                let syntax = convert_file_syntax(parsed.facade.syntax_in_file(id)?);
-                let errors = parsed.facade.syntax_errors_in_file(id)?;
-                let semantics = parsed.facade.semantic_facts_in_file(id)?;
-                Ok((source, syntax, errors, semantics))
-            });
-        let (source, syntax, errors, semantics) = match result {
+        let data = match enrollment.include(&path) {
             Ok(data) => data,
             Err(err) => {
                 warning(warnings, format!("Skipped {label}: {err}"));
@@ -239,7 +253,7 @@ pub(crate) fn load(
                 continue;
             }
         };
-        if !errors.is_empty() {
+        if !data.errors.is_empty() {
             warning(
                 warnings,
                 format!("Skipped {label} due to Python syntax errors"),
@@ -247,15 +261,16 @@ pub(crate) fn load(
             skip(&mut deps, "Syntax errors");
             continue;
         }
-        for call in semantics.calls.into_iter().map(convert_call) {
-            if let Some(next) = candidate(&call, roots, manifest) {
-                pending.insert(next);
-            }
-        }
+        pending.extend(
+            data.calls
+                .iter()
+                .filter_map(|call| dependency_candidate(call, roots, manifest)),
+        );
+        let syntax = convert_file_syntax(data.syntax);
         deps.loaded.insert(label);
         deps.files.push(FileEntry {
             path: path.clone(),
-            source: source.into(),
+            source: data.source.into(),
             content_hash: String::new(),
             kind: syntax.kind,
             is_first_party: false,
@@ -263,7 +278,14 @@ pub(crate) fn load(
         parsed.syntax_by_path.insert(path, syntax);
     }
     if !deps.files.is_empty() {
-        finalize(&deps, parsed, facts, manifest, warnings);
+        finalize(
+            &deps,
+            parsed,
+            facts,
+            manifest,
+            warnings,
+            enrollment.finish(),
+        );
     }
     deps
 }
@@ -274,6 +296,7 @@ fn finalize(
     facts: &mut SemanticFacts,
     manifest: &FileManifest,
     warnings: &mut Vec<AnalysisWarning>,
+    files: ProjectSemantics,
 ) {
     // Finalize identities and cross-file dispatch with the complete run-local
     // set. Keep project coverage independent of dependency internals.
@@ -282,7 +305,7 @@ fn finalize(
         .iter()
         .map(|file| file.path.clone())
         .collect::<BTreeSet<_>>();
-    for (file, result) in parsed.facade.project_semantics() {
+    for (file, result) in files {
         let path = crate::parser::utf8_path(file.path());
         let Some(syntax) = parsed.syntax_by_path.get(&path) else {
             continue;

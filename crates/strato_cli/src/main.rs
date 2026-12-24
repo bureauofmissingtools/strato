@@ -12,6 +12,12 @@ use std::io::{self, Write};
 use strato_core::{AnalysisError, AnalysisOptions, discovery::DiscoverError};
 use strato_core::{impact::Projections, types::OutputFormat};
 
+// The Linux CLI frees millions of short-lived ty allocations across threads.
+// Embedders of strato_core retain their own choice of allocator.
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 fn main() {
     let cli = Cli::parse();
     let exit_code = run(cli);

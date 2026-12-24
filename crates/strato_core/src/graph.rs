@@ -2,7 +2,7 @@
 
 mod imports;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::types::SourceLocation;
 
@@ -120,7 +120,8 @@ pub struct CallEdge {
 pub struct CallGraph {
     imports: imports::Imports,
     nodes: Vec<CallGraphNode>,
-    node_by_identity: BTreeMap<String, NodeId>,
+    // Lookup only. The nodes vector defines output order.
+    node_by_identity: HashMap<String, NodeId>,
     stub_origins: BTreeMap<NodeId, (camino::Utf8PathBuf, SourceLocation)>,
     edges: Vec<CallEdge>,
     database_names: BTreeMap<NodeId, String>,

@@ -126,6 +126,10 @@ pub fn propagate_blocking(graph: &mut CallGraph) -> PropagationResult {
 }
 
 impl PropagationResult {
+    pub(crate) fn has_entries(&self) -> bool {
+        !self.blocking_reasons.is_empty() || !self.entries.is_empty()
+    }
+
     /// Stream the shortest reasons without retaining all of them before grouping.
     pub(crate) fn visit_reasons(
         &self,

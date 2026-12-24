@@ -29,3 +29,6 @@ serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tikv-jemallocator = "0.8.0"
