@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-419f772f.js";
+            window.path_to_searchindex_js = "searchindex-366480f1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -185,17 +185,16 @@
 <p>To run the latest commit on <a href="https://github.com/bureauofmissingtools/strato/commits/main/"><code>main</code></a>, including changes still going through CI, use the Git source directly. Install Git, rustup and a native linker first.</p>
 <pre><code class="language-bash">uvx --refresh --from "git+https://github.com/bureauofmissingtools/strato.git@main" strato check .
 </code></pre>
-<p><code>--refresh</code> checks the branch for updates. <code>uvx</code> fetches the repository and its Ruff submodule, then builds the native CLI from <code>crates/strato_cli</code>. The first build can take several minutes. To reproduce a specific commit, replace <code>@main</code> with <code>@</code> followed by its full SHA.</p>
+<p><code>--refresh</code> checks the branch for updates. <code>uvx</code> fetches Strato and builds the native CLI from <code>crates/strato_cli</code>. The first build can take several minutes. To reproduce a specific commit, replace <code>@main</code> with <code>@</code> followed by its full SHA.</p>
 <h2 id="github-release"><a class="header" href="#github-release">GitHub release</a></h2>
 <p>The <a href="https://github.com/bureauofmissingtools/strato/releases/latest">latest stable GitHub release</a> gets the same tested wheels as PyPI. To install directly from GitHub without compiling locally, use the release index. If the release is new, wait for <code>wheels.html</code> to appear under <strong>Assets</strong>.</p>
 <pre><code class="language-bash">uvx --isolated --refresh --no-index --find-links https://github.com/bureauofmissingtools/strato/releases/latest/download/wheels.html strato check .
 </code></pre>
 <p>To reproduce a specific GitHub build, replace <code>releases/latest/download</code> with <code>releases/download/&lt;tag&gt;</code>. Use a <a href="https://github.com/bureauofmissingtools/strato/releases">release tag</a> that includes the bundled CLI.</p>
 <h2 id="build-from-source"><a class="header" href="#build-from-source">Build from source</a></h2>
-<p>Start with Git, rustup and a native linker. The first build downloads the pinned Rust toolchain and compiles Ruff and ty. From an existing checkout, skip the first two commands.</p>
+<p>Start with Git, rustup and a native linker. On the first build, rustup downloads the pinned toolchain and Cargo fetches Ruff and ty from GitHub. From an existing checkout, skip the first two commands.</p>
 <pre><code class="language-bash">git clone https://github.com/bureauofmissingtools/strato.git
 cd strato
-git submodule update --init --depth 1 vendor/ruff
 cargo install --locked --path crates/strato_cli
 strato --version
 </code></pre>
@@ -213,7 +212,7 @@ strato --version
 <pre><code class="language-bash">python -m pip install strato
 strato --version
 </code></pre>
-<p>For a local wheel, initialize the submodule as above. Use a current build interpreter such as Python 3.12. From the repository root, run the following commands in a fresh virtual environment.</p>
+<p>For a local wheel, use a current build interpreter such as Python 3.12. From the repository root, run the following commands in a fresh virtual environment.</p>
 <pre><code class="language-bash">python -m pip install 'maturin&gt;=1.9,&lt;2'
 maturin build --release --locked --out dist
 python -m pip install --no-index --find-links dist strato

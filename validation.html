@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-419f772f.js";
+            window.path_to_searchindex_js = "searchindex-366480f1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -194,12 +194,28 @@
 </div>
 <p>These are design targets. Actual timings depend on the project and hardware.</p>
 <h2 id="reviewed-asyncio-examples"><a class="header" href="#reviewed-asyncio-examples">Reviewed asyncio examples</a></h2>
-<p>The runtime probes replace <code>time.sleep</code> with a recorder in 21 small Python examples. Two compare a file-backed getter and method with in-memory overrides on the same <a href="./call-graph-type-resolution.html#instance-fields-and-overrides">instance field</a>. Two pass a concrete receiver through async helpers and check that only the subclass satisfying an <code>isinstance</code> guard reaches the sleep. The other probes cover guards, generators, context managers, constructors, callbacks and direct and transitive calls.</p>
+<p>The runtime probes replace <code>time.sleep</code> with a recorder in 31 small Python examples. Two compare a file-backed getter and method with in-memory overrides on the same <a href="./call-graph-type-resolution.html#instance-fields-and-overrides">instance field</a>. Two pass a concrete receiver through async helpers and check that only the subclass satisfying an <code>isinstance</code> guard reaches the sleep. The first 21 examples also cover guards, generators, context managers, constructors, callbacks and direct and transitive calls.</p>
+<p>Ten cases based on <a href="./appendix-b-acceptance-test-cases.html#fixture-index">A59 through A62</a> record the thread, Python call stack and line that reached <code>time.sleep</code>. The probes compare the full chain and terminal line with <code>check --all-paths</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Case</th><th>Observed execution</th><th>Expected report</th></tr>
+</thead>
+<tbody>
+<tr><td>A59, invoke a returned callback</td><td>On the loop</td><td><code>run → block → time.sleep</code></td></tr>
+<tr><td>A60, consume a stored <code>islice</code>, or A62, fill a <code>deque</code></td><td>On the loop</td><td><code>run → rows → time.sleep</code></td></tr>
+<tr><td>Return the callback or iterator, or consume a zero-length slice</td><td>No sleep</td><td>No finding</td></tr>
+<tr><td>Offload the callback or iterator consumer with <code>asyncio.to_thread</code></td><td>On a worker</td><td>No finding</td></tr>
+<tr><td>A61, call an element of a mutable list</td><td>On the loop</td><td>Known miss, unresolved call at <code>main.py:8:5</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>A61 is a deliberate check on the limits of static resolution. The runtime sees <code>block</code>, but the analyzer cannot prove the identity of the element. The probe checks both the observed stack and the unresolved site. Returning the same list without calling the element produces no event or gap.</p>
 <p>Run the probes with Python 3.12 from the repository root.</p>
 <pre><code class="language-bash">cargo build --locked -p strato_cli
 python3 tests/pipeline_probes.py target/debug/strato
 </code></pre>
-<p>The probes exit with status 1 if a reported call path disagrees with the observed behavior. They cover specific regression cases and cannot estimate accuracy across projects.</p>
+<p>The probes exit with status 1 for unexpected differences, including a change to the known miss. They cover specific regression cases and cannot estimate accuracy across projects.</p>
 
                     </main>
 

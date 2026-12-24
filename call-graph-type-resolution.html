@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-419f772f.js";
+            window.path_to_searchindex_js = "searchindex-366480f1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -197,14 +197,15 @@ for each analyzed source file:
 sort edges and remove duplicates
 </code></pre>
 <p>Decorator evaluation, default expressions and class bodies execute in the enclosing scope. The body of a function has a separate execution scope. Simple decorators that return an identifiable wrapper can change the implementation reached on invocation.</p>
-<p>Creating a coroutine or generator evaluates its arguments. Its body waits for an appropriate consumer. For a generator expression, creation also evaluates its outer iterable and obtains the iterator. The adapter recognizes direct awaits, common asyncio schedulers, loops, and consumers such as <code>next</code> and <code>list</code>. It can resume a suspended value from a single reaching assignment. Unconsumed generators and closed coroutines do not create body-execution paths. A coroutine can still have an independently reportable async body. Unreachable statements are skipped where control-flow facts establish that they cannot run.</p>
+<p>Creating a coroutine or generator evaluates its arguments. Its body waits for an appropriate consumer. For a generator expression, creation also evaluates its outer iterable and obtains the iterator. The adapter recognizes direct awaits, common asyncio schedulers, loops, and consumers such as <code>next</code>, <code>list</code> and <code>collections.deque</code>. A two-argument <code>itertools.islice</code> advances its input when consumed with a positive literal stop or <code>None</code>. A zero stop leaves the input suspended. Dynamic bounds and longer signatures are outside this model. It can resume a suspended value from a single reaching assignment. Unconsumed generators and closed coroutines do not create body-execution paths. A coroutine can still have an independently reportable async body. Unreachable statements are skipped where control-flow facts establish that they cannot run.</p>
 <h3 id="callee-resolution"><a class="header" href="#callee-resolution">Callee resolution</a></h3>
-<p>The adapter follows resolved definitions, re-exports and inherited members, including inherited initializers. A single reaching assignment can identify a lambda or <code>functools.partial</code>. Inline callback forwarding uses the invoked parameter and its call site, so logging before invocation does not break the chain. Consistent local arguments can supply a missing receiver type. Conflicting bindings are left unresolved.</p>
+<p>The adapter follows resolved definitions, re-exports and inherited members, including inherited initializers. A single reaching assignment can identify a lambda or <code>functools.partial</code>. Inline callback forwarding uses the invoked parameter and its call site, so logging before invocation does not break the chain. For a local function whose entire body returns its single positional parameter, the adapter can follow a named synchronous callback passed through it. Returning the callback alone does not execute it. A <a href="./validation.html#reviewed-asyncio-examples">mutable container lookup</a> can still lose the target.</p>
+<p>Consistent local arguments can supply a missing receiver type. Conflicting bindings are left unresolved.</p>
 <h2 id="semantic-resolution-with-ruff-and-ty"><a class="header" href="#semantic-resolution-with-ruff-and-ty">Semantic resolution with Ruff and ty</a></h2>
 <h3 id="facts-consumed-by-graph-construction"><a class="header" href="#facts-consumed-by-graph-construction">Facts consumed by graph construction</a></h3>
 <p><code>strato_ty_adapter</code> exposes local definition identities, external aliases and unknown targets. It retains operation kinds and resolved annotation facts for declarations in both source and stub files. See <a href="./analysis-pipeline.html#semantic-resolution">semantic resolution</a>.</p>
 <h3 id="queries-used-by-the-adapter"><a class="header" href="#queries-used-by-the-adapter">Queries used by the adapter</a></h3>
-<p>The current pin needs no vendor patches. The adapter uses ty name and attribute definitions, the semantic model’s type and reaching-definition queries, static descriptor slots, member lookup and operator definitions. Public import aliases complement implementation names. The patch ledger in <code>vendor/ruff-strato-patches.md</code> records the pin and upgrade checks.</p>
+<p>The adapter uses ty name and attribute definitions, the semantic model’s type and reaching-definition queries, static descriptor slots, member lookup and operator definitions. Public import aliases complement implementation names.</p>
 <h3 id="what-strato-does-not-consume-from-ty"><a class="header" href="#what-strato-does-not-consume-from-ty">What Strato does not consume from ty</a></h3>
 <p>The core owns blocking classifications, executor policy, graph propagation and diagnostics. The syntax cache excludes the semantic database, resolved targets and graph.</p>
 <h3 id="missing-information"><a class="header" href="#missing-information">Missing information</a></h3>

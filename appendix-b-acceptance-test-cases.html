@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-419f772f.js";
+            window.path_to_searchindex_js = "searchindex-366480f1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -209,6 +209,7 @@ async def handler():
 <li>A39 removes <code>time.sleep</code>. Its configured run has zero findings. Without the removal there is one STRATO001.</li>
 </ul>
 <p><a href="./suppressions.html#how-many-findings-count">A12</a> groups two callers of one helper. A35 includes the six async callers that exercise its six dunder operations. A55 preserves three direct sites and selects the shortest representative via <code>alpha</code> for the grouped indirect paths.</p>
+<p><a href="./known-limitations-scope-boundaries.html">A56 through A58</a> compare unknown, blocking and safe string conversions under <code>--strict</code>. <a href="./validation.html#reviewed-asyncio-examples">A59 through A62</a> also run as Python programs in the runtime probes.</p>
 <h2 id="fixture-index"><a class="header" href="#fixture-index">Fixture index</a></h2>
 <div class="table-wrapper">
 <table>
@@ -269,6 +270,13 @@ async def handler():
 <tr><td>A53</td><td><a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a53_same_class_methods_across_modules_positive">Same Class Methods Across Modules Positive</a></td><td style="text-align: right">1</td></tr>
 <tr><td>A54</td><td><a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a54_auto_pyproject_config">Auto Pyproject Config</a></td><td style="text-align: right">0</td></tr>
 <tr><td>A55</td><td><a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a55_shortest_path_tiebreak">Shortest Path Tiebreak</a></td><td style="text-align: right">1</td></tr>
+<tr><td>A56</td><td><a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a56_implicit_unknown">Unknown string conversion</a></td><td style="text-align: right">1</td></tr>
+<tr><td>A57</td><td><a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a57_implicit_typed">Typed blocking string conversion</a></td><td style="text-align: right">1</td></tr>
+<tr><td>A58</td><td><a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a58_implicit_safe">Safe string conversion</a></td><td style="text-align: right">0</td></tr>
+<tr><td>A59</td><td><a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a59_returned_callback">Returned callback invoked later</a></td><td style="text-align: right">1</td></tr>
+<tr><td>A60</td><td><a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a60_consumed_islice">Stored islice consumed later</a></td><td style="text-align: right">1</td></tr>
+<tr><td>A61</td><td><a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a61_stored_callback">Unresolved callback in a mutable container</a></td><td style="text-align: right">0</td></tr>
+<tr><td>A62</td><td><a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures/a62_deque_generator">Generator consumed by deque</a></td><td style="text-align: right">1</td></tr>
 </tbody>
 </table>
 </div>

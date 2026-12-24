@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-419f772f.js";
+            window.path_to_searchindex_js = "searchindex-366480f1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -259,6 +259,7 @@ strato diff origin/main...HEAD
 <h3 id="review-likely-refactors-and-resolution-changes"><a class="header" href="#review-likely-refactors-and-resolution-changes">Review likely refactors and resolution changes</a></h3>
 <p>Only <code>new_exposure</code> fails by default. Strato keeps <code>boundary_changed</code>, <code>possible_refactor</code> and <code>newly_resolved</code> paths advisory. Refactor attribution requires a unique pairing within the same entry. A matching callee can still receive different arguments, so review the advisory groups too.</p>
 <p>Coverage losses include missing files or stubs, failed sources, additional unresolved calls, newly missing imports and new warnings. A deletion can be intentional. Unresolved calls are compared by count per file. Investigate unexpected changes with <a href="./supporting-systems.html#inspect-coverage">coverage details</a>. Disappearing paths alone cannot prove a fix.</p>
+<p>For example, removing the <a href="./known-limitations-scope-boundaries.html">receiver annotation</a> from A57 puts the old STRATO004 path in <code>no_longer_observed</code>. The comparison also lists an <code>unresolved_calls</code> increase in <code>coverage_losses</code>. Run <code>check --output json</code> on the new revision to find <code>implicit_operation</code> in <code>coverage.unresolved_sites</code>. Changing to the safe receiver in A58 removes the path without a coverage loss.</p>
 <p>Use <code>--fail-on-coverage-loss</code> to gate losses, or commit the following setting. The policy applies if enabled on either side. Existing gaps shared by both scans do not fail it.</p>
 <pre><code class="language-toml">[tool.strato.diff]
 fail_on_coverage_loss = true

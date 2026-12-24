@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-419f772f.js";
+            window.path_to_searchindex_js = "searchindex-366480f1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -182,9 +182,9 @@
 <h2 id="transitive-call-graph"><a class="header" href="#transitive-call-graph">Transitive call graph</a></h2>
 <p>A synchronous helper can be safe to call in a worker and expensive on the event loop. Looking only inside each coroutine misses that difference. Strato builds one graph across the selected project and its surrounding sources. It keeps the call sites so a reader can see both where blocking occurs and where the coroutine hands off control. <a href="./appendix-b-acceptance-test-cases.html#fixture-index">A2 and A13</a> exercise transitive and mixed safe and unsafe paths.</p>
 <h2 id="precision-policy"><a class="header" href="#precision-policy">Precision policy</a></h2>
-<p>Guessing which plugin, descriptor or callback will execute can produce a misleading chain. Strato skips an unresolved target. This can hide real bugs. A known local definition with <code>BlockingStatus::Unknown</code> still participates in the graph and can become <code>PropagatedBlocking</code>. The <a href="./known-limitations-scope-boundaries.html">clean-run example</a> shows a missing edge that strict mode cannot count.</p>
+<p>Guessing which plugin, descriptor or callback will execute can produce a misleading chain. Strato skips an unresolved target. This can hide real bugs. A known local definition with <code>BlockingStatus::Unknown</code> still participates in the graph and can become <code>PropagatedBlocking</code>. The <a href="./known-limitations-scope-boundaries.html">clean-run example</a> shows how strict mode exposes a skipped string conversion.</p>
 <h2 id="semantic-substrate"><a class="header" href="#semantic-substrate">Semantic substrate</a></h2>
-<p>Python aliases, inheritance, re-exports and descriptors make a second import resolver expensive to maintain. Strato uses public APIs from a pinned Ruff checkout behind <code>strato_ty_adapter</code>. A small normalized interface limits the impact of upstream API changes. The current pin has no local patches. Follow the <a href="https://github.com/bureauofmissingtools/strato/blob/main/vendor/ruff-strato-patches.md">upgrade ledger</a> when changing it.</p>
+<p>Python aliases, inheritance, re-exports and descriptors make a second import resolver expensive to maintain. Strato uses public APIs from a pinned revision of Ruff behind <code>strato_ty_adapter</code>. A small normalized interface limits the impact of upstream API changes.</p>
 <h2 id="blocking-propagation"><a class="header" href="#blocking-propagation">Blocking propagation</a></h2>
 <p><a href="./blocking-propagation.html">Strongly connected components</a> group mutually recursive functions and expose sink-first evaluation order. Filtering executor and explicit non-blocking edges before grouping prevents protected calls from closing a transmitting cycle. The reporting pass separately selects feasible explanations using available argument facts.</p>
 <h2 id="caching-strategy"><a class="header" href="#caching-strategy">Caching strategy</a></h2>
