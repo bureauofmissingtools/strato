@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-4012c445.js";
+            window.path_to_searchindex_js = "searchindex-13d4e5e1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -622,12 +622,7 @@ exclude = ["generated/**"]
 <h2 id="executor-wrappers"><a class="header" href="#executor-wrappers">Executor wrappers</a></h2>
 <p>Under <code>[tool.strato.executor-wrappers]</code>, each key names a qualified function. Select a zero-based positional index or a keyword string with <code>callable_param</code>. Duplicate keys are invalid TOML. A wrapper’s <code>@unblocker</code> takes precedence. <a href="#configure-a-wrapper">Test a complete wrapper project</a>.</p>
 <h2 id="runtime-property-dispatch"><a class="header" href="#runtime-property-dispatch">Runtime property dispatch</a></h2>
-<p>A registry can select different subclasses at runtime. If a deployment serves files through aiohttp’s payload registry, the following optional model adds the concrete getter to the existing read. Supply the qualified names as they appear in the analyzed project.</p>
-<pre><code class="language-toml">[[tool.strato.property-dispatch]]
-caller = "aiohttp.web_response.Response._start"
-declared = "aiohttp.payload.Payload.size"
-implementation = "aiohttp.payload.IOBasePayload.size"
-</code></pre>
+<p>Use <code>[[tool.strato.property-dispatch]]</code> when a runtime registry selects a known subclass. Set <code>caller</code> to the function that reads the property, <code>declared</code> to the declared getter and <code>implementation</code> to the concrete getter. Use fully qualified names from the analyzed source.</p>
 <p>The rule preserves the declared getter, applies to every matching read in that caller and follows the implementation through the ordinary graph. Each getter and the caller must resolve uniquely in analyzed source. The getters must share the same property name and the caller must already read the declared property. Stale or mismatched rules fail with exit 2. The project supplies the runtime relationship. Verify it when upgrading dependencies. The active rules appear in <code>coverage.property_dispatch</code>.</p>
 <h2 id="validation-rules"><a class="header" href="#validation-rules">Validation Rules</a></h2>
 <p>Strato rejects unknown keys in its core settings, blocking settings, individual <code>add</code> entries and wrapper settings. Each error identifies the offending key and lists valid keys. Other tools’ tables remain independent. An invalid setting exits with code 2. Each callable name must use dotted identifiers. Strato rejects duplicate additions, unknown built-in removals, empty names or help text, invalid globs, negative thresholds and unsupported Python requirements without an explicit target override.</p>
@@ -759,7 +754,7 @@ reason = "May wait for a message"
 <p>Scans never contact an update server. After upgrading Strato, rerun the same check in the same environment to see whether support changed.</p>
 <p>If coverage is still missing, <a href="#report-a-problem">request a review</a> with the installed version and a small example. For multiple versions, select the intended environment first.</p>
 <h2 id="conditional-behavior"><a class="header" href="#conditional-behavior">Conditional behavior</a></h2>
-<p>An installed version alone cannot prove that a deployment serves file-backed responses. When analyzing aiohttp 3.14.5 source, use the example <a href="#runtime-property-dispatch">property dispatch rule</a> only if that condition holds and all three definitions are present. Recheck the mapping after an upgrade.</p>
+<p>An installed version alone cannot tell Strato which subclass a registry selects at runtime. If you can verify that mapping, configure a <a href="#runtime-property-dispatch">property dispatch rule</a>. Recheck the mapping after an upgrade.</p>
 <p>See <a href="#update-library-rules">updating the catalog</a> to contribute a correction.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="annotations-and-stubs"><a class="header" href="#annotations-and-stubs">Annotations and stubs</a></h1>
