@@ -1,0 +1,117 @@
+{
+  "aiobotocore": {
+    "sha256": "b4e6306f79df9d81daff1f9d63189a2dbee4b77ce3ab937304834e35eaaeeccf",
+    "url": "https://files.pythonhosted.org/packages/00/8e/ffa5840cb7de19ada85bda1fae1ae22671a18992e9373f2e2df9db5389b5/aiobotocore-2.22.0-py3-none-any.whl",
+    "edit": "aiobotocore/client.py"
+  },
+  "aiofiles": {
+    "sha256": "b4ec55f4195e3eb5d7abd1bf7e061763e864dd4954231fb8539a0ef8bb8260e5",
+    "url": "https://files.pythonhosted.org/packages/a5/45/30bb92d442636f570cb5651bc661f52b610e2eec3f891a5dc3a4c3667db0/aiofiles-24.1.0-py3-none-any.whl",
+    "edit": "aiofiles/threadpool/__init__.py"
+  },
+  "aiosmtpd": {
+    "sha256": "72c99179ba5aa9ae0abbda6994668239b64a5ce054471955fe75f581d2592475",
+    "url": "https://files.pythonhosted.org/packages/ec/39/d401756df60a8344848477d54fdf4ce0f50531f6149f3b8eaae9c06ae3dc/aiosmtpd-1.4.6-py3-none-any.whl",
+    "edit": "aiosmtpd/smtp.py"
+  },
+  "aiosqlite": {
+    "sha256": "2549cf4057f95f53dcba16f2b64e8e2791d7e1adedb13197dd8ed77bb226d7d0",
+    "url": "https://files.pythonhosted.org/packages/f5/10/6c25ed6de94c49f88a91fa5018cb4c0f3625f31d5be9f771ebe5cc7cd506/aiosqlite-0.21.0-py3-none-any.whl",
+    "edit": "aiosqlite/core.py"
+  },
+  "apscheduler": {
+    "sha256": "fc134ca32e50f5eadcc4938e3a4545ab19131435e851abb40b34d63d5141c6da",
+    "url": "https://files.pythonhosted.org/packages/d0/ae/9a053dd9229c0fde6b1f1f33f609ccff1ee79ddda364c756a924c6d8563b/APScheduler-3.11.0-py3-none-any.whl",
+    "edit": "apscheduler/schedulers/base.py"
+  },
+  "arq": {
+    "sha256": "9f4b78149a58c9dc4b88454861a254b7c4e7a159f2c973c89b548288b77e9005",
+    "url": "https://files.pythonhosted.org/packages/85/b3/a24a183c628da633b7cafd1759b14aaf47958de82ba6bcae9f1c2898781d/arq-0.26.3-py3-none-any.whl",
+    "edit": "arq/worker.py"
+  },
+  "asyncssh": {
+    "sha256": "af6888d937c07a4bf31293335a6166b4d87608cdb5957b49547da6ad87ecf174",
+    "url": "https://files.pythonhosted.org/packages/f2/c5/7a9d42c065f272f74792663194966a68810e851a34c0dd080246bd7308f5/asyncssh-2.20.0-py3-none-any.whl",
+    "edit": "asyncssh/connection.py"
+  },
+  "click": {
+    "sha256": "63c132bbbed01578a06712a2d1f497bb62d9c1c0d329b7903a866228027263b2",
+    "url": "https://files.pythonhosted.org/packages/7e/d4/7ebdbd03970677812aac39c869717059dbb71a4cfc033ca6e5221787892c/click-8.1.8-py3-none-any.whl",
+    "edit": "click/core.py"
+  },
+  "discord.py": {
+    "sha256": "81f23a17c50509ffebe0668441cb80c139e74da5115305f70e27ce821361295a",
+    "url": "https://files.pythonhosted.org/packages/57/a8/dc908a0fe4cd7e3950c9fa6906f7bf2e5d92d36b432f84897185e1b77138/discord_py-2.5.2-py3-none-any.whl",
+    "edit": "discord/message.py"
+  },
+  "fastapi": {
+    "sha256": "e94613d6c05e27be7ffebdd6ea5f388112e5e430c8f7d6494a9d1d88d43e814d",
+    "url": "https://files.pythonhosted.org/packages/50/b3/b51f09c2ba432a576fe63758bddc81f78f0c6309d9e5c10d194313bf021e/fastapi-0.115.12-py3-none-any.whl",
+    "edit": "fastapi/routing.py"
+  },
+  "httpcore": {
+    "sha256": "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
+    "url": "https://files.pythonhosted.org/packages/7e/f5/f66802a942d491edb555dd61e3a9961140fd64c90bce1eafd741609d334d/httpcore-1.0.9-py3-none-any.whl",
+    "edit": "httpcore/_async/connection_pool.py"
+  },
+  "httpx": {
+    "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
+    "url": "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl",
+    "edit": "httpx/_client.py"
+  },
+  "jinja2": {
+    "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+    "url": "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl",
+    "edit": "jinja2/environment.py"
+  },
+  "mcp": {
+    "sha256": "9dfb89c8c56f742da10a5910a1f64b0d2ac2c3ed2bd572ddb1cfab7f35957178",
+    "url": "https://files.pythonhosted.org/packages/a5/d5/22e36c95c83c80eb47c83f231095419cf57cf5cca5416f1c960032074c78/mcp-1.9.0-py3-none-any.whl",
+    "edit": "mcp/server/fastmcp/server.py"
+  },
+  "pydantic": {
+    "sha256": "d9615eaa9ac5a063471da949c8fc16376a84afb5024688b3ff885693506764eb",
+    "url": "https://files.pythonhosted.org/packages/e7/12/46b65f3534d099349e38ef6ec98b1a5a81f42536d17e0ba382c28c67ba67/pydantic-2.11.4-py3-none-any.whl",
+    "edit": "pydantic/main.py"
+  },
+  "python-telegram-bot": {
+    "sha256": "23237f778655e634f08cfebbada96ed3692c2bdd3c20c122e90a6d606d6a4516",
+    "url": "https://files.pythonhosted.org/packages/15/9f/b8c116f606074c19ec2600a7edc222f158c307ca949de568d67fe2b9d364/python_telegram_bot-22.0-py3-none-any.whl",
+    "edit": "telegram/ext/_extbot.py"
+  },
+  "redis": {
+    "sha256": "ee7e1056b9aea0f04c6c2ed59452947f34c4940ee025f5dd83e6a6418b6989e4",
+    "url": "https://files.pythonhosted.org/packages/3c/5f/fa26b9b2672cbe30e07d9a5bdf39cf16e3b80b42916757c5f92bca88e4ba/redis-5.2.1-py3-none-any.whl",
+    "edit": "redis/asyncio/cluster.py"
+  },
+  "scrapy": {
+    "sha256": "c33e2dc7da42e727390bacb32dd9938a54ac210fa71972b5c392754f478669cd",
+    "url": "https://files.pythonhosted.org/packages/e8/43/2cc828e9b7a453d791afbe3ef36c951f4641fc1d886b6d39e9455c5468e0/Scrapy-2.12.0-py2.py3-none-any.whl",
+    "edit": "scrapy/pipelines/files.py"
+  },
+  "sqlalchemy": {
+    "sha256": "32587e2e1e359276957e6fe5dad089758bc042a971a8a09ae8ecf7a8fe23d07a",
+    "url": "https://files.pythonhosted.org/packages/d1/7c/5fc8e802e7506fe8b55a03a2e1dab156eae205c91bee46305755e086d2e2/sqlalchemy-2.0.40-py3-none-any.whl",
+    "edit": "sqlalchemy/orm/session.py"
+  },
+  "starlette": {
+    "sha256": "595633ce89f8ffa71a015caed34a5b2dc1c0cdb3f0f1fbd1e69339cf2abeec35",
+    "url": "https://files.pythonhosted.org/packages/8b/0c/9d30a4ebeb6db2b25a841afbb80f6ef9a854fc3b41be131d249a977b4959/starlette-0.46.2-py3-none-any.whl",
+    "edit": "starlette/routing.py"
+  },
+  "tortoise-orm": {
+    "sha256": "b853acae52bc309800ec2954f3e261746cdac7e6b0e0a96ba20393dcb100a357",
+    "url": "https://files.pythonhosted.org/packages/47/da/1281ff9881de77f1e76508f4cede19f18552f40436af69ca83ed1d189173/tortoise_orm-0.25.0-py3-none-any.whl",
+    "edit": "tortoise/queryset.py"
+  },
+  "uvicorn": {
+    "sha256": "deb49af569084536d269fe0a6d67e3754f104cf03aba7c11c40f01aadf33c403",
+    "url": "https://files.pythonhosted.org/packages/b1/4b/4cef6ce21a2aaca9d852a6e84ef4f135d99fcd74fa75105e2fc0c8308acd/uvicorn-0.34.2-py3-none-any.whl",
+    "edit": "uvicorn/protocols/http/h11_impl.py"
+  },
+  "websockets": {
+    "sha256": "f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f",
+    "url": "https://files.pythonhosted.org/packages/fa/a8/5b41e0da817d64113292ab1f8247140aac61cbf6cfd085d6a0fa77f4984f/websockets-15.0.1-py3-none-any.whl",
+    "edit": "websockets/asyncio/connection.py"
+  }
+}
