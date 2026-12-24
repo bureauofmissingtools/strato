@@ -327,25 +327,7 @@ def check(binary, root):
     wrapped = report(project("wrapper", files), 1)
     assert wrapped["coverage"]["analyzed_files"] == ["main.py", "pool.py"]
     assert [d["primary_location"]["line"] for d in wrapped["diagnostics"]] == [7]
-    small, dispatch, large = blocks("appendix-d-configuration-schema.md", "toml")
-    assert dispatch.strip() == "{{#include ../../../examples/aiohttp-file-payload.toml}}"
-    model = (ROOT / "examples/aiohttp-file-payload.toml").read_text(encoding="utf-8")
-    payload = project(
-        "model",
-        {
-            "pyproject.toml": model,
-            "aiohttp/__init__.py": "",
-            "aiohttp/payload.py": (
-                "import time\nclass Payload:\n    @property\n    def size(self): return 0\n"
-                "class IOBasePayload(Payload):\n    @property\n    def size(self): time.sleep(1)\n"
-            ),
-            "aiohttp/web_response.py": (
-                "from .payload import Payload\nclass Response:\n"
-                "    async def _start(self, body: Payload): return body.size\n"
-            ),
-        },
-    )
-    assert report(payload, 1)["diagnostics"][0]["code"] == "STRATO003"
+    small, large = blocks("appendix-d-configuration-schema.md", "toml")
     files = {
         "pyproject.toml": large,
         "src/main.py": "",

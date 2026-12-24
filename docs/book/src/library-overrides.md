@@ -27,6 +27,6 @@ If coverage is still missing, [request a review](./appendix-e-repository-structu
 
 ## Conditional behavior
 
-An installed version alone cannot prove that a deployment serves file-backed responses. When analyzing aiohttp 3.14.5 source, use the example [property dispatch rule](./appendix-d-configuration-schema.md#runtime-property-dispatch) only if that condition holds and all three definitions are present. Recheck the mapping after an upgrade.
+An installed version alone cannot tell Strato which subclass a registry selects at runtime. If you can verify that mapping, configure a [property dispatch rule](./appendix-d-configuration-schema.md#runtime-property-dispatch). Recheck the mapping after an upgrade.
 
 See [updating the catalog](./appendix-e-repository-structure-implementation-plan.md#update-library-rules) to contribute a correction.

@@ -118,11 +118,7 @@ Under `[tool.strato.executor-wrappers]`, each key names a qualified function. Se
 
 ## Runtime property dispatch
 
-A registry can select different subclasses at runtime. If a deployment serves files through aiohttp's payload registry, the following optional model adds the concrete getter to the existing read. Supply the qualified names as they appear in the analyzed project.
-
-```toml
-{{#include ../../../examples/aiohttp-file-payload.toml}}
-```
+Use `[[tool.strato.property-dispatch]]` when a runtime registry selects a known subclass. Set `caller` to the function that reads the property, `declared` to the declared getter and `implementation` to the concrete getter. Use fully qualified names from the analyzed source.
 
 The rule preserves the declared getter, applies to every matching read in that caller and follows the implementation through the ordinary graph. Each getter and the caller must resolve uniquely in analyzed source. The getters must share the same property name and the caller must already read the declared property. Stale or mismatched rules fail with exit 2. The project supplies the runtime relationship. Verify it when upgrading dependencies. The active rules appear in `coverage.property_dispatch`.
 
