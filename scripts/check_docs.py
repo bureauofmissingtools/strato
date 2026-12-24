@@ -368,12 +368,15 @@ def check(binary, root):
     a16 = fixture(16)
     examples["property.txt"] = run(binary, a16, 1)
     original = (a16 / "main.py").read_text().splitlines()
-    for line, status in [(12, 1), (9, 0), (16, 0)]:
+    for line, status, expected in [(12, 1, 0), (9, 0, 1), (16, 0, 1)]:
         lines = original.copy()
         lines[line - 1] += "  # noqa: STRATO003"
         (a16 / "main.py").write_text("\n".join(lines) + "\n")
         waiver = report(a16, status)
-        assert waiver["coverage"]["waived"] == 1 - status and not waiver["warnings"]
+        assert waiver["coverage"]["waived"] == expected and not waiver["warnings"], (
+            f"A16 line {line}: expected waived={expected} and no warnings, "
+            f"got {json.dumps(waiver, sort_keys=True)}"
+        )
 
     for number, status in [(15, 0), (19, 0), (38, 1), (39, 0)]:
         path = fixture(number)
