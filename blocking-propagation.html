@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-18563d66.js";
+            window.path_to_searchindex_js = "searchindex-4012c445.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -207,7 +207,7 @@
 <h3 id="planning-a-migration"><a class="header" href="#planning-a-migration">Planning a migration</a></h3>
 <p><a href="./impact.html">Impact analysis</a> builds an index of the same transmitting edges and async groups. To simulate a change, Strato skips calls through the selected helper, including callbacks forwarded through it. It searches the affected groups again with the same argument facts, import rules, file selection and suppressions. This can reveal a longer path to a blocking call that had only one explanation in the original report. Cumulative steps exclude every helper selected so far.</p>
 <h2 id="complexity-analysis"><a class="header" href="#complexity-analysis">Complexity analysis</a></h2>
-<p>Tarjan traversal is linear in nodes and edges. Deterministic sorting and ordered collections add indexing costs. Explanation traversal can revisit a subgraph for different interventions and argument facts. Streaming the explanations bounds the retained search state to the pending async prefixes and current intervention. Expanded reports and baseline creation still allocate one record per reported path. Many callers reaching many blocking sites can still multiply that work. Grouping avoids building full diagnostics and repeated JSON for every such path. See the <a href="./validation.html#performance-targets">fan-out benchmark</a>.</p>
+<p>Tarjan traversal is linear in nodes and edges. Deterministic sorting and ordered collections add indexing costs. Explanation traversal can revisit a subgraph for different interventions and argument facts. Streaming the explanations bounds the retained search state to the pending async prefixes and current intervention. Expanded reports and baseline creation still allocate one record per reported path. Many callers reaching many blocking sites can still multiply that work. Grouping avoids building full diagnostics and repeated JSON for every such path.</p>
 
                     </main>
 

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-18563d66.js";
+            window.path_to_searchindex_js = "searchindex-4012c445.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -219,7 +219,7 @@ sort edges and remove duplicates
 <p>Consider two calls to the same async method, <code>Response(file).send()</code> and <code>Response(buffer).send()</code>. The initializer stores its argument in <code>self.body</code>. When <code>send</code> reads <code>self.body.size</code> or calls <code>self.body.read()</code>, Python selects an implementation based on the object stored there. A file may inherit a getter that calls <code>os.fstat</code>, while a buffer overrides it to return a stored length.</p>
 <p>Strato follows concrete construction through plain initializer stores, local copies, direct field assignments and forwarded arguments. Each call carries its own evidence. For an ordinary method or <code>@property</code> getter on a supported project class, the search follows the matching implementation, including an inherited one. A safe override can therefore rule out a blocking base implementation for that caller. With no concrete evidence, the original statically resolved target still applies. Strato skips unknown targets.</p>
 <p>A direct write replaces earlier evidence for that object, including through a local alias. A conditional write, deletion or passing the object to code that could mutate it can lose field information. An earlier local copy of the field still refers to its original value. The analysis tracks up to three nested field names to bound recursive forwarding. It handles straight-line initializers and single inheritance. Complex initializers, arbitrary decorators, custom attribute hooks and indirect mutation can leave gaps.</p>
-<p>See the <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/tests/object_dispatch.rs">receiver regression cases</a> and the <a href="./validation.html#reviewed-asyncio-examples">aiohttp validation</a>. A factory or registry can hide the concrete type. For a verified runtime mapping, use <a href="./appendix-d-configuration-schema.html#runtime-property-dispatch">property dispatch</a>.</p>
+<p>See the <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/tests/object_dispatch.rs">receiver regression cases</a>. A factory or registry can hide the concrete type. For a verified runtime mapping, use <a href="./appendix-d-configuration-schema.html#runtime-property-dispatch">property dispatch</a>.</p>
 <h2 id="external-symbols"><a class="header" href="#external-symbols">External symbols</a></h2>
 <h3 id="creating-phantom-nodes"><a class="header" href="#creating-phantom-nodes">Creating phantom nodes</a></h3>
 <p>A resolved external alias may identify a selected implementation via a stub. Otherwise blocking stub annotations and the effective database can introduce an external root. External wrapper nodes can also record attribution for a protected edge. Source nodes use explicit annotations and configured rules. An unrelated class named <code>time</code> cannot intercept an import of the standard library.</p>

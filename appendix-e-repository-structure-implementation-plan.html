@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-18563d66.js";
+            window.path_to_searchindex_js = "searchindex-4012c445.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -198,7 +198,7 @@ python tests/pipeline_probes.py target/debug/strato
 <li>Open <a href="https://github.com/bureauofmissingtools/strato/tree/main/crates/strato_core/library-overrides">the catalog directory</a>. Edit the normalized distribution’s TOML file, or add one. Cargo includes every TOML file in that directory. Set <code>module</code> to the import root. Keep only version-independent behavior under <code>base</code>.</li>
 <li>Check the installed source and record the relevant function and reason in <code>evidence</code>. Add the exact version to an existing <code>versions</code> list only if every rule still holds. Otherwise add a new <code>[[release]]</code>. Optional <code>python</code> and <code>platforms</code> arrays restrict selection to specific minors and platform identifiers such as <code>3.12</code> and <code>linux</code>. An omitted or empty list covers all targets. Overlapping selectors fail validation.</li>
 <li>Follow the <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/library-overrides/httpx.toml">HTTPX example</a> for <code>rules.blocking</code> and <code>rules.aliases</code>. Use <code>rules.remove</code> for general entries that no longer apply. Set <code>rules.self_returning_context_managers</code> to replace the list of classes whose <code>__enter__</code> returns the same instance. An empty list clears that assumption. Keep deployment-dependent getter mappings in project configuration with documented preconditions.</li>
-<li>Test the affected call, a safe case and a neighboring unsupported version in the <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_cli/tests/overrides.rs">CLI regression tests</a>. Run the workspace checks above and inspect the result with <a href="./library-overrides.html#inspect-a-release"><code>strato check --explain-coverage</code></a>. Update the <a href="./validation.html#reviewed-asyncio-examples">reviewed corpus</a> if applicable.</li>
+<li>Test the affected call, a safe case and a neighboring unsupported version in the <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_cli/tests/overrides.rs">CLI regression tests</a>. Run the workspace checks above and inspect the result with <a href="./library-overrides.html#inspect-a-release"><code>strato check --explain-coverage</code></a>.</li>
 </ol>
 <h2 id="publishing-wheels"><a class="header" href="#publishing-wheels">Publishing wheels</a></h2>
 <p><a href="./installation.html#python-installation">Build and install the wheel</a> in a clean environment. Run <code>python tests/wheel_smoke.py</code> and, with uv installed, <code>python tests/wheel_smoke.py --uvx</code>. The second command resolves the wheel from <code>dist</code> with public indexes disabled.</p>
