@@ -38,10 +38,9 @@ pub(crate) fn render(out: &mut impl Write, analysis: &AnalysisOutput) -> io::Res
     let report = &analysis.report;
     let root = analysis.project_root.as_std_path();
     let cwd = std::env::current_dir()?.canonicalize()?;
-    let base = root
-        .ancestors()
+    let base = strato_core::discovery::project_ancestors(&analysis.project_root)
         .find(|p| p.join(".git").exists())
-        .unwrap_or(&cwd);
+        .map_or(cwd.as_path(), AsRef::as_ref);
     let prefix = root
         .strip_prefix(base)
         .unwrap_or_else(|_| std::path::Path::new(""))

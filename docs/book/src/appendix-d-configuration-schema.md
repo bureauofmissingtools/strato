@@ -1,6 +1,6 @@
 # Configure a project
 
-Put optional defaults under `[tool.strato]` in `pyproject.toml`. Strato searches upward from the common directory of the supplied paths to the repository boundary. The nearest file with Strato settings wins. Otherwise the nearest `pyproject.toml` supplies project metadata. Use `--config PATH` to choose a file explicitly. Relative paths in TOML resolve from the file’s directory. Paths on the command line resolve from the working directory.
+Put optional defaults under `[tool.strato]` in `pyproject.toml`. Strato searches upward from the common directory of the supplied paths to the repository boundary. For paths below the system temporary directory, the search stops before that directory so unrelated temporary projects cannot supply configuration or Git markers. The nearest file with Strato settings wins. Otherwise the nearest `pyproject.toml` supplies project metadata. Use `--config PATH` to choose a file explicitly. Relative paths in TOML resolve from the file’s directory. Paths on the command line resolve from the working directory.
 
 Start small. This example targets Python 3.11 and skips generated code.
 

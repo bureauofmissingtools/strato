@@ -32,12 +32,7 @@ impl Inventory {
         // configuration and source roots live below the repository root.
         let git_root = config
             .respect_gitignore
-            .then(|| {
-                config
-                    .root
-                    .ancestors()
-                    .find(|path| path.join(".git").exists())
-            })
+            .then(|| super::project_ancestors(&config.root).find(|path| path.join(".git").exists()))
             .flatten();
         let mut scan = Scan {
             config,

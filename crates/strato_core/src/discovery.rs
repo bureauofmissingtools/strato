@@ -160,6 +160,15 @@ enum Scope {
     Selection,
 }
 
+/// Ancestors that can own a project. Never inherit another user's markers
+/// from the shared temporary directory. Explicitly selecting it still works.
+pub fn project_ancestors(root: &Utf8Path) -> impl Iterator<Item = &Utf8Path> {
+    let temp = std::env::temp_dir();
+    let boundary = temp.canonicalize().unwrap_or(temp);
+    root.ancestors()
+        .take_while(move |dir| *dir == root || dir.as_std_path() != boundary)
+}
+
 fn settings(
     root: &Utf8Path,
     source: &ConfigSource,
@@ -180,7 +189,7 @@ fn settings(
     }
     let mut nearest = None;
     let mut repository = None;
-    for ancestor in root.ancestors() {
+    for ancestor in project_ancestors(root) {
         let pyproject = ancestor.join("pyproject.toml");
         if pyproject.try_exists()? {
             let table = parse_config_file(&pyproject)?;
@@ -213,7 +222,10 @@ fn settings(
         if let Some(repo) = repository {
             return Ok((StratoConfig::defaults(repo.to_owned()), Scope::Project));
         }
-        if let Some(package) = root.ancestors().take_while(|dir| is_package(dir)).last() {
+        if let Some(package) = project_ancestors(root)
+            .take_while(|dir| is_package(dir))
+            .last()
+        {
             return Ok((StratoConfig::defaults(package.to_owned()), Scope::Project));
         }
     }

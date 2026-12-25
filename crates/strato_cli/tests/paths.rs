@@ -191,3 +191,35 @@ fn reject_misspelled_keys_only_inside_strato_configuration() {
     .unwrap();
     check(root, &["."], 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn file_scan_does_not_adopt_a_shared_temporary_directory_as_its_repository() {
+    let shared = tempfile::tempdir().unwrap();
+    let input = shared.path().join("project");
+    fs::create_dir(&input).unwrap();
+    fs::create_dir(shared.path().join(".git")).unwrap();
+    fs::write(shared.path().join(".gitignore"), "project/\n").unwrap();
+    fs::write(shared.path().join("other.py"), BLOCKER).unwrap();
+    fs::write(input.join("app.py"), BLOCKER).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_strato"))
+        .current_dir(&input)
+        .env("TMPDIR", shared.path())
+        .args(["check", "app.py", "--no-cache", "--output", "sarif"])
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+    let log: Value = serde_json::from_slice(&output).unwrap();
+    let run = &log["runs"][0];
+    assert_eq!(
+        run["invocations"][0]["properties"]["coverage"]["source_files"],
+        1
+    );
+    assert_eq!(
+        run["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+        "app.py"
+    );
+}
