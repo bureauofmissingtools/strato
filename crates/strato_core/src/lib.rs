@@ -291,14 +291,26 @@ struct ProjectGraph {
     coverage: coverage::Coverage,
 }
 
+/// Incremental in-memory state for sequential checks in one environment.
+/// Every request repeats discovery, policy, graph construction and reporting.
+#[derive(Default)]
+pub struct AnalysisSession {
+    project: Option<strato_ty_adapter::project::StratoProject>,
+}
+
 fn prepare_project<'scope>(
     scope: &'scope std::thread::Scope<'scope, '_>,
-    paths: &[impl AsRef<std::path::Path>],
+    session: Option<&mut AnalysisSession>,
+    mut manifest: types::FileManifest,
     options: &AnalysisOptions,
 ) -> Result<ProjectGraph, AnalysisError> {
-    let mut manifest = discovery::discover_paths(paths, options)?;
     apply_overrides(&mut manifest.config, options)?;
-    let mut parsed = if manifest.config.cache_enabled {
+    let session = session.filter(|_| !options.no_cache && manifest.config.session_enabled);
+    let mut parsed = if let Some(state) = session {
+        let parsed = parser::resume(&manifest, state.project.take())?;
+        state.project = Some(parsed.facade.project().clone());
+        parsed
+    } else if manifest.config.cache_enabled {
         parser::parse_project_with_cache(&manifest)?
     } else {
         parser::parse_project(&manifest)?
@@ -395,6 +407,20 @@ fn with_analysis<T>(
     options: &AnalysisOptions,
     consume: impl FnOnce(AnalysisRun<'_>) -> Result<T, AnalysisError>,
 ) -> Result<T, AnalysisError> {
+    with_session(
+        None,
+        discovery::discover_paths(paths, options)?,
+        options,
+        consume,
+    )
+}
+
+fn with_session<T>(
+    session: Option<&mut AnalysisSession>,
+    manifest: types::FileManifest,
+    options: &AnalysisOptions,
+    consume: impl FnOnce(AnalysisRun<'_>) -> Result<T, AnalysisError>,
+) -> Result<T, AnalysisError> {
     std::thread::scope(|scope| {
         let ProjectGraph {
             manifest,
@@ -403,7 +429,7 @@ fn with_analysis<T>(
             warnings,
             coverage,
             filter,
-        } = prepare_project(scope, paths, options)?;
+        } = prepare_project(scope, session, manifest, options)?;
         let propagation = propagator::propagate_for_project(
             &mut graph,
             &syntax_by_path,

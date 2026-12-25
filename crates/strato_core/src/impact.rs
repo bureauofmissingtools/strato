@@ -132,7 +132,35 @@ pub fn check_with_impact(
     options: &AnalysisOptions,
     select: impl FnOnce(&[Diagnostic]) -> BTreeSet<ReportChainLink>,
 ) -> Result<(crate::AnalysisOutput, Projections), AnalysisError> {
-    with_analysis(paths, options, |mut run| {
+    check_in_session(None, paths, options, select)
+}
+
+/// Check with optional reusable ty state. Passing no session runs a one-shot check.
+pub fn check_in_session(
+    session: Option<&mut crate::AnalysisSession>,
+    paths: &[impl AsRef<Path>],
+    options: &AnalysisOptions,
+    select: impl FnOnce(&[Diagnostic]) -> BTreeSet<ReportChainLink>,
+) -> Result<(crate::AnalysisOutput, Projections), AnalysisError> {
+    check_discovered(
+        session,
+        crate::discovery::discover_paths(paths, options)?,
+        paths,
+        options,
+        select,
+    )
+}
+
+/// Check a discovery snapshot created with the same paths and options. This
+/// lets a caller choose the execution strategy after seeing the source size.
+pub fn check_discovered(
+    session: Option<&mut crate::AnalysisSession>,
+    manifest: crate::types::FileManifest,
+    paths: &[impl AsRef<Path>],
+    options: &AnalysisOptions,
+    select: impl FnOnce(&[Diagnostic]) -> BTreeSet<ReportChainLink>,
+) -> Result<(crate::AnalysisOutput, Projections), AnalysisError> {
+    crate::with_session(session, manifest, options, |mut run| {
         let check = crate::check(&mut run, options, options.write_baseline.is_none(), paths)?;
         let diagnostics = &check.report.diagnostics;
         if check.output_format != crate::types::OutputFormat::Text || diagnostics.len() < 2 {

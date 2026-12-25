@@ -83,6 +83,12 @@ impl CacheStorage {
         }
     }
 
+    /// Establish the cache directory before a session observes its parent.
+    pub fn initialize(&self) -> Result<(), StorageError> {
+        self.prepare_namespace()?;
+        Ok(())
+    }
+
     fn prepare_namespace(&self) -> io::Result<bool> {
         if self.available()? {
             return Ok(true);

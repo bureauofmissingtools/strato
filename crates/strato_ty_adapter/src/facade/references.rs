@@ -27,6 +27,35 @@ impl<'a> SourceOrderVisitor<'a> for Callees<'a> {
 }
 
 impl StratoTyFacade {
+    // Look up expressions afresh inside the tracked query. Never capture AST
+    // nodes from a different revision, even when revalidating just one part.
+    pub(super) fn reference_part(
+        &self,
+        id: FileId,
+        part: usize,
+        parts: usize,
+    ) -> (References, HashSet<File>) {
+        let file = self.project.project_file(id).expect("admitted file");
+        let parsed = self.load_module(file.raw);
+        let mut calls = Callees::default();
+        calls.visit_body(parsed.suite());
+        let db = self.project.db();
+        let program = db.program_file(file.raw);
+        if part == 0 {
+            unreachable_ranges(db, program);
+        }
+        let model = SemanticModel::new(db, program);
+        self.project.track_external(|| {
+            calls
+                .0
+                .iter()
+                .skip(part)
+                .step_by(parts)
+                .map(|expr| (expr.range(), self.reference(&model, expr)))
+                .collect()
+        })
+    }
+
     pub(super) fn dependency_references(&self, id: FileId) -> (References, HashSet<File>) {
         let Some(file) = self.project.project_file(id) else {
             return Default::default();

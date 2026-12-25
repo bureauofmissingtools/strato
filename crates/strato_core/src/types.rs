@@ -76,6 +76,8 @@ pub struct StratoConfig {
     pub cache_dir: Utf8PathBuf,
     /// Whether cache use is enabled.
     pub cache_enabled: bool,
+    /// Permit a local client to retain the in-memory analysis session.
+    pub session_enabled: bool,
     /// Blocking database user overrides.
     pub blocking: BlockingConfig,
     /// Known runtime property dispatch for selected first-party callers.
@@ -98,6 +100,7 @@ impl StratoConfig {
             severity: DiagnosticSeverity::Error,
             output_format: OutputFormat::Text,
             cache_enabled: false,
+            session_enabled: true,
             respect_gitignore: true,
             baseline: None,
             fail_on: DiagnosticSeverity::Error,

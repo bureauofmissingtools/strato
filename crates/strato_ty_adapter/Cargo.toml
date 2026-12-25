@@ -17,6 +17,8 @@ ruff_notebook.workspace = true
 ruff_python_ast.workspace = true
 ruff_text_size.workspace = true
 thiserror.workspace = true
+salsa = { version = "0.28.7", default-features = false, features = ["macros", "inventory"] }
+scoped-tls = "1.0.1"
 ty_module_resolver.workspace = true
 ty_project.workspace = true
 ty_python_core.workspace = true

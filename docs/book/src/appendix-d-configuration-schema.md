@@ -72,9 +72,9 @@ Fail when calls have no proven target, including [implicit operations on unknown
 
 Path to an existing Strato baseline containing accepted interventions.
 
-**`cache_enabled`** (`bool`, default `false`)
+**`cache_enabled`** (optional `bool`)
 
-Opt in to persistent syntax artifacts that can contain source code. Use `--no-cache` to skip the cache for one run.
+Omit this setting for automatic [in-memory sessions](./analysis-pipeline.md#in-memory-sessions) on eligible Linux checks and no persistent files. Set it to `true` to also store syntax artifacts that can contain source code. Set it to `false` to disable both. Use `--no-cache` to skip all reuse for one run.
 
 **`cache_dir`** (`str`, default `".strato_cache"`)
 
@@ -150,7 +150,7 @@ respect_gitignore = true
 # Enable after creating and reviewing the baseline.
 # baseline = ".strato-baseline.json"
 cache_dir = ".strato_cache"
-cache_enabled = false
+# cache_enabled = false  # Uncomment to disable in-memory reuse too.
 stub_paths = ["stubs/"]
 output_format = "text"
 

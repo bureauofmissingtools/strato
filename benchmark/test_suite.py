@@ -118,6 +118,21 @@ class Measurements(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inputs changed"):
             run.display("tiny", result, previous)
 
+    def test_default_runs_use_new_roots_and_reject_disk_writes(self):
+        roots = set()
+
+        def defaults(command, root):
+            roots.add(root)
+            self.assertNotIn("cache_enabled", (root / "pyproject.toml").read_text())
+            return self.scan([*command, "--no-cache"], root)
+
+        with patch.object(run, "invoke", defaults):
+            result = run.benchmark(Path("test"), "tiny", self.project, 0, 2, True)
+        self.assertEqual(len(roots), 2)
+        self.assertNotEqual(result["inputs"], run.inventory(self.project))
+        with patch.object(run, "invoke", self.scan), self.assertRaisesRegex(ValueError, "unexpectedly"):
+            run.benchmark(Path("test"), "tiny", self.project, 0, 1, True)
+
     def test_reject_stale_report(self):
         def stale(command, root):
             report, ms, rss = self.scan(command, root)

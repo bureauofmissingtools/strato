@@ -46,35 +46,64 @@ pub enum ParseError {
 
 /// Initialize the adapter from discovery output and extract Strato-owned syntax facts.
 pub fn parse_project(manifest: &FileManifest) -> Result<ParsedProject, ParseError> {
-    parse_project_inner(manifest, None)
+    parse_project_inner(manifest, None, None)
 }
 
 /// Initialize the adapter and reuse cached Strato-owned syntax facts when valid.
 pub fn parse_project_with_cache(manifest: &FileManifest) -> Result<ParsedProject, ParseError> {
     let storage = CacheStorage::new(manifest.config.cache_dir.clone());
-    parse_project_inner(manifest, Some(&storage))
+    parse_project_inner(manifest, Some(&storage), None)
 }
+
+pub(crate) fn resume(
+    manifest: &FileManifest,
+    previous: Option<StratoProject>,
+) -> Result<ParsedProject, ParseError> {
+    let storage = manifest
+        .config
+        .cache_enabled
+        .then(|| CacheStorage::new(manifest.config.cache_dir.clone()));
+    if let Some(store) = &storage {
+        store.initialize()?;
+    }
+    parse_project_inner(manifest, storage.as_ref(), Some(Session(previous)))
+}
+
+struct Session(Option<StratoProject>);
 
 fn parse_project_inner(
     manifest: &FileManifest,
     storage: Option<&CacheStorage>,
+    session: Option<Session>,
 ) -> Result<ParsedProject, ParseError> {
-    let project = StratoProject::from_snapshot(
-        manifest.config.root.as_std_path(),
-        manifest
-            .files
-            .iter()
-            .map(|file| (file.path.clone(), file.source.clone()))
-            .collect(),
-        &manifest.source_roots,
-        &manifest.config.stub_paths,
-        &manifest.config.python_version,
-    )?;
-    let mut facade = StratoTyFacade::new(project);
-    crate::overrides::configure_base_context_managers(&mut facade);
     let cache = storage
         .map(|store| SyntaxCache::open(store, manifest))
         .transpose()?;
+    let root = manifest.config.root.as_std_path();
+    let sources = manifest
+        .files
+        .iter()
+        .map(|file| (file.path.clone(), file.source.clone()))
+        .collect();
+    let stubs = &manifest.config.stub_paths;
+    let version = &manifest.config.python_version;
+    let project = if let Some(Session(previous)) = session {
+        // A cleared or incompatible explicit cache forces a cold check.
+        let previous =
+            previous.filter(|_| cache.as_ref().is_none_or(|cache| cache.previous.is_some()));
+        StratoProject::resume(
+            previous,
+            root,
+            &sources,
+            &manifest.source_roots,
+            stubs,
+            version,
+        )?
+    } else {
+        StratoProject::from_snapshot(root, sources, &manifest.source_roots, stubs, version)?
+    };
+    let mut facade = StratoTyFacade::new(project);
+    crate::overrides::configure_base_context_managers(&mut facade);
     let mut syntax_by_path = BTreeMap::new();
     let mut warnings = Vec::new();
 

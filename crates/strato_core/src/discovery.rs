@@ -352,6 +352,9 @@ fn parse_policy(strato: &toml::Table, config: &mut StratoConfig) -> Result<(), D
             })?;
         }
     }
+    if strato.contains_key("cache_enabled") {
+        config.session_enabled = config.cache_enabled;
+    }
     if let Some(diff) = strato.get("diff") {
         let diff = required_table(diff, "tool.strato.diff")?;
         reject_unknown_keys(diff, "tool.strato.diff", &["fail_on_coverage_loss"])?;

@@ -116,10 +116,15 @@ files outside the staged project. The [profile](profile-stack-500.md#a-benchmark
 shows how this affects coverage and timing.
 
 The runner targets Python 3.12 and clears `VIRTUAL_ENV`, `CONDA_PREFIX` and
-`PYTHONPATH` for scans. It explicitly enables Strato's syntax cache. Fresh means
-an empty Strato cache. The OS page cache stays warm. A small launcher times
-process creation through exit with a monotonic clock and reads peak RSS for its
-single child. Timing includes JSON output to a temporary file. Downloading,
+`PYTHONPATH` for scans. By default the runner explicitly enables the syntax cache for
+comparisons with earlier results. Pass `--defaults` to omit the cache setting
+and verify that the CLI creates no cache files. Use the same mode on both
+sides of a comparison. Each round uses a new directory so the fresh sample
+has neither a reusable session nor a syntax cache. The OS page cache stays warm. A small launcher times
+process creation through exit with a monotonic clock and reads peak RSS. On Linux
+it also checks the matching worker's lifetime high-water mark in `/proc`
+after timing. RSS is the largest individual process peak, not a sum. A
+worker's peak includes earlier checks in the same round. Timing includes JSON output to a temporary file. Downloading,
 staging, cache cleanup, editing, launcher startup and report validation are
 outside the interval.
 

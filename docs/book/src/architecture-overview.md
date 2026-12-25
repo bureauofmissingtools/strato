@@ -17,11 +17,13 @@ flowchart TD
     I --> J[Report, coverage and exit code]
 ```
 
-The [core entry point](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/lib.rs) releases the facade before building the graph. The graph builder consumes Strato-owned declarations and normalized facts. It applies annotations while registering nodes. The cache supplies syntax only.
+The [core entry point](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/lib.rs) releases the facade before building the graph. The graph builder consumes Strato-owned declarations and normalized facts. It applies annotations while registering nodes. Only syntax and discovery metadata can persist on disk. A short-lived [session](./analysis-pipeline.md#in-memory-sessions) can retain the underlying database in memory between checks.
 
 ## Public API contract (`strato_core`)
 
 Call `analyze_path_with_options` for one path or `analyze_paths_with_options` to select several paths in one project. Library defaults preserve individual interventions. To match CLI grouping, create a mutable `AnalysisOptions` value with `AnalysisOptions::defaults()` and set its `group_by_site` field to `true`.
+
+For sequential checks in the same environment, create an `AnalysisSession::default()` and pass `Some(&mut session)` to `impact::check_in_session`. The library keeps the session in the calling process until you drop it. It never starts a background worker.
 
 | Value | Contents |
 |---|---|

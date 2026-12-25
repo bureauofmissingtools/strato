@@ -26,7 +26,7 @@ strato check [PATHS...] [OPTIONS]
 | `--baseline PATH` | Report interventions absent from this file. |
 | `--public-api` | Treat [public async functions and methods](#public-api-entry-points) in application code as independent entry points. |
 | `--no-gitignore` | Include Git-ignored sources. |
-| `--no-cache` | Skip reading and populating the syntax cache. |
+| `--no-cache` | Skip both the live session and the disk cache. |
 | `--site-packages DIR` | Supply [installed library metadata](./library-overrides.md#how-selection-works). Repeat to combine directories. |
 | `--python-version VER` | Target Python 3.7 through 3.15. Defaults to the lowest compatible minor in `project.requires-python`, falling back to 3.9. |
 | `--impact` | Compare [helper fixes](#impact-options) without applying the finding budget. |

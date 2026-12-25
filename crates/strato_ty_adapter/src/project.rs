@@ -24,9 +24,11 @@ use crate::targets::{FileId, FileInfo};
 #[derive(Clone, Debug)]
 pub struct StratoProject {
     root: PathBuf,
+    settings: (Vec<Utf8PathBuf>, Vec<Utf8PathBuf>),
     db: ProjectDatabase,
     files: Arc<Vec<ProjectFile>>,
     raw_files: Arc<HashSet<File>>,
+    pub(crate) memo: Option<Arc<crate::facade::FactMemo>>,
     external: RefCell<Option<HashSet<File>>>,
     python_version: String,
 }
@@ -73,6 +75,7 @@ impl StratoProject {
             source_roots,
             stub_paths,
             python_version,
+            false,
         )
     }
 
@@ -96,7 +99,105 @@ impl StratoProject {
             source_roots,
             stub_paths,
             python_version,
+            false,
         )
+    }
+
+    /// Open or update a mutable ty database after all prior workers have joined.
+    /// Rebuild if the project shape, import environment or external inputs changed.
+    pub fn resume(
+        previous: Option<Self>,
+        root: &Path,
+        sources: &BTreeMap<Utf8PathBuf, Arc<String>>,
+        source_roots: &[Utf8PathBuf],
+        stub_paths: &[Utf8PathBuf],
+        python_version: &str,
+    ) -> FacadeResult<Self> {
+        use ty_project::Db as _;
+        let paths = sources
+            .keys()
+            .cloned()
+            .map(SystemPathBuf::from_utf8_path_buf)
+            .collect();
+        let fresh = Self::initialize(
+            root,
+            paths,
+            sources.clone(),
+            source_roots,
+            stub_paths,
+            python_version,
+            true,
+        )?;
+        // ty discovers PEP 723 scripts through a separate, lazy project
+        // index. Never carry that index across a script environment change.
+        if let Some(mut project) = previous
+            && project.root == root
+            && project.python_version == python_version
+            && project.settings == fresh.settings
+            && project
+                .memo
+                .as_ref()
+                .is_some_and(|m| Arc::strong_count(m) == 1)
+            && project.files.len() == sources.len()
+            && project
+                .db
+                .project()
+                .script_files(&project.db)
+                .iter()
+                .next()
+                .is_none()
+            && fresh
+                .db
+                .project()
+                .script_files(&fresh.db)
+                .iter()
+                .next()
+                .is_none()
+            && project.refresh(sources)
+        {
+            return Ok(project);
+        }
+        Ok(fresh)
+    }
+
+    fn refresh(&mut self, sources: &BTreeMap<Utf8PathBuf, Arc<String>>) -> bool {
+        use crate::snapshot::SnapshotSystem;
+        use ruff_db::Db as _;
+        let Some(system) = self.db.system().as_any().downcast_ref::<SnapshotSystem>() else {
+            return false;
+        };
+        if !system.sources.keys().eq(sources.keys())
+            || !system
+                .observations
+                .as_ref()
+                .is_some_and(|log| log.valid(&system.os))
+        {
+            return false;
+        }
+        let changed = sources
+            .iter()
+            .enumerate()
+            .filter(|(_, (path, source))| system.sources[*path] != **source)
+            .collect::<Vec<_>>();
+        if changed.is_empty() {
+            return true;
+        }
+        let system = self
+            .db
+            .system_mut()
+            .as_any_mut()
+            .downcast_mut::<SnapshotSystem>()
+            .expect("checked system");
+        for (_, (path, source)) in &changed {
+            system.sources.insert((*path).clone(), (*source).clone());
+            *system.revisions.entry((*path).clone()).or_default() += 1;
+        }
+        for (i, (_, source)) in changed {
+            let file = &mut Arc::make_mut(&mut self.files)[i];
+            file.bytes = source.len();
+            file.raw.sync(&mut self.db);
+        }
+        true
     }
 
     fn initialize(
@@ -106,6 +207,7 @@ impl StratoProject {
         source_roots: &[Utf8PathBuf],
         stub_paths: &[Utf8PathBuf],
         python_version: &str,
+        incremental: bool,
     ) -> FacadeResult<Self> {
         let system_root = system_path(root)?;
         let mut metadata = ProjectMetadata::new("strato", system_root.clone());
@@ -137,6 +239,8 @@ impl StratoProject {
             .map(|path| sources.get(path.as_utf8_path()).map_or(0, |s| s.len()))
             .collect();
         let system = crate::snapshot::SnapshotSystem {
+            revisions: BTreeMap::new(),
+            observations: incremental.then(Arc::default),
             os: OsSystem::new(&system_root),
             sources,
         };
@@ -145,7 +249,9 @@ impl StratoProject {
 
         // A one-shot analysis never mutates a file or adds editor buffers.
         // Freeze file inputs before concurrent read-only queries.
-        db.freeze();
+        if !incremental {
+            db.freeze();
+        }
         db.freeze_open_files();
         let mut files = Vec::with_capacity(paths.len());
         for (index, path) in paths.into_iter().enumerate() {
@@ -161,9 +267,11 @@ impl StratoProject {
         let raw_files = files.iter().map(|file| file.raw).collect();
         Ok(Self {
             root: root.to_owned(),
+            settings: (source_roots.to_vec(), stub_paths.to_vec()),
             db,
             files: files.into(),
             raw_files: Arc::new(raw_files),
+            memo: incremental.then(Arc::default),
             external: RefCell::default(),
             python_version: python_version.to_owned(),
         })

@@ -5,6 +5,7 @@ pub mod facade;
 mod identity;
 mod instance;
 mod nonblocking;
+mod observations;
 mod parallel;
 pub mod predicates;
 pub mod project;

@@ -4,6 +4,7 @@ mod branches;
 mod constructors;
 mod consumers;
 mod enrollment;
+pub(crate) use enrollment::FactMemo;
 pub use enrollment::{Dependency, Enrollment, ProjectSemantics};
 mod execution;
 mod imports;
@@ -48,7 +49,7 @@ use ty_python_semantic::{HasType, SemanticModel};
 pub type FacadeResult<T> = Result<T, FacadeError>;
 
 /// Recoverable facade errors that later analysis phases can convert into warnings.
-#[derive(Debug, Error, Eq, PartialEq)]
+#[derive(Clone, Debug, Error, Eq, PartialEq)]
 pub enum FacadeError {
     /// Project database setup failed.
     #[error("project setup failed: {0}")]

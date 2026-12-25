@@ -5,6 +5,8 @@ mod coverage;
 mod diff;
 mod output;
 mod runtime;
+#[cfg(target_os = "linux")]
+mod session;
 
 use args::{Cli, Command};
 use clap::Parser;
@@ -79,6 +81,14 @@ fn run_check(
             eprintln!("Analyzing {}", path.display());
         }
     }
+    #[cfg(target_os = "linux")]
+    if !options.no_cache
+        && options.write_baseline.is_none()
+        && verbose == 0
+        && let Some(status) = session::check(paths, options, quiet, details)
+    {
+        return status;
+    }
     let result = if details {
         strato_core::analyze_paths_with_options(paths, options)
             .map(|check| (check, Projections::new()))
@@ -90,15 +100,25 @@ fn run_check(
             if !quiet {
                 print_progress(&analysis, verbose);
             }
-            write_output(analysis.exit_code, |out| match analysis.output_format {
-                OutputFormat::Text => {
-                    output::text::render(out, &analysis, quiet, details, &projections)
-                }
-                OutputFormat::Json => output::json::render(out, &analysis),
-                OutputFormat::Sarif => output::sarif::render(out, &analysis),
+            write_output(analysis.exit_code, |out| {
+                render(out, &analysis, quiet, details, &projections)
             })
         }
         Err(error) => handle_error(error),
+    }
+}
+
+fn render(
+    out: &mut impl Write,
+    analysis: &strato_core::AnalysisOutput,
+    quiet: bool,
+    details: bool,
+    projections: &Projections,
+) -> io::Result<()> {
+    match analysis.output_format {
+        OutputFormat::Text => output::text::render(out, analysis, quiet, details, projections),
+        OutputFormat::Json => output::json::render(out, analysis),
+        OutputFormat::Sarif => output::sarif::render(out, analysis),
     }
 }
 

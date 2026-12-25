@@ -1,6 +1,9 @@
 //! Incremental collection within one frozen database and one set of overrides.
 //! Only project membership can change as dependency sources are admitted.
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    sync::{Arc, Mutex},
+};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use ruff_db::files::File;
@@ -15,15 +18,88 @@ pub type ProjectSemantics = Vec<(FileInfo, FacadeResult<AdapterFileSemantics>)>;
 
 /// Raw facts and every negative membership test that contributed to them.
 /// Positive tests remain true because enrollment is append-only.
+#[derive(Debug, Clone)]
 struct Collected {
     facts: AdapterFileSemantics,
     external: HashSet<File>,
 }
 
+/// Keys for Strato's own tracked queries in this project's Salsa database.
+#[derive(Default, Debug)]
+pub(crate) struct FactMemo {
+    state: Mutex<Generation>,
+}
+
+#[derive(Default, Debug)]
+struct Generation {
+    managers: BTreeSet<String>,
+    // One entry per ordinal, with the entire dependency prefix on which
+    // membership decisions depended. A changed prefix gets a new key.
+    rows: HashMap<usize, (Vec<File>, Collection)>,
+    // The same source can have different targets at final membership.
+    final_rows: HashMap<usize, (Vec<File>, Collection)>,
+}
+
+#[salsa::input(debug)]
+struct Collection {
+    ordinal: usize,
+    split: bool,
+}
+
+// Only this module can start a collection. Scope the facade to that call:
+// ty owns the concrete database, and cloning its handle would detach reads
+// from the current Salsa query. Each key fixes the file, membership prefix
+// and override set. All source/type dependencies are tracked by Salsa.
+scoped_tls::scoped_thread_local!(static ACTIVE: StratoTyFacade);
+
+// Partition only inside an admitted file. The coordinator reads the same
+// queries back inside collect_file so Salsa records *all* type dependencies.
+const PARTS: usize = 16;
+
+#[salsa::tracked(no_eq)]
+fn reference_part(
+    db: &dyn ty_project::Db,
+    key: Collection,
+    part: usize,
+) -> (super::references::References, HashSet<File>) {
+    ACTIVE.with(|facade| {
+        let id = crate::targets::FileId::new(*key.ordinal(db));
+        super::recover(|| facade.reference_part(id, part, PARTS)).unwrap_or_default()
+    })
+}
+
+#[salsa::tracked(no_eq)]
+fn collect_file(db: &dyn ty_project::Db, key: Collection) -> FacadeResult<Arc<Collected>> {
+    ACTIVE.with(|facade| {
+        let id = crate::targets::FileId::new(*key.ordinal(db));
+        let mut references = super::references::References::new();
+        let mut consulted = HashSet::new();
+        if *key.split(db) {
+            for part in 0..PARTS {
+                let (batch, external) = reference_part(db, key, part);
+                references.extend(batch.clone());
+                consulted.extend(external.iter().copied());
+            }
+        }
+        let (facts, mut external) = facade
+            .project
+            .track_external(|| facade.collect_semantics(id, &references));
+        external.extend(consulted);
+        if facts.is_err() {
+            db.report_untracked_read();
+        }
+        Ok(Arc::new(Collected {
+            facts: facts?,
+            external,
+        }))
+    })
+}
+
 /// A private snapshot of the facade for a single dependency traversal.
 pub struct Enrollment {
     facade: StratoTyFacade,
-    collected: HashMap<usize, Collected>,
+    collected: HashMap<usize, Arc<Collected>>,
+    prefix: Vec<File>,
 }
 
 /// One dependency, before cross-file dispatch.
@@ -54,19 +130,26 @@ impl StratoTyFacade {
         let mut enrollment = Enrollment {
             facade: self.clone(),
             collected: HashMap::new(),
+            prefix: Vec::new(),
         };
-        if roots.is_empty() {
+        if let Some(memo) = &self.project.memo {
+            let mut state = memo.state.lock().unwrap();
+            if state.managers != self.self_returning {
+                state.rows.clear();
+                state.final_rows.clear();
+                state.managers.clone_from(&self.self_returning);
+            }
+        }
+        if roots.is_empty() && self.project.memo.is_none() {
             return (self.project_semantics(), enrollment);
         }
-        let mut raw = self.map_files(|facade, file| {
-            let (result, external) = facade
-                .project
-                .track_external(|| facade.semantic_facts_in_file(file.id()));
-            (file.clone(), result, external)
+        let raw = self.map_files(|facade, file| {
+            let result = facade.collect_tracked(file.id(), &[], false, false);
+            (file.clone(), result)
         });
-        let has_candidates = raw.iter().any(|(_, result, _)| {
+        let has_candidates = raw.iter().any(|(_, result)| {
             result.as_ref().is_ok_and(|facts| {
-                facts.calls.iter().any(|call| {
+                facts.facts.calls.iter().any(|call| {
                     call.definition_path
                         .as_ref()
                         .is_some_and(|path| roots.iter().any(|r| path.starts_with(r)))
@@ -74,30 +157,93 @@ impl StratoTyFacade {
             })
         });
         if has_candidates {
-            let order: Vec<_> = (0..raw.len()).collect();
-            let copies = self.map_ordered(&order, raw.len() / 8, |_, i| {
-                raw[i].1.as_ref().ok().cloned()
-            });
-            for ((file, _, external), facts) in raw.iter_mut().zip(copies) {
-                if let Some(facts) = facts {
-                    enrollment.collected.insert(
-                        file.id().index(),
-                        Collected {
-                            facts,
-                            external: std::mem::take(external),
-                        },
-                    );
+            for (file, result) in &raw {
+                if let Ok(row) = result {
+                    enrollment
+                        .collected
+                        .insert(file.id().index(), Arc::clone(row));
                 }
             }
         }
-        (
-            resolve(
-                raw.into_iter()
-                    .map(|(file, facts, _)| (file, facts))
-                    .collect(),
-            ),
-            enrollment,
-        )
+        let order: Vec<_> = (0..raw.len()).collect();
+        let copies = self.map_ordered(&order, raw.len() / 8, |_, i| {
+            raw[i]
+                .1
+                .as_ref()
+                .ok()
+                .filter(|r| Arc::strong_count(r) > 1)
+                .map(|r| r.facts.clone())
+        });
+        let files = raw
+            .into_iter()
+            .zip(copies)
+            .map(|((file, row), copy)| {
+                (
+                    file,
+                    row.map(|r| copy.unwrap_or_else(|| Arc::unwrap_or_clone(r).facts)),
+                )
+            })
+            .collect();
+        (resolve(files), enrollment)
+    }
+
+    fn collect_tracked(
+        &self,
+        id: crate::targets::FileId,
+        prefix: &[File],
+        parallel: bool,
+        finalized: bool,
+    ) -> FacadeResult<Arc<Collected>> {
+        if let Some(memo) = &self.project.memo {
+            let db = self.project.db();
+            let (key, first) = {
+                let mut state = memo.state.lock().unwrap();
+                let rows = if finalized {
+                    &mut state.final_rows
+                } else {
+                    &mut state.rows
+                };
+                if let Some((prior, key)) = rows.get(&id.index())
+                    && prior == prefix
+                {
+                    (*key, false)
+                } else {
+                    let key = Collection::new(db, id.index(), parallel);
+                    rows.insert(id.index(), (prefix.to_owned(), key));
+                    (key, true)
+                }
+            };
+            if parallel && first {
+                let order: Vec<_> = (0..PARTS).collect();
+                self.map_ordered(&order, 8, |facade, part| {
+                    ACTIVE.set(facade, || {
+                        reference_part(facade.project.db(), key, part);
+                    });
+                });
+            }
+            let result = ACTIVE.set(self, || collect_file(db, key).clone());
+            if result.is_err() {
+                // Retry recoverable facade failures even without a new revision.
+                let mut state = memo.state.lock().unwrap();
+                state.rows.remove(&id.index());
+                state.final_rows.remove(&id.index());
+            }
+            return result;
+        }
+        let (references, consulted) = if parallel {
+            super::recover(|| self.dependency_references(id)).unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        let (result, mut external) = self
+            .project
+            .track_external(|| self.collect_semantics(id, &references));
+        external.extend(consulted);
+        let row = Arc::new(Collected {
+            facts: result?,
+            external,
+        });
+        Ok(row)
     }
 }
 
@@ -105,23 +251,22 @@ impl Enrollment {
     /// Call only after the resolver root, source type and budgets are checked.
     pub fn include(&mut self, path: &Utf8Path) -> FacadeResult<Dependency<'_>> {
         let (id, source) = self.facade.include_dependency(path)?;
+        self.prefix.push(
+            self.facade
+                .project
+                .project_file(id)
+                .expect("admitted file")
+                .raw,
+        );
         let syntax = self.facade.syntax_in_file(id)?;
         let errors = self.facade.syntax_errors_in_file(id)?;
-        let (references, consulted) = if source.len() >= 8192 && errors.is_empty() {
-            super::recover(|| self.facade.dependency_references(id)).unwrap_or_default()
-        } else {
-            Default::default()
-        };
-        let (result, mut external) = self
-            .facade
-            .project
-            .track_external(|| self.facade.collect_semantics(id, &references));
-        external.extend(consulted);
-        let facts = result?;
-        let row = self
-            .collected
-            .entry(id.index())
-            .or_insert(Collected { facts, external });
+        let row = self.facade.collect_tracked(
+            id,
+            &self.prefix,
+            source.len() >= 8192 && errors.is_empty(),
+            false,
+        )?;
+        let row = self.collected.entry(id.index()).or_insert(row);
         Ok(Dependency {
             source,
             syntax,
@@ -138,25 +283,71 @@ impl Enrollment {
                 .iter()
                 .any(|f| self.facade.project.contains_raw_file(*f))
         });
-        let retained = &self.collected;
+        let mut retained = self.collected;
+        let rows = self
+            .facade
+            .files()
+            .into_iter()
+            .map(|f| retained.remove(&f.id().index()))
+            .collect::<Vec<_>>();
         let files = self.facade.map_files(|facade, file| {
-            let result = (!retained.contains_key(&file.id().index()))
-                .then(|| facade.semantic_facts_in_file(file.id()));
+            let result = match &rows[file.id().index()] {
+                Some(row) if Arc::strong_count(row) > 1 => Some(Ok(row.facts.clone())),
+                Some(_) => None,
+                None if facade.project.memo.is_some() => Some(
+                    facade
+                        .collect_tracked(file.id(), &self.prefix, false, true)
+                        .map(|row| row.facts.clone()),
+                ),
+                None => Some(facade.semantic_facts_in_file(file.id())),
+            };
             (file.clone(), result)
         });
         let results = files
             .into_iter()
-            .map(|(file, result)| {
-                let facts = result.unwrap_or_else(|| {
-                    Ok(self
-                        .collected
-                        .remove(&file.id().index())
-                        .expect("retained file")
-                        .facts)
-                });
-                (file, facts)
+            .zip(rows)
+            .map(|((file, result), row)| {
+                (
+                    file,
+                    result.unwrap_or_else(|| {
+                        Ok(Arc::unwrap_or_clone(row.expect("retained file")).facts)
+                    }),
+                )
             })
             .collect();
         resolve(results)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, StratoTyFacade};
+    use crate::{project::StratoProject, targets::FileId};
+    use camino::Utf8PathBuf;
+    use std::{collections::BTreeMap, fs};
+
+    #[test]
+    fn reuse_queries_until_their_inputs_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = Utf8PathBuf::from_path_buf(root.join("app.py")).unwrap();
+        let open = |previous, source: &str| {
+            fs::write(&path, source).unwrap();
+            let sources = BTreeMap::from([(path.clone(), Arc::new(source.to_owned()))]);
+            let project =
+                StratoProject::resume(previous, &root, &sources, &[], &[], "3.12").unwrap();
+            let facade = StratoTyFacade::new(project);
+            let row = facade
+                .collect_tracked(FileId::new(0), &[], false, false)
+                .unwrap();
+            (facade.project().clone(), row)
+        };
+        let source = "import time\nasync def main(): time.sleep(1)\n";
+        let (project, first) = open(None, source);
+        let (project, same) = open(Some(project), source);
+        assert!(Arc::ptr_eq(&first, &same));
+        let (_, edited) = open(Some(project), "async def main(): pass\n");
+        assert!(!Arc::ptr_eq(&first, &edited));
+        assert_eq!(edited.facts.calls, []);
     }
 }

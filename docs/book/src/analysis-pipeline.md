@@ -7,7 +7,7 @@
 
 ## Semantic resolution
 
-3. **Resolve.** `StratoTyFacade` uses the run-local ty database to normalize calls, properties, implicit operations, imports, aliases and decorator identities. Execution scope separates definition-time expressions from deferred bodies. Unresolvable targets supply no speculative edge. Syntax errors, missing imports and recoverable adapter errors can produce warnings. A recoverable unwinding panic at a facade boundary can be isolated. Process aborts cannot.
+3. **Resolve.** `StratoTyFacade` uses the ty database for the current snapshot to normalize calls, properties, implicit operations, imports, aliases and decorator identities. Execution scope separates definition-time expressions from deferred bodies. Unresolvable targets supply no speculative edge. Syntax errors, missing imports and recoverable adapter errors can produce warnings. A recoverable unwinding panic at a facade boundary can be isolated. Process aborts cannot.
 
 For examples of how argument values and startup dependencies affect individual paths, see [guards on helper arguments](./call-graph-type-resolution.md#guards-on-helper-arguments) and [first and repeated imports](./blocking-propagation.md#first-and-repeated-imports).
 
@@ -20,15 +20,21 @@ For examples of how argument values and startup dependencies affect individual p
 
 ## Caching strategy
 
-The cache is disabled by default. The [cache boundary](./design-overview.md#caching-strategy) covers Strato-owned file metadata and syntax. A cache hit saves syntax extraction. Resolving calls and imports still depends on the current project.
+For a large project, run the same `strato check .` command again after editing a file. On Linux, ordinary read-only checks with at least 256 KiB of discovered source can reuse a local worker. The first check starts the worker. Each subsequent check reads current sources and configuration before reusing any work. No files are written by default.
+
+### In-memory sessions
+
+The worker keeps the ty database, parsed modules and file-level semantic queries in memory. It accepts only local clients with the same effective user and group. The executable, working directory, command arguments and environment must match. A check sends no source or command to the worker. It receives the ordinary report and exit status.
+
+Strato compares source bytes, including stubs, and updates changed file revisions. Salsa invalidates dependent queries, including those in unchanged callers. Strato checks observed external files, directory listings and failed import probes. Changes to external inputs, project membership or resolver settings trigger a new database. Dependency collection follows the same order and budgets on every check. The graph, propagation, coverage, warnings and diagnostics are rebuilt each time.
+
+Each worker exits after 15 seconds idle or 32 checks. Up to three workers per user can retain memory. When a worker is unavailable, Strato checks in the foreground. Other platforms, small projects, verbose runs, baseline writes, diffs, impact and coverage reports use a single invocation. Use `--no-cache` to skip both forms of reuse, or [set `cache_enabled = false`](./appendix-d-configuration-schema.md#core-settings) for the project.
 
 ### Stored artifacts
 
 The manifest associates each canonical file path and artifact kind with a SHA-256 content hash. Each syntax record contains the hash, declarations, import syntax, raw decorators and syntactic call sites. Call sites contain raw source expressions, so treat a shared cache as source-bearing data.
 
-### Run-local data
-
-Ruff parsed modules, the ty database, semantic facts, call edges, propagation results, analysis warnings and diagnostics remain local to one run.
+The [persistent cache](./design-overview.md#caching-strategy) is opt-in. Only Strato-owned syntax artifacts and the manifest go to disk.
 
 ### Cache location and format
 

@@ -32,3 +32,5 @@ workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tikv-jemallocator = "0.8.0"
+rustix = { version = "1.1.6", features = ["net", "process", "event"] }
+sha2.workspace = true

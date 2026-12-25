@@ -88,8 +88,8 @@ def validate(name: str, project: Project, report: dict) -> dict:
     }
 
 
-def inventory(project: Project) -> dict:
-    digest = hashlib.sha256(CONFIG)
+def inventory(project: Project, config: bytes = CONFIG) -> dict:
+    digest = hashlib.sha256(config)
     for key, data in sorted(project.files.items()):
         digest.update(key.encode() + b"\0" + hashlib.sha256(data).digest())
     digest.update(json.dumps([project.edit, project.flags]).encode() + project.replacement)
@@ -104,7 +104,7 @@ def inventory(project: Project) -> dict:
     }
 
 
-def round_commands(project: Project, root: Path, index: int) -> Iterator[tuple[str, list[str]]]:
+def round_commands(project: Project, root: Path, index: int, defaults: bool = False) -> Iterator[tuple[str, list[str]]]:
     """Prepare each scan immediately before the caller times it."""
     cache = root / ".strato_cache"
     # Alternate block order to balance drift. Each starts on original sources.
@@ -119,29 +119,35 @@ def round_commands(project: Project, root: Path, index: int) -> Iterator[tuple[s
             yield phase, ["--no-cache"] if phase in CONTROLS else []
             if phase in CONTROLS and cache.exists():
                 raise ValueError("--no-cache populated the cache")
-            if phase == "fresh" and (
+            if defaults and cache.exists():
+                raise ValueError("default check unexpectedly populated the syntax cache")
+            if not defaults and phase == "fresh" and (
                 not any(cache.rglob("manifest.bin")) or len(list(cache.rglob("*.bin"))) <= 1
             ):
                 raise ValueError("fresh run did not populate the syntax cache")
 
 
-def benchmark(binary: Path, name: str, project: Project, warmups: int, samples: int) -> dict:
-    inputs = inventory(project)
+def benchmark(
+    binary: Path, name: str, project: Project, warmups: int, samples: int, defaults: bool = False
+) -> dict:
+    config = CONFIG.replace(b"cache_enabled = true\n", b"") if defaults else CONFIG
+    inputs = inventory(project, config)
     if name in SUITES["reference"] and inputs["sources"] != 500:
         raise ValueError("reference projects must have exactly 500 sources")
     if project.replacement == project.files[project.edit]:
         raise ValueError("edit has no effect")
     reports = {}
     measurements = {phase: {"ms": [], "rss_kib": []} for phase in PHASES}
-    with tempfile.TemporaryDirectory(prefix="strato-bench-") as directory:
-        root = Path(directory).resolve()
-        for key, data in project.files.items():
-            (root / key).parent.mkdir(parents=True, exist_ok=True)
-            (root / key).write_bytes(data)
-        (root / "pyproject.toml").write_bytes(CONFIG)
-        command = [str(binary), "check", ".", "--output", "json", *project.flags]
-        for i in range(-warmups, samples):
-            for phase, flags in round_commands(project, root, i):
+    # A new project identity makes every fresh sample a worker cold start.
+    for i in range(-warmups, samples):
+        with tempfile.TemporaryDirectory(prefix="strato-bench-") as directory:
+            root = Path(directory).resolve()
+            for key, data in project.files.items():
+                (root / key).parent.mkdir(parents=True, exist_ok=True)
+                (root / key).write_bytes(data)
+            (root / "pyproject.toml").write_bytes(config)
+            command = [str(binary), "check", ".", "--output", "json", *project.flags]
+            for phase, flags in round_commands(project, root, i, defaults):
                 try:
                     report, ms, rss = invoke(command + flags, root)
                     result = validate(name, project, report)
@@ -189,6 +195,7 @@ def metadata(binary: Path, args: argparse.Namespace) -> dict:
         "checkout": describe(["git", "rev-parse", "HEAD"]),
         "version": describe([str(binary), "--version"]),
         "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+        "cache_mode": "default" if args.defaults else "explicit",
         "samples": args.samples,
         "warmups": args.warmups,
     }
@@ -234,6 +241,7 @@ def main() -> None:
         "--fetch", action="store_true", help="allow missing pinned wheels from PyPI"
     )
     parser.add_argument("--warmups", type=int, default=1, help="discarded rounds per case")
+    parser.add_argument("--defaults", action="store_true", help="omit the cache setting")
     parser.add_argument("--samples", type=int, default=5, help="measured rounds per case")
     parser.add_argument("--host", help="reference machine label")
     parser.add_argument("--output", type=Path, help="save raw samples and metadata as JSON")
@@ -261,7 +269,7 @@ def main() -> None:
             if previous is not None and name not in previous:
                 raise ValueError("case missing from comparison file")
             project = make_project(name, args.fetch)
-            case = benchmark(binary, name, project, args.warmups, args.samples)
+            case = benchmark(binary, name, project, args.warmups, args.samples, args.defaults)
             display(name, case, previous[name] if previous is not None else None)
             run["cases"][name] = case
         if args.output:
