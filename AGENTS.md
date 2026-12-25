@@ -19,6 +19,11 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 - Prefer event-driven updates for real-time progress and state changes. Restore current state on reconnect.
 - Keep interfaces keyboard accessible, make focus visible and expose meaningful names, roles, values, states and actions to assistive technology. Check web layouts at phone and desktop widths.
 
+## Performance and design
+
+- Make the fastest correct implementation the default. Measure representative workloads before and after changes, including startup, repeated use and resource consumption. Verify correctness and coverage with the regression suite.
+- Challenge existing architecture when it limits performance. Seriously evaluate a ground-up rewrite alongside incremental changes. Replace slower designs when measurements justify it. Keep compatibility layers only for a demonstrated need, and document breaking changes and migration steps.
+
 ## Infrastructure and releases
 
 - Manage web infrastructure through OpenTofu. Run production plans, infrastructure changes and deployments only through the designated GitHub Actions workflows. Never run a production plan or apply locally, deploy directly with Wrangler or edit production through a dashboard.
