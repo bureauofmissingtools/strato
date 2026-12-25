@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-9936c699.js";
+            window.path_to_searchindex_js = "searchindex-28b35f86.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -282,7 +282,7 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <p><code>check --impact</code> and <code>check --explain-coverage</code> return 0 with findings when the coverage policy passes. Use <code>--strict</code> to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.</p>
 <p><code>diff</code> exits 0 for coverage losses alone unless the coverage-loss gate is enabled. Missing history, incompatible scans and unusable snapshots exit 2. <code>record</code> preserves a failing child command’s status, which can fall outside this table. If the child succeeds but recording fails, <code>record</code> exits 2.</p>
 <p>A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use <code>strato check -v</code> to inspect analysis coverage, particularly after changing import paths.</p>
-<p>See <a href="./ci.html">policy and baselines</a>, <a href="./appendix-c-output-format-specifications.html">machine-readable reports</a> and <a href="./validation.html#performance-targets">performance targets</a>.</p>
+<p>See <a href="./ci.html">policy and baselines</a>, <a href="./appendix-c-output-format-specifications.html">machine-readable reports</a> and <a href="./validation.html#performance-regression-checks">performance regression checks</a>.</p>
 
                     </main>
 

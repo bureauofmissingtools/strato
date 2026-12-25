@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-9936c699.js";
+            window.path_to_searchindex_js = "searchindex-28b35f86.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -1169,7 +1169,7 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <p><code>check --impact</code> and <code>check --explain-coverage</code> return 0 with findings when the coverage policy passes. Use <code>--strict</code> to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.</p>
 <p><code>diff</code> exits 0 for coverage losses alone unless the coverage-loss gate is enabled. Missing history, incompatible scans and unusable snapshots exit 2. <code>record</code> preserves a failing child command’s status, which can fall outside this table. If the child succeeds but recording fails, <code>record</code> exits 2.</p>
 <p>A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use <code>strato check -v</code> to inspect analysis coverage, particularly after changing import paths.</p>
-<p>See <a href="#run-in-ci">policy and baselines</a>, <a href="#json-and-sarif">machine-readable reports</a> and <a href="#performance-targets">performance targets</a>.</p>
+<p>See <a href="#run-in-ci">policy and baselines</a>, <a href="#json-and-sarif">machine-readable reports</a> and <a href="#performance-regression-checks">performance regression checks</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="blocking-functions"><a class="header" href="#blocking-functions">Blocking functions</a></h1>
 <p>The 334 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="#library-overrides">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="#find-and-fix-a-blocking-call">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
@@ -2135,20 +2135,12 @@ sort edges and remove duplicates
 <p>Tarjan traversal is linear in nodes and edges. Deterministic sorting and ordered collections add indexing costs. Explanation traversal can revisit a subgraph for different interventions and argument facts. Streaming the explanations bounds the retained search state to the pending async prefixes and current intervention. Expanded reports and baseline creation still allocate one record per reported path. Many callers reaching many blocking sites can still multiply that work. Grouping avoids building full diagnostics and repeated JSON for every such path.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="performance-and-validation"><a class="header" href="#performance-and-validation">Performance and validation</a></h1>
-<h2 id="performance-targets"><a class="header" href="#performance-targets">Performance targets</a></h2>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Scenario</th><th>Target on 500 files</th></tr>
-</thead>
-<tbody>
-<tr><td>Unchanged project in a live session</td><td>Under 500 ms</td></tr>
-<tr><td>Fresh check</td><td>Under 5 s</td></tr>
-<tr><td>One changed source file</td><td>Under 1 s</td></tr>
-</tbody>
-</table>
-</div>
-<p>These are design targets. Actual timings depend on the project, installed dependencies and hardware. The <a href="https://github.com/bureauofmissingtools/strato/tree/main/benchmark">performance suite</a> measures fresh CLI processes on 30 workloads, including two 500-source projects. Each run compares the original and edited reports with cache-disabled controls. The suite can exercise <a href="#in-memory-sessions">default sessions</a> and the opt-in disk cache. Each measured round uses a new project directory.</p>
+<h2 id="performance-regression-checks"><a class="header" href="#performance-regression-checks">Performance regression checks</a></h2>
+<p>On each pull request and push to main, <a href="https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/performance.yml">Performance</a> compares two release builds on one Linux runner. Pull requests use the base revision and the proposed merge. Pushes use the previous and new main revisions.</p>
+<p>The <a href="https://github.com/bureauofmissingtools/strato/tree/main/benchmark">benchmark suite</a> covers six controlled projects, a mixed project, 23 packages and five applications. The applications include Streamlit, Jupyter Server, JupyterHub, Flower for Celery and Tracecat for Temporal. Strato scans Python sources without running the applications.</p>
+<p>Each workload has its own baseline for each phase. The runner measures fresh, unchanged and single-file edits, plus original and edited scans with <code>--no-cache</code>. It checks <a href="#in-memory-sessions">default sessions</a> and the explicit syntax cache separately.</p>
+<p>A median increase must exceed <strong>both 15% and 10 ms</strong>. For example, a change from 100 to 116 ms triggers a repeat. A change from 20 to 29 ms does not. CI fails if the same workload and phase exceed both limits again with the build order reversed. Faster cases cannot offset a slowdown.</p>
+<p>Check the workflow log for affected cases and the results artifact for raw samples. If the two builds produce different reports, the runner warns and withholds timing comparisons for that case. Review coverage and diagnostics before drawing conclusions about speed.</p>
 <h2 id="reviewed-asyncio-examples"><a class="header" href="#reviewed-asyncio-examples">Reviewed asyncio examples</a></h2>
 <p>The runtime probes replace <code>time.sleep</code> with a recorder in 31 small Python examples. Two compare a file-backed getter and method with in-memory overrides on the same <a href="#instance-fields-and-overrides">instance field</a>. Two pass a concrete receiver through async helpers and check that only the subclass satisfying an <code>isinstance</code> guard reaches the sleep. The first 21 examples also cover guards, generators, context managers, constructors, callbacks and direct and transitive calls.</p>
 <p>Ten cases based on <a href="#fixture-index">A59 through A62</a> record the thread, Python call stack and line that reached <code>time.sleep</code>. The probes compare the full chain and terminal line with <code>check --all-paths</code>.</p>

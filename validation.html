@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-9936c699.js";
+            window.path_to_searchindex_js = "searchindex-28b35f86.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -179,20 +179,12 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="performance-and-validation"><a class="header" href="#performance-and-validation">Performance and validation</a></h1>
-<h2 id="performance-targets"><a class="header" href="#performance-targets">Performance targets</a></h2>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Scenario</th><th>Target on 500 files</th></tr>
-</thead>
-<tbody>
-<tr><td>Unchanged project in a live session</td><td>Under 500 ms</td></tr>
-<tr><td>Fresh check</td><td>Under 5 s</td></tr>
-<tr><td>One changed source file</td><td>Under 1 s</td></tr>
-</tbody>
-</table>
-</div>
-<p>These are design targets. Actual timings depend on the project, installed dependencies and hardware. The <a href="https://github.com/bureauofmissingtools/strato/tree/main/benchmark">performance suite</a> measures fresh CLI processes on 30 workloads, including two 500-source projects. Each run compares the original and edited reports with cache-disabled controls. The suite can exercise <a href="./analysis-pipeline.html#in-memory-sessions">default sessions</a> and the opt-in disk cache. Each measured round uses a new project directory.</p>
+<h2 id="performance-regression-checks"><a class="header" href="#performance-regression-checks">Performance regression checks</a></h2>
+<p>On each pull request and push to main, <a href="https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/performance.yml">Performance</a> compares two release builds on one Linux runner. Pull requests use the base revision and the proposed merge. Pushes use the previous and new main revisions.</p>
+<p>The <a href="https://github.com/bureauofmissingtools/strato/tree/main/benchmark">benchmark suite</a> covers six controlled projects, a mixed project, 23 packages and five applications. The applications include Streamlit, Jupyter Server, JupyterHub, Flower for Celery and Tracecat for Temporal. Strato scans Python sources without running the applications.</p>
+<p>Each workload has its own baseline for each phase. The runner measures fresh, unchanged and single-file edits, plus original and edited scans with <code>--no-cache</code>. It checks <a href="./analysis-pipeline.html#in-memory-sessions">default sessions</a> and the explicit syntax cache separately.</p>
+<p>A median increase must exceed <strong>both 15% and 10 ms</strong>. For example, a change from 100 to 116 ms triggers a repeat. A change from 20 to 29 ms does not. CI fails if the same workload and phase exceed both limits again with the build order reversed. Faster cases cannot offset a slowdown.</p>
+<p>Check the workflow log for affected cases and the results artifact for raw samples. If the two builds produce different reports, the runner warns and withholds timing comparisons for that case. Review coverage and diagnostics before drawing conclusions about speed.</p>
 <h2 id="reviewed-asyncio-examples"><a class="header" href="#reviewed-asyncio-examples">Reviewed asyncio examples</a></h2>
 <p>The runtime probes replace <code>time.sleep</code> with a recorder in 31 small Python examples. Two compare a file-backed getter and method with in-memory overrides on the same <a href="./call-graph-type-resolution.html#instance-fields-and-overrides">instance field</a>. Two pass a concrete receiver through async helpers and check that only the subclass satisfying an <code>isinstance</code> guard reaches the sleep. The first 21 examples also cover guards, generators, context managers, constructors, callbacks and direct and transitive calls.</p>
 <p>Ten cases based on <a href="./appendix-b-acceptance-test-cases.html#fixture-index">A59 through A62</a> record the thread, Python call stack and line that reached <code>time.sleep</code>. The probes compare the full chain and terminal line with <code>check --all-paths</code>.</p>
