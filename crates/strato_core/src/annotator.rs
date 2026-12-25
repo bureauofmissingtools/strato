@@ -68,7 +68,9 @@ pub fn classify_annotations(
             };
             let enclosing_key = format!("{path}:{enclosing}");
             if let SemanticTarget::ExternalQualifiedNames(names) = &call.target
-                && names.iter().any(|name| is_sync_adapter(name))
+                && names.iter().any(|name| {
+                    is_sync_adapter(name) || name == "tornado.concurrent.run_on_executor"
+                })
             {
                 effects.offloaded.insert(enclosing_key);
                 continue;

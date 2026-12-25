@@ -428,6 +428,13 @@ impl StratoTyFacade {
         {
             return external(alias);
         }
+        // Typeshed exposes inherited methods via the private C base for
+        // inferred contexts, but via SSLContext for annotated receivers.
+        if let ResolvedTarget::ExternalQualifiedNames(names) = &mut resolved
+            && names.contains("_ssl._SSLContext.load_cert_chain")
+        {
+            names.insert("ssl.SSLContext.load_cert_chain".into());
+        }
         // Public library names govern database overrides (io.open and
         // builtins.open may be configured independently). For project exports
         // keep the target that ty resolved through the forwarding module.
@@ -962,6 +969,14 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                         return;
                     }
                     Stmt::If(branch) => return self.branch(branch),
+                    // Every inline path from an asyncio entry already has a
+                    // running loop. Keep the success and cleanup suites.
+                    Stmt::Try(t) if self.only_running_loop_probe(&t.body) => {
+                        self.visit_body(&t.body);
+                        self.visit_body(&t.orelse);
+                        self.visit_body(&t.finalbody);
+                        return;
+                    }
                     Stmt::AnnAssign(a)
                         if self
                             .scope

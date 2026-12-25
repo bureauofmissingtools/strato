@@ -1,6 +1,6 @@
 # Blocking functions
 
-The 342 general entries come from [the standard library rules](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Run `strato check --explain-coverage` for reviewed versions. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
+The 349 general entries come from [the standard library rules](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Run `strato check --explain-coverage` for reviewed versions. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
 
 The rules identify APIs that can block. Strato exempts recognized polling forms such as `q.get(block=False)`, `event.wait(0)`, `lock.acquire(blocking=False)` and `future.result(timeout=0)`. A literal zero in an unrelated parameter, such as the item in `q.put(0)`, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A `typing.BinaryIO` or `typing.TextIO` annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.
 
@@ -107,9 +107,11 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `smtplib.LMTP.connect` | Offload the SMTP session with asyncio.to_thread() |
 | `smtplib.LMTP` | Offload the SMTP session with asyncio.to_thread() |
 | `smtplib.SMTP.connect` | Offload the SMTP session with asyncio.to_thread() |
+| `smtplib.SMTP.login` | Offload the SMTP session with asyncio.to_thread() |
 | `smtplib.SMTP.quit` | Offload the SMTP session with asyncio.to_thread() |
 | `smtplib.SMTP.send_message` | Offload the SMTP session with asyncio.to_thread() |
 | `smtplib.SMTP.sendmail` | Offload the SMTP session with asyncio.to_thread() |
+| `smtplib.SMTP.starttls` | Offload the SMTP session with asyncio.to_thread() |
 | `smtplib.SMTP_SSL` | Offload the SMTP session with asyncio.to_thread() |
 | `smtplib.SMTP` | Offload the SMTP session with asyncio.to_thread() |
 | `socket.create_connection` | Use asyncio.open_connection() |
@@ -135,6 +137,8 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `socket.socket.sendto` | Use asyncio streams |
 | `urllib.request.urlopen` | Use aiohttp |
 | `urllib.request.urlretrieve` | Use aiohttp |
+| `websocket.WebSocket.close` | Use an async WebSocket client or offload the entire connection lifecycle |
+| `websocket.WebSocket.connect` | Use an async WebSocket client or offload the entire connection lifecycle |
 
 ## File I/O
 
@@ -251,6 +255,7 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `pathlib.Path.walk` | Use run_in_executor |
 | `pathlib.Path.write_bytes` | Use aiofiles |
 | `pathlib.Path.write_text` | Use aiofiles |
+| `shutil.chown` | Use run_in_executor |
 | `shutil.copy` | Use run_in_executor |
 | `shutil.copy2` | Use run_in_executor |
 | `shutil.copyfile` | Use run_in_executor |
@@ -270,6 +275,8 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `tempfile.TemporaryFile` | Offload file creation and access |
 | `tempfile.mkdtemp` | Offload file creation and access |
 | `tempfile.mkstemp` | Offload file creation and access |
+| `zipfile.ZipFile.extract` | Offload archive extraction |
+| `zipfile.ZipFile.extractall` | Offload archive extraction |
 
 ## Subprocess
 

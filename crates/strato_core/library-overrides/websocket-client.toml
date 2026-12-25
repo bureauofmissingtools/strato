@@ -1,0 +1,11 @@
+# websocket-client's synchronous transport, distinct from asyncio websockets.
+module = "websocket"
+
+[base.aliases]
+"websocket._core.WebSocket" = "websocket.WebSocket"
+
+[[base.blocking]]
+owner = "websocket.WebSocket"
+members = ["connect", "close"]
+category = "network-io"
+help = "Use an async WebSocket client or offload the entire connection lifecycle"

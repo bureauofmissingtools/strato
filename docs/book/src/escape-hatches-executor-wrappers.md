@@ -8,6 +8,8 @@ The callable is positional argument 0 of `asyncio.to_thread` (Python 3.9+) and a
 
 Strato also recognizes `run_in_threadpool` from [Starlette](https://github.com/encode/starlette/blob/master/starlette/concurrency.py) and [FastAPI](https://github.com/fastapi/fastapi/blob/master/fastapi/concurrency.py), [`asgiref.sync.sync_to_async`](https://docs.djangoproject.com/en/5.2/topics/async/#sync-to-async) and [`channels.db.database_sync_to_async`](https://channels.readthedocs.io/en/stable/topics/databases.html). The callback can be the first positional argument or the `func` keyword. Strato treats a synchronous function decorated with either sync adapter as offloaded. For example, `await sync_to_async(load)(key())` still evaluates `key()` on the caller's thread.
 
+Strato treats a synchronous method decorated with `@tornado.concurrent.run_on_executor` as worker code. Arguments to the method still run on the calling thread.
+
 A32 binds a delay before scheduling the call. The worker runs `time.sleep`.
 
 ```python

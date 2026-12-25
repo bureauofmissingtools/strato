@@ -289,3 +289,65 @@ async def handler():
         "sqlalchemy.orm.scoped_session.scalars"
     );
 }
+
+#[test]
+fn tornado_executor_keeps_arguments_inline_and_ignores_unrelated_decorators() {
+    let dir = project(
+        r"from tornado.concurrent import run_on_executor as worker
+import time
+def run_on_executor(f): return f
+class Service:
+    @worker
+    def fetch(self, value): time.sleep(1)
+    @run_on_executor
+    def local(self): time.sleep(2)
+async def run(s: Service):
+    await s.fetch(time.sleep(3))
+    s.local()
+",
+    );
+    let report = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults())
+        .unwrap()
+        .report;
+    let mut lines: Vec<_> = report
+        .diagnostics
+        .iter()
+        .map(|d| d.terminal_location.line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [8, 10]);
+}
+
+#[test]
+fn running_loop_probe_only_excludes_the_no_loop_handler() {
+    let dir = project(
+        r"from asyncio import get_running_loop as running
+import time
+def probe():
+    try: loop = running()
+    except RuntimeError: time.sleep(1)
+    else: time.sleep(2)
+    finally: time.sleep(3)
+async def run(other):
+    probe()
+    try:
+        running()
+        other()
+    except RuntimeError: time.sleep(4)
+    try: loop = other()
+    except RuntimeError: time.sleep(5)
+    try: other.loop = running()
+    except RuntimeError: time.sleep(6)
+",
+    );
+    let report = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults())
+        .unwrap()
+        .report;
+    let mut lines: Vec<_> = report
+        .diagnostics
+        .iter()
+        .map(|d| d.terminal_location.line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [6, 7, 13, 15, 17]);
+}

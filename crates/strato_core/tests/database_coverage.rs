@@ -367,3 +367,39 @@ async def options(**kw): smtplib.SMTP(**kw)
     // Shared terminals sort by entry name (dns, remote), then the direct call.
     assert_eq!(lines, [6, 5, 7]);
 }
+
+#[test]
+fn application_session_operations_require_a_known_receiver_and_inline_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"import asyncio, shutil, smtplib, ssl, websocket, zipfile
+def setup():
+    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    ctx.load_cert_chain('cert.pem', 'key.pem')
+    with smtplib.SMTP('host') as server:
+        server.starttls()
+        server.login('user', 'password')
+    ws = websocket.WebSocket()
+    ws.connect('ws://example.org')
+    ws.close()
+    shutil.chown('path', user=1)
+    with zipfile.ZipFile('archive') as z:
+        z.extractall()
+async def inline(): setup()
+async def safe(other):
+    await asyncio.to_thread(setup)
+    other.connect()
+    other.close()
+    other.login()
+    other.starttls()
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let mut lines: Vec<_> = result
+        .report
+        .diagnostics
+        .iter()
+        .map(|d| (d.intervention_location.line, d.terminal_location.line))
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [4, 5, 6, 7, 9, 10, 11, 13].map(|line| (14, line)));
+}

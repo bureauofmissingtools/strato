@@ -36,6 +36,21 @@ pub(super) fn type_checking(model: &SemanticModel<'_>, expr: &Expr) -> Option<bo
 }
 
 impl SemanticCollector<'_, '_> {
+    pub(super) fn only_running_loop_probe(&self, body: &[ast::Stmt]) -> bool {
+        let value = match body {
+            [ast::Stmt::Assign(assign)] if matches!(assign.targets.as_slice(), [Expr::Name(_)]) => {
+                &assign.value
+            }
+            [ast::Stmt::Expr(stmt)] => &stmt.value,
+            _ => return false,
+        };
+        matches!(value.as_ref(), Expr::Call(call)
+            if call.arguments.is_empty()
+            && matches!(self.facade.reference(self.model, &call.func),
+                super::ResolvedTarget::ExternalQualifiedNames(names)
+                if names.len() == 1 && names.contains("asyncio.get_running_loop")))
+    }
+
     fn predicate(&self, expr: &Expr) -> Option<(String, bool)> {
         let (name, suffix, expected) = match expr {
             Expr::Name(_) | Expr::Attribute(_) => (expr, "", true),

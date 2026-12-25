@@ -158,7 +158,7 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     ),
     (
         "shutil",
-        "copy copy2 copyfile copyfileobj copymode copystat copytree disk_usage make_archive move rmtree unpack_archive",
+        "chown copy copy2 copyfile copyfileobj copymode copystat copytree disk_usage make_archive move rmtree unpack_archive",
         "Use run_in_executor",
         BlockingCategory::FileIo,
     ),
@@ -172,6 +172,12 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
         "ssl.SSLContext",
         "load_cert_chain",
         "Load certificates before starting the event loop or offload the file access",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "zipfile.ZipFile",
+        "extract extractall",
+        "Offload archive extraction",
         BlockingCategory::FileIo,
     ),
     (
@@ -212,7 +218,7 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     ),
     (
         "smtplib.SMTP",
-        "connect quit send_message sendmail",
+        "connect login quit send_message sendmail starttls",
         "Offload the SMTP session with asyncio.to_thread()",
         BlockingCategory::NetworkIo,
     ),

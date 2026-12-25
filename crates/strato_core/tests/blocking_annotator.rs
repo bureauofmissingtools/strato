@@ -113,7 +113,7 @@ fn semantic_facts(path: &Utf8PathBuf, calls: Vec<SemanticCall>) -> SemanticFacts
 fn blocking_database_contains_documented_builtins_and_aliases() {
     let database = effective_database(&BlockingConfig::default());
 
-    assert_eq!(database.entries.len(), 342);
+    assert_eq!(database.entries.len(), 349);
     assert_eq!(
         database.entries["requests.get"].category,
         BlockingCategory::NetworkIo
