@@ -1,21 +1,61 @@
 # Strato performance benchmarks
 
-Measure the release CLI on 30 projects, including 23 published Python packages.
-Each case times five separate invocations of `strato check . --output json` per round.
-The suite runs independently of the regression fixtures and CI. It never installs,
-imports or runs the Python projects it scans.
+The [Performance workflow](../.github/workflows/performance.yml) checks **35 workloads**
+on pull requests and pushes to main. Each round times five separate invocations
+of `strato check . --output json`. The runner never installs, imports or runs
+the projects it scans.
 
-See the [0.6 session measurements](performance-2026-12-25.md) and the
-[0.5 before-and-after results](performance-2026-12-24.md) for all 30 projects. The [initial mixed-project profile](profile-stack-500.md)
-breaks down phase timings, cache hit counts and scheduling experiments.
-The [0.5.0 cache audit](cache-audit/README.md) compares paired CLI runs,
-traces cache I/O and measures how much time predecoded syntax could save.
+## How CI decides
+
+Compare the proposed merge with its pull request base, or a push to main with
+the previous main tip. CI builds both revisions with the locked release profile
+and uses the candidate runner and inputs for both. This gives even a newly
+added workload a baseline on the same host.
+
+For each case, compare the median wall time of **each of the five phases**
+separately with CLI defaults and with the explicit syntax cache. A slowdown
+must exceed **both 15% of the baseline and 10 ms**. Exactly 15% or exactly
+10 ms does not count. A change from 100 to 116 ms qualifies. Neither 20 to
+29 ms nor 500 to 550 ms qualifies. Memory is reported separately.
+
+CI discards one warm-up and takes three samples per build. For any suspected
+regression it repeats that case in reverse build order with at least five
+measured rounds per build. Only a second breach in the same phase counts.
+The job checks all workloads before failing for regressions. The workflow
+summary lists medians, deltas and outcomes by case and mode. Inspect the log
+for the case, phase, before and after times and deltas. The workflow retains
+both modes' JSON artifacts for 14 days, including baseline measurements,
+confirmation samples and the list of confirmed phases in `regressions`.
 
 ## Run and compare
 
 Use Linux or macOS, Python 3.12 and the repository's Rust toolchain. The runner
-uses the Python standard library. From the repository root, build the release
-binary and take a baseline on a quiet machine.
+uses the Python standard library. To reproduce CI, save a release binary
+from the base revision, then build the candidate in the current checkout.
+For example, from the repository root with a local `origin/main` ref:
+
+```sh
+git worktree add --detach ../strato-base origin/main
+(cd ../strato-base && cargo build --release --locked -p strato_cli)
+cargo build --release --locked -p strato_cli
+base=../strato-base/target/release/strato
+python3 benchmark/run.py --suite all --fetch --compare-binary "$base" --samples 3 --defaults \
+    --output benchmark/results/defaults.json
+python3 benchmark/run.py --suite all --fetch --compare-binary "$base" --samples 3 \
+    --output benchmark/results/explicit.json
+```
+
+Exit 0 means no confirmed regression among comparable cases. Exit 1 means
+a regression and exit 2 indicates a setup or measurement error. A changed
+input hash stops the comparison. Different reports between builds produce a
+warning and withhold deltas for that case. Review the report changes separately.
+A mismatch with the same build's uncached control is always an error.
+
+### Compare with a saved run
+
+For a local experiment, take a baseline on a quiet machine. With `--compare`
+the same strict thresholds apply in a single pass. The runner cannot repeat a
+saved binary from JSON. Use `--compare-binary` to confirm the result.
 
 ```sh
 cargo build --release --locked -p strato_cli
@@ -39,8 +79,6 @@ The table reports median milliseconds for each phase and the largest measured
 peak RSS in MiB across phases. Comparison percentages follow the same column
 order. Negative means faster or less memory. Compare each workload separately.
 Look at the raw samples before attributing a small difference to a code change.
-A changed input hash stops the comparison. A changed report hides the deltas
-for that case so reduced analysis coverage cannot masquerade as a speedup.
 
 ### Smaller runs
 
@@ -53,11 +91,12 @@ python3 benchmark/run.py --case recursive --case pipeline --samples 1 --warmups 
 # Reproduce both 500-source measurements or focus on two packages
 python3 benchmark/run.py --suite reference --fetch --samples 7 --host my-workstation
 python3 benchmark/run.py --case httpx --case sqlalchemy --fetch
+python3 benchmark/run.py --suite applications --fetch
 ```
 
-The default suite is `controlled`. Use `--suite packages` for just the published
-packages. `--fetch` permits downloads of missing wheels from PyPI. Every use
-checks the SHA-256 digests in [packages.json](packages.json). Only `.py` and
+The default suite is `controlled`. Use `--suite packages` for the 23 library
+cases. `--fetch` permits downloads of missing PyPI wheels and the pinned
+Tracecat source ZIP from GitHub. Every use checks the SHA-256 digests in [packages.json](packages.json). Only `.py` and
 `.pyi` members are copied into temporary projects. Once populated,
 `benchmark/.wheels/` can be reused offline or removed. Results in
 `benchmark/results/` and the wheel cache are ignored by Git.
@@ -74,10 +113,29 @@ checks the SHA-256 digests in [packages.json](packages.json). Only `.py` and
 | `grouped-800` | 800 jobs sharing one helper, measuring memory and grouping 800 paths into one diagnostic |
 | `stack-500` | The export service plus 494 real source files and one stub from 13 packages in a single analysis |
 
-The first six are controlled cases. The two 500-source cases form the reference
-suite. The mixed case treats all packages as first-party code, like a repository
+The first six are controlled cases. `--suite reference` selects the two
+500-source cases for profiling. They use the same rule as every other case.
+The mixed case treats all packages as first-party code, like a repository
 that vendors its stack. Compare it with the individual package runs to see the
 effect of analyzing imports together.
+
+### Applications
+
+| Case | Sources | Existing async path edited |
+| --- | --- | --- |
+| `streamlit` | Streamlit 1.45.1 | Web server startup before the runtime starts |
+| `jupyter-server` | Jupyter Server 2.16.0 | Notebook contents handler before saving a file |
+| `jupyterhub` | JupyterHub 5.3.0 | User initialization and authentication state |
+| `flower` | Flower 2.0.1 | Celery task API before dispatching the result wait to an executor |
+| `tracecat` | [Tracecat backend](https://github.com/TracecatHQ/tracecat/tree/9bbeb9a579f18fcd9ea11c097bd1ce8d290c9d93/tracecat) | Worker startup before connecting to Temporal |
+
+Each application edit inserts a synchronous debug log write before a unique
+statement in the pinned code. The first four cases scan the Python sources in
+the wheel. Tracecat scans the `tracecat/` backend package from the pinned
+archive, excluding the frontend and repository tests. The workloads measure
+static analysis without starting servers, workers or brokers.
+
+### Packages
 
 | Package cases | Area |
 | --- | --- |
@@ -93,15 +151,18 @@ transitive dependencies can be absent. Expect unresolved calls and import
 warnings. The JSON records both counts. Use the regression suite for accuracy
 questions. To add a package, pin its exact wheel URL, SHA-256 and an existing
 source module to edit in [packages.json](packages.json), then run the case with
-`--fetch`. Keep the number of sources in the mixed case fixed when updating pins.
+`--fetch`. For applications include an exact `insert_before` line with indentation.
+For a repository ZIP, set `prefix` to the archive root and application directory
+with a trailing slash. The runner strips the archive root. Keep the number of
+sources in the mixed case fixed when updating pins.
 
 ## Measurement protocol
 
 | Phase | Source and syntax cache at process start |
 | --- | --- |
-| `fresh` | Original sources, empty cache, writes enabled |
-| `unchanged` | Original sources, cache from the fresh scan |
-| `edited` | One changed file, cache from the unchanged scan |
+| `fresh` | Original sources, new directory, no session or syntax cache |
+| `unchanged` | Original sources, reuse eligible state from the fresh scan |
+| `edited` | One changed file, reuse eligible state from the unchanged scan |
 | `no-cache` | Original sources with `--no-cache` |
 | `edited-no-cache` | Identical one-file edit with `--no-cache` |
 
@@ -139,6 +200,12 @@ runner environment. Record the binary's source revision separately.
 
 Run the offline harness tests with `python3 -m unittest discover -s benchmark`.
 
+## Historical measurements
+
+The [0.6 sessions](performance-2026-12-25.md) and [0.5 comparison](performance-2026-12-24.md)
+cover the original 30 workloads. The [mixed-project profile](profile-stack-500.md)
+and [cache audit](cache-audit/README.md) explain the earlier cache experiments.
+
 ## Initial reference run
 
 [Raw samples and metadata](reference.json) for [4015579](https://github.com/bureauofmissingtools/strato/commit/401557916b3fb0d54e40b45adb76faddb69e34b2)
@@ -151,11 +218,9 @@ uses seven measured rounds after one warm-up.
 | shared-500 | 2,499 | 71.3 | 61.0 | 60.0 | 55.9 | 55.6 | 40.2 |
 | stack-500 | 154,585 | 1,694.7 | 1,690.9 | 1,701.7 | 1,715.8 | 1,695.3 | 518.9 |
 
-Both projects met the [fresh target](../docs/book/src/validation.md) of under
-5 seconds. Only the shared-helper workload met the unchanged and edited targets
-of under 500 ms and 1 second. These targets are advisory. All 499 interventions
-survived the shared edit. The mixed project reported 33 paths, 308 warnings
-and 9,022 unresolved calls. Reports matched their respective controls.
+All 499 interventions survived the shared edit. The mixed project reported
+33 paths, 308 warnings and 9,022 unresolved calls. Reports matched their
+respective controls.
 
 On this host the mixed project's unchanged median was 25 ms faster with caching,
 while the edited median was 6 ms slower. Both differences are smaller than the

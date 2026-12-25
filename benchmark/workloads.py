@@ -28,9 +28,11 @@ STACK = (
     "apscheduler",
 )
 CONTROLLED = ("service", "offload", "pipeline", "recursive", "shared-500", "grouped-800")
+APPLICATIONS = tuple(name for name, pin in PACKAGES.items() if "insert_before" in pin)
 SUITES = {
     "controlled": CONTROLLED,
-    "packages": tuple(PACKAGES),
+    "packages": tuple(name for name in PACKAGES if name not in APPLICATIONS),
+    "applications": APPLICATIONS,
     "reference": ("shared-500", "stack-500"),
     "all": (*CONTROLLED, "stack-500", *PACKAGES),
 }
@@ -53,7 +55,7 @@ class Project:
     flags: tuple[str, ...] = ()
 
 
-def wheel_sources(name: str, fetch: bool) -> dict[str, bytes]:
+def archive_sources(name: str, fetch: bool) -> dict[str, bytes]:
     pin = PACKAGES[name]
     url = pin["url"]
     path = HERE / ".wheels" / url.rsplit("/", 1)[1]
@@ -70,10 +72,14 @@ def wheel_sources(name: str, fetch: bool) -> dict[str, bytes]:
         path.parent.mkdir(exist_ok=True)
         path.write_bytes(data)
 
+    prefix = pin.get("prefix", "")
     files = {}
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         for member in archive.infolist():
-            key = member.filename
+            if not member.filename.startswith(prefix):
+                continue
+            # Strip the Git archive root, preserving the application package.
+            key = member.filename.partition("/")[2] if prefix else member.filename
             if not key.endswith((".py", ".pyi")):
                 continue
             parts = PurePosixPath(key)
@@ -143,16 +149,25 @@ async def replay(ctx, keys: list[int]):
     }
     if stack:
         for package in STACK:
-            files.update(wheel_sources(package, fetch))
+            files.update(archive_sources(package, fetch))
     edit = "exports/retry.py"
     return Project(files, edit, files[edit].replace(b"0.1", b"0.25"))
 
 
 def make_project(name: str, fetch: bool = False) -> Project:
     if name in PACKAGES:
-        files = wheel_sources(name, fetch)
+        files = archive_sources(name, fetch)
         edit = PACKAGES[name]["edit"]
-        return Project(files, edit, files[edit] + SNAPSHOT)
+        source = files[edit]
+        if name in APPLICATIONS:
+            marker = PACKAGES[name]["insert_before"].encode() + b"\n"
+            if source.count(marker) != 1:
+                raise ValueError(f"expected a unique edit site in {edit}")
+            indent = marker[: len(marker) - len(marker.lstrip())]
+            change = indent + b'with open("debug.log", "a") as log:\n'
+            change += indent + b'    log.write("checkpoint")\n'
+            return Project(files, edit, source.replace(marker, change + marker))
+        return Project(files, edit, source + SNAPSHOT)
     if name in ("service", "stack-500"):
         return service(name == "stack-500", fetch)
 

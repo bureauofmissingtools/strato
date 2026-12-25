@@ -130,4 +130,4 @@ strato record [--output FILE] [--root DIR] [--threshold-ms MS] -- python ...
 
 A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use `strato check -v` to inspect analysis coverage, particularly after changing import paths.
 
-See [policy and baselines](./ci.md), [machine-readable reports](./appendix-c-output-format-specifications.md) and [performance targets](./validation.md#performance-targets).
+See [policy and baselines](./ci.md), [machine-readable reports](./appendix-c-output-format-specifications.md) and [performance regression checks](./validation.md#performance-regression-checks).

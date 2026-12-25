@@ -73,4 +73,4 @@ jobs:
 - [Review waivers and baselines](https://missingtools.dev/strato/suppressions.html) and [run in CI](https://missingtools.dev/strato/ci.html)
 - [CLI flags and exits](https://missingtools.dev/strato/supporting-systems.html) · [JSON and SARIF](https://missingtools.dev/strato/appendix-c-output-format-specifications.html)
 - [Build, test and contribute](https://missingtools.dev/strato/appendix-e-repository-structure-implementation-plan.html) · [Performance and validation](https://missingtools.dev/strato/validation.html)
-- [Benchmark the release CLI on real Python projects and compare builds](benchmark/README.md)
+- [Check for performance regressions across applications, libraries and synthetic projects](benchmark/README.md)

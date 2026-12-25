@@ -15,12 +15,12 @@ import tempfile
 import zipfile
 from collections.abc import Iterator
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 from workloads import HERE, SUITES, Project, make_project
 
 CONFIG = b'[tool.strato]\ncache_enabled = true\npython_version = "3.12"\n'
-TARGETS_MS = {"fresh": 5000, "unchanged": 500, "edited": 1000}
 CACHED = ("fresh", "unchanged", "edited")
 CONTROLS = ("no-cache", "edited-no-cache")
 PHASES = CACHED + CONTROLS
@@ -104,7 +104,9 @@ def inventory(project: Project, config: bytes = CONFIG) -> dict:
     }
 
 
-def round_commands(project: Project, root: Path, index: int, defaults: bool = False) -> Iterator[tuple[str, list[str]]]:
+def round_commands(
+    project: Project, root: Path, index: int, defaults: bool = False
+) -> Iterator[tuple[str, list[str]]]:
     """Prepare each scan immediately before the caller times it."""
     cache = root / ".strato_cache"
     # Alternate block order to balance drift. Each starts on original sources.
@@ -121,8 +123,10 @@ def round_commands(project: Project, root: Path, index: int, defaults: bool = Fa
                 raise ValueError("--no-cache populated the cache")
             if defaults and cache.exists():
                 raise ValueError("default check unexpectedly populated the syntax cache")
-            if not defaults and phase == "fresh" and (
-                not any(cache.rglob("manifest.bin")) or len(list(cache.rglob("*.bin"))) <= 1
+            if (
+                not defaults
+                and phase == "fresh"
+                and (not any(cache.rglob("manifest.bin")) or len(list(cache.rglob("*.bin"))) <= 1)
             ):
                 raise ValueError("fresh run did not populate the syntax cache")
 
@@ -201,23 +205,38 @@ def metadata(binary: Path, args: argparse.Namespace) -> dict:
     }
 
 
-def display(name: str, case: dict, previous: dict | None) -> None:
+def regressed(before: float, after: float) -> bool:
+    # Compare unrounded medians. Equality at either boundary is allowed.
+    baseline = Decimal(str(before))
+    delta = Decimal(str(after)) - baseline
+    return delta > 10 and delta * 100 > baseline * 15
+
+
+def display(name: str, case: dict, previous: dict | None) -> list[str]:
     values = case["measurements"]
     times = [values[p]["median_ms"] for p in PHASES]
     peak = max(v["peak_kib"] for v in values.values()) / 1024
     notes = []
-    if name in SUITES["reference"]:
-        missed = [p for p, limit in TARGETS_MS.items() if values[p]["median_ms"] >= limit]
-        notes.append("missed " + ", ".join(missed) if missed else "met targets")
+    slow = []
     if previous is not None:
         if case["inputs"]["sha256"] != previous["inputs"]["sha256"]:
             raise ValueError("benchmark inputs changed, cannot compare")
         if case["reports"] != previous["reports"]:
             notes.append("reports changed, deltas withheld")
+            print(f"::warning::{name}: reports changed, performance comparison withheld")
         else:
             old = previous["measurements"]
             old_peak = max(v["peak_kib"] for v in old.values()) / 1024
-            deltas = [t / old[p]["median_ms"] - 1 for p, t in zip(PHASES, times)]
+            deltas = []
+            for phase, elapsed in zip(PHASES, times):
+                before = old[phase]["median_ms"]
+                if before <= 0:
+                    raise ValueError(f"invalid {phase} baseline")
+                deltas.append(elapsed / before - 1)
+                if regressed(before, elapsed):
+                    slow.append(phase)
+            if slow:
+                notes.append("slower: " + ", ".join(slow))
             notes.append(" ".join(f"{d:+.1%}" for d in deltas) + f" RSS {peak / old_peak - 1:+.1%}")
     print(
         f"{name:20} {case['inputs']['sources']:5} "
@@ -226,6 +245,62 @@ def display(name: str, case: dict, previous: dict | None) -> None:
         + " | ".join(notes),
         flush=True,
     )
+    return slow
+
+
+def measure_case(
+    args: argparse.Namespace, name: str, project: Project, previous: dict | None
+) -> tuple[dict, list[str]]:
+    """Keep the two builds adjacent. Confirm noisy phases in reverse order."""
+
+    def measure(binary: Path, samples: int) -> dict:
+        return benchmark(binary.resolve(), name, project, args.warmups, samples, args.defaults)
+
+    if args.compare_binary:
+        previous = measure(args.compare_binary, args.samples)
+    case = measure(args.binary, args.samples)
+    slow = display(name, case, previous)
+    if args.compare_binary:
+        case["baseline"] = previous
+        if slow:
+            samples = max(5, args.samples)
+            print(f"Confirming {name} with {samples} samples per build in reverse order")
+            repeat = measure(args.binary, samples)
+            base = measure(args.compare_binary, samples)
+            if repeat["reports"] != case["reports"] or base["reports"] != previous["reports"]:
+                raise ValueError("reports changed during confirmation")
+            repeated = display(name, repeat, base)
+            case["confirmation"] = {"candidate": repeat, "baseline": base}
+            slow = [phase for phase in slow if phase in repeated]
+    if previous is not None:
+        case["comparable"] = case["reports"] == previous["reports"]
+        case["regressions"] = slow
+    return case, slow
+
+
+def write_summary(path: Path, result: dict) -> None:
+    """Show each paired comparison on the workflow page, including skipped cases."""
+    with path.open("a", encoding="utf-8") as out:
+        print(f"## {result['metadata']['cache_mode'].capitalize()} cache mode", file=out)
+        print(
+            "\nCandidate medians in ms and change from base. See artifacts for repeats.\n", file=out
+        )
+        print("| Case | " + " | ".join(PHASES) + " | Result |", file=out)
+        print("| --- | " + "---: | " * len(PHASES) + "--- |", file=out)
+        for name, case in result["cases"].items():
+            cells = [name]
+            for phase in PHASES:
+                ms = case["measurements"][phase]["median_ms"]
+                before = case["baseline"]["measurements"][phase]["median_ms"]
+                delta = f" ({ms / before - 1:+.1%})" if case["comparable"] else ""
+                cells.append(f"{ms:.1f}{delta}")
+            status = "Passed after repeat" if "confirmation" in case else "Passed"
+            if not case["comparable"]:
+                status = "Reports differ"
+            elif case["regressions"]:
+                status = "**Regression** " + ", ".join(case["regressions"])
+            print("| " + " | ".join([*cells, status]) + " |", file=out)
+        print(file=out)
 
 
 def main() -> None:
@@ -238,14 +313,18 @@ def main() -> None:
     )
     parser.add_argument("--list", action="store_true", help="list suites without running Strato")
     parser.add_argument(
-        "--fetch", action="store_true", help="allow missing pinned wheels from PyPI"
+        "--fetch", action="store_true", help="download missing pinned wheels and source archives"
     )
     parser.add_argument("--warmups", type=int, default=1, help="discarded rounds per case")
     parser.add_argument("--defaults", action="store_true", help="omit the cache setting")
     parser.add_argument("--samples", type=int, default=5, help="measured rounds per case")
     parser.add_argument("--host", help="reference machine label")
     parser.add_argument("--output", type=Path, help="save raw samples and metadata as JSON")
-    parser.add_argument("--compare", type=Path, help="show median deltas from an earlier JSON run")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--compare", type=Path, help="check against an earlier JSON run")
+    comparison.add_argument(
+        "--compare-binary", type=Path, help="measure a baseline CLI and confirm regressions"
+    )
     args = parser.parse_args()
     if args.list:
         for suite, cases in SUITES.items():
@@ -262,23 +341,46 @@ def main() -> None:
     name = "setup"
     try:
         previous = json.loads(args.compare.read_bytes())["cases"] if args.compare else None
+        if args.compare and not isinstance(previous, dict):
+            raise ValueError("invalid comparison cases")
         run = {"metadata": metadata(binary, args), "cases": {}}
+        if args.compare_binary:
+            base = args.compare_binary.resolve()
+            run["metadata"]["baseline_binary_sha256"] = hashlib.sha256(
+                base.read_bytes()
+            ).hexdigest()
+            run["metadata"]["baseline_version"] = describe([str(base), "--version"])
+        failures = []
         print("Median wall time (ms) and maximum resident memory (MiB)")
         print(f"{'case':20} files " + " ".join(f"{p:>10}" for p in PHASES) + "  peak MiB")
         for name in dict.fromkeys(names):
             if previous is not None and name not in previous:
                 raise ValueError("case missing from comparison file")
             project = make_project(name, args.fetch)
-            case = benchmark(binary, name, project, args.warmups, args.samples, args.defaults)
-            display(name, case, previous[name] if previous is not None else None)
+            old = previous[name] if previous is not None else None
+            case, slow = measure_case(args, name, project, old)
             run["cases"][name] = case
+            for phase in slow:
+                before = case.get("baseline", old)["measurements"][phase]["median_ms"]
+                after = case["measurements"][phase]["median_ms"]
+                failures.append(
+                    f"{name} {phase}: {before:.3f} -> {after:.3f} ms "
+                    f"(+{after - before:.3f} ms, {after / before - 1:+.1%})"
+                )
+        summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if args.compare_binary and summary:
+            write_summary(Path(summary), run)
         if args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             with args.output.open("x", encoding="utf-8") as out:
                 json.dump(run, out, indent=2)
                 out.write("\n")
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
-        parser.exit(1, f"{name}: {exc}\n")
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+        parser.exit(2, f"{name}: {exc}\n")
+    for failure in failures:
+        print(f"::error::Performance regression: {failure}")
+    if failures:
+        parser.exit(1, f"{len(failures)} performance regression(s)\n")
 
 
 if __name__ == "__main__":

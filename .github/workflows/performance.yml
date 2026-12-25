@@ -1,0 +1,52 @@
+name: Performance
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Test the benchmark runner
+        run: python3 -m unittest discover -s benchmark
+      - name: Build both revisions in separate target directories
+        id: build
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          (cd "$RUNNER_TEMP/base" && cargo build --release --locked -p strato_cli)
+          cargo build --release --locked -p strato_cli
+          echo "Comparing $BASE_SHA to $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check CLI defaults
+        run: |
+          python3 benchmark/run.py --suite all --fetch --samples 3 --defaults \
+            --compare-binary "$RUNNER_TEMP/base/target/release/strato" \
+            --output benchmark/results/defaults.json
+      - name: Check explicit syntax cache
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python3 benchmark/run.py --suite all --fetch --samples 3 \
+            --compare-binary "$RUNNER_TEMP/base/target/release/strato" \
+            --output benchmark/results/explicit.json
+      - name: Keep baseline, candidate and confirmation samples
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: performance-${{ env.BASE_SHA }}-${{ github.sha }}
+          path: benchmark/results/*.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true

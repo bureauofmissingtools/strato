@@ -1,14 +1,16 @@
 # Performance and validation
 
-## Performance targets
+## Performance regression checks
 
-| Scenario | Target on 500 files |
-|----------|---------------------|
-| Unchanged project in a live session | Under 500 ms |
-| Fresh check | Under 5 s |
-| One changed source file | Under 1 s |
+On each pull request and push to main, [Performance](https://github.com/bureauofmissingtools/strato/blob/main/.github/workflows/performance.yml) compares two release builds on one Linux runner. Pull requests use the base revision and the proposed merge. Pushes use the previous and new main revisions.
 
-These are design targets. Actual timings depend on the project, installed dependencies and hardware. The [performance suite](https://github.com/bureauofmissingtools/strato/tree/main/benchmark) measures fresh CLI processes on 30 workloads, including two 500-source projects. Each run compares the original and edited reports with cache-disabled controls. The suite can exercise [default sessions](./analysis-pipeline.md#in-memory-sessions) and the opt-in disk cache. Each measured round uses a new project directory.
+The [benchmark suite](https://github.com/bureauofmissingtools/strato/tree/main/benchmark) covers six controlled projects, a mixed project, 23 packages and five applications. The applications include Streamlit, Jupyter Server, JupyterHub, Flower for Celery and Tracecat for Temporal. Strato scans Python sources without running the applications.
+
+Each workload has its own baseline for each phase. The runner measures fresh, unchanged and single-file edits, plus original and edited scans with `--no-cache`. It checks [default sessions](./analysis-pipeline.md#in-memory-sessions) and the explicit syntax cache separately.
+
+A median increase must exceed **both 15% and 10 ms**. For example, a change from 100 to 116 ms triggers a repeat. A change from 20 to 29 ms does not. CI fails if the same workload and phase exceed both limits again with the build order reversed. Faster cases cannot offset a slowdown.
+
+Check the workflow log for affected cases and the results artifact for raw samples. If the two builds produce different reports, the runner warns and withholds timing comparisons for that case. Review coverage and diagnostics before drawing conclusions about speed.
 
 ## Reviewed asyncio examples
 

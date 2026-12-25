@@ -47,7 +47,8 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 - Output-affecting data and diagnostics must be deterministic; prefer sorted collections/order (`BTreeMap`-style behavior) where output order can change.
 - Persist only Strato-owned discovery and syntax artifacts. A live session can reuse the ty database and tracked queries after revalidating inputs. Never persist Ruff modules, ty state, semantic facts, graph, propagation results or diagnostics.
 - Individual syntax errors, unresolvable imports, facade failures, and recoverable facade-boundary panics are warnings; config errors, I/O errors, and no analyzable source files are fatal.
-- Validate 500-file targets of <5 s fresh, <500 ms unchanged and <1 s after one edit. Benchmark defaults and explicit cache settings against cache-disabled controls.
+- Track performance per workload and phase across the [full suite](benchmark/README.md). Compare release binaries on one machine with `--suite all --fetch --compare-binary PATH`. Run with `--defaults` and again without it for the explicit syntax cache. Both include cache-disabled controls.
+- Flag a regression only when the median increases by both **more than 15% and more than 10 ms** in the same phase on confirmation. Check fresh, unchanged, edited and both uncached phases separately. Investigate changed reports before interpreting timing. Keep inputs pinned and never install or execute benchmark projects.
 - v1 scope is asyncio-first; trio/anyio support is explicitly out of scope in the design docs.
 
 ## Docs
