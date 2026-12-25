@@ -7,21 +7,121 @@
     "sha256": "72c99179ba5aa9ae0abbda6994668239b64a5ce054471955fe75f581d2592475",
     "sources": 30
   },
+  "apache-airflow-core": {
+    "sha256": "13b93d116889521e7e176cfe28fd7b36326dea9a4bae05e56738b86e1dfce4ad",
+    "sources": 583,
+    "url": "https://files.pythonhosted.org/packages/7b/fe/6efbbb6f07fd4031d19a2894d51ca6210cc5ae9365e21e4e5d92817bef63/apache_airflow_core-3.0.2-py3-none-any.whl"
+  },
+  "bentoml": {
+    "sha256": "3e9c411236ddb8a36346e3ab63a0ca742c63dc68140a610501f7b8a9c4ed02a5",
+    "sources": 274,
+    "url": "https://files.pythonhosted.org/packages/5a/2d/53b0f577abb1d72606b73ac4377b2ce5bafaebc7d7c0a5ee691647790919/bentoml-1.4.15-py3-none-any.whl"
+  },
+  "chainlit": {
+    "sha256": "1783c7b868fe41158283b498020fa18a23c39d07319ad9927e429f1e888f6eb5",
+    "sources": 65,
+    "url": "https://files.pythonhosted.org/packages/d8/b2/9bf8c07b18ef34dc70771a0e21f6f0a5392dd3a753135743178cd59f1b7f/chainlit-2.5.5-py3-none-any.whl"
+  },
+  "dagster": {
+    "sha256": "573bc4fbcc4dbb657ce4f237e3f3875da4b75486a39343f52c833e7bb6b800ca",
+    "sources": 710,
+    "url": "https://files.pythonhosted.org/packages/d2/a0/d694ba62317a9b5eb7f1ad46fac9521ca918dbc1c809cf89c2536ed1b185/dagster-1.10.21-py3-none-any.whl"
+  },
+  "datasette": {
+    "sha256": "ba7adf717ddcc24a2a8ac57890fffd384a2ebb909b342e4f731ba09eba764305",
+    "sources": 110,
+    "url": "https://files.pythonhosted.org/packages/08/f7/fc15b9ddc7a2cafe546f0e2696d71940d7604a128e2f903e98238c3435f7/datasette-0.65.1-py3-none-any.whl"
+  },
+  "distributed": {
+    "sha256": "74782b965ddb24ce59c6441fa777e944b5962d82325cc41f228537b59bb7fbbe",
+    "sources": 171,
+    "url": "https://files.pythonhosted.org/packages/25/65/89601dcc7383f0e5109e59eab90677daa9abb260d821570cd6089c8894bf/distributed-2025.5.1-py3-none-any.whl"
+  },
   "flower": {
     "sha256": "9db2c621eeefbc844c8dd88be64aef61e84e2deb29b271e02ab2b5b9f01068e2",
     "sources": 24
+  },
+  "freqtrade": {
+    "sha256": "5fa47ac4e74cebe6011d0e91000850d4e0e997b4e57dbe110eea56c4495e3951",
+    "sources": 321,
+    "url": "https://files.pythonhosted.org/packages/6b/7c/bfa47cb6f8ea571b8d8c85bfd9b076d6f752e416acc718b2fbd1153263dd/freqtrade-2025.5-py3-none-any.whl"
+  },
+  "gradio": {
+    "sha256": "165e412e1510a22471901744722f99a52cb56465a7e9609f1e400cac9999e9d8",
+    "sources": 156,
+    "url": "https://files.pythonhosted.org/packages/4f/c3/c9b09b8d7efd63d83a9c8d9c53b02e1b77238e14305a7ee561e0a8990465/gradio-5.33.0-py3-none-any.whl"
+  },
+  "homeassistant": {
+    "sha256": "1dcb7562a1e2dbacd1d38390af482fba3ee1e8935db239117644be92e772e18e",
+    "sources": 8143,
+    "url": "https://files.pythonhosted.org/packages/6c/9a/afac7b3837fe716e93d833b26d47b814e61a09340d20d0c650cf53976f69/homeassistant-2025.6.2-py3-none-any.whl"
   },
   "jupyter-server": {
     "sha256": "3d8db5be3bc64403b1c65b400a1d7f4647a5ce743f3b20dbdefe8ddb7b55af9e",
     "sources": 88
   },
+  "jupyterhub": {
+    "sha256": "310c284aca2ebe940bd6d4daffa1d5ab42a412b84d43e7ddacbed759fc47ed22",
+    "sources": 108,
+    "url": "https://files.pythonhosted.org/packages/04/fd/26d2f10ad6a584f3b4f9e9c72e703f1719509efad4933683a1771c9024ba/jupyterhub-5.3.0-py3-none-any.whl"
+  },
+  "jupyterlab": {
+    "sha256": "164302f6d4b6c44773dfc38d585665a4db401a16e5296c37df5cba63904fbdea",
+    "sources": 53,
+    "url": "https://files.pythonhosted.org/packages/c6/4d/7dd5c2ffbb960930452a031dc8410746183c924580f2ab4e68ceb5b3043f/jupyterlab-4.4.3-py3-none-any.whl"
+  },
+  "kopf": {
+    "sha256": "2384b8021032d9f87e53a6b46097c47e566d9280c838809483698640e1b36df0",
+    "sources": 85,
+    "url": "https://files.pythonhosted.org/packages/b1/df/419544157085b971e1f5e4449b95c7b399f84b3f496e6aaf4ca41e7d6c9f/kopf-1.38.0-py3-none-any.whl"
+  },
+  "litellm": {
+    "sha256": "e0ae98d25db4910e78b1a0a604f24c0d6875f6cdea02426b264a45d4fbdb8c46",
+    "sources": 752,
+    "url": "https://files.pythonhosted.org/packages/96/c9/4aae0b77632279eef9716dbcb98edd8b36c08a9da070e2470ca9c410c0f8/litellm-1.72.6-py3-none-any.whl"
+  },
+  "mitmproxy": {
+    "sha256": "95db7b57b21320a0c76e59e1d6644daaa431291cdf89419608301424651199b4",
+    "sources": 251,
+    "url": "https://files.pythonhosted.org/packages/66/88/5f503d5dd63aa8e0e6d788380e8e8b5d172b682eb5770da625bf70a5f0a7/mitmproxy-11.0.2-py3-none-any.whl"
+  },
+  "mlflow": {
+    "sha256": "3ada72e39bd7b381c360aa9baddeb701d41f0b83b5889ddab7fdc6d7a5bc9b52",
+    "sources": 649,
+    "url": "https://files.pythonhosted.org/packages/28/8f/b3bdbaf3f060801e5d8b7b7f3b67c79e3d12939c67002f9a618150317a29/mlflow-2.22.0-py3-none-any.whl"
+  },
+  "notebook": {
+    "sha256": "9cdeee954e04101cadb195d90e2ab62b7c9286c1d4f858bf3bb54e40df16c0c3",
+    "sources": 4,
+    "url": "https://files.pythonhosted.org/packages/76/1b/16c809d799e3ddd7a97c8b43734f79624b74ddef9707e7d92275a13777bc/notebook-7.4.3-py3-none-any.whl"
+  },
+  "open-webui": {
+    "sha256": "e4f0728a5c97b50e24cf22428cbaff0de5c7bd023a30a8eacb686cf33ec43220",
+    "sources": 171,
+    "url": "https://files.pythonhosted.org/packages/c4/06/3c2804cb30c1e43df02bf0167ab023e496b2adb4b08526a8e7ebfe213680/open_webui-0.6.15-py3-none-any.whl"
+  },
+  "prefect": {
+    "sha256": "624cbe945d3c7c960f1218442137ebe597fc501d6cd9f25c232d17e5e2bdc193",
+    "sources": 680,
+    "url": "https://files.pythonhosted.org/packages/88/7f/bed39f423b8c50308dc7a76f4e06b8ff6a13b1c4a04ea73fb93da192c6f6/prefect-3.4.7-py3-none-any.whl"
+  },
   "python-telegram-bot": {
     "sha256": "23237f778655e634f08cfebbada96ed3692c2bdd3c20c122e90a6d606d6a4516",
     "sources": 210
   },
+  "scrapy": {
+    "sha256": "6f29826da4f11ba9528336c698e6979e6a0861d6f897d0553f687cfe403d279e",
+    "sources": 172,
+    "url": "https://files.pythonhosted.org/packages/40/e3/52a938289d3956aec988353de6b9c2845da9d44cb45a60ddace6f8c99ef4/scrapy-2.13.2-py3-none-any.whl"
+  },
   "starlette": {
     "sha256": "595633ce89f8ffa71a015caed34a5b2dc1c0cdb3f0f1fbd1e69339cf2abeec35",
     "sources": 34
+  },
+  "streamlit": {
+    "sha256": "9ab6951585e9444672dd650850f81767b01bba5d87c8dac9bc2e1c859d6cc254",
+    "sources": 312,
+    "url": "https://files.pythonhosted.org/packages/13/e6/69fcbae3dd2fcb2f54283a7cbe03c8b944b79997f1b526984f91d4796a02/streamlit-1.45.1-py3-none-any.whl"
   },
   "tracecat": {
     "sha256": "67b7ad1d6aa6f7f0ffc04a6a37dab75ec6537c2241a556ada2b642789fe3396e",

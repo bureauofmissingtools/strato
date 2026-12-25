@@ -1,0 +1,32 @@
+[
+  {
+    "module": "litellm/caching/s3_cache.py",
+    "entry": "S3Cache.async_set_cache",
+    "paths": [
+      [101, 74, "boto3.client.put_object", ["litellm.caching.s3_cache.S3Cache.set_cache"], "litellm/caching/s3_cache.py"],
+      [101, 87, "boto3.client.put_object", ["litellm.caching.s3_cache.S3Cache.set_cache"], "litellm/caching/s3_cache.py"]
+    ]
+  },
+  {
+    "module": "litellm/caching/s3_cache.py",
+    "entry": "S3Cache.async_get_cache",
+    "paths": [
+      [147, 111, "boto3.client.get_object", ["litellm.caching.s3_cache.S3Cache.get_cache"], "litellm/caching/s3_cache.py"]
+    ]
+  },
+  {
+    "module": "litellm/proxy/utils.py",
+    "entry": "send_email",
+    "paths": [
+      [2530, 2530, "smtplib.SMTP"],
+      [2535, 2535, "smtplib.SMTP.starttls"],
+      [2539, 2539, "smtplib.SMTP.login"],
+      [2545, 2545, "smtplib.SMTP.send_message"]
+    ]
+  },
+  {
+    "module": "litellm/llms/replicate/chat/handler.py",
+    "entry": "async_handle_prediction_response_streaming",
+    "paths": []
+  }
+]

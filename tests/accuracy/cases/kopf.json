@@ -1,0 +1,72 @@
+[
+  {
+    "module": "kopf/_core/reactor/running.py",
+    "entry": "spawn_tasks",
+    "paths": [
+      [187, 157, "os.path.exists", [
+        "kopf._core.intents.registries.get_default_registry",
+        "kopf._core.intents.registries.SmartOperatorRegistry.__init__",
+        "kopf._core.intents.piggybacking.has_service_account"
+      ], "kopf/_core/intents/piggybacking.py", "STRATO004"],
+      [187, 198, "os.path.exists", [
+        "kopf._core.intents.registries.get_default_registry",
+        "kopf._core.intents.registries.SmartOperatorRegistry.__init__",
+        "kopf._core.intents.piggybacking.has_kubeconfig"
+      ], "kopf/_core/intents/piggybacking.py", "STRATO004"],
+      [192, 17, "socket.gethostbyaddr", [
+        "kopf._core.engines.peering.detect_own_id",
+        "kopf._cogs.helpers.hostnames.get_descriptive_hostname"
+      ], "kopf/_cogs/helpers/hostnames.py"]
+    ]
+  },
+  {
+    "module": "kopf/_cogs/clients/auth.py",
+    "entry": "APIContext.close",
+    "paths": [
+      [214, 249, "os.remove", ["kopf._cogs.clients.auth._TempFiles.purge"], "kopf/_cogs/clients/auth.py"]
+    ]
+  },
+  {
+    "module": "kopf/_cogs/aiokits/aioadapters.py",
+    "entry": "wait_flag",
+    "paths": []
+  },
+  {
+    "module": "kopf/_kits/webhooks.py",
+    "entry": "WebhookAutoServer.__call__",
+    "paths": [
+      [158, 289, "pathlib.Path.read_bytes", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [158, 303, "ssl.SSLContext.load_verify_locations", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [158, 315, "ssl.SSLContext.load_cert_chain", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [158, 321, "pathlib.Path.read_bytes", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [158, 328, "tempfile.NamedTemporaryFile", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [158, 328, "tempfile.NamedTemporaryFile", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [158, 333, "ssl.SSLContext.load_cert_chain", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [158, 341, "pathlib.Path.write_bytes", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"]
+    ]
+  }
+]

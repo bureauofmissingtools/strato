@@ -1,0 +1,40 @@
+[
+  {
+    "module": "chainlit/emitter.py",
+    "entry": "ChainlitEmitter.process_message",
+    "paths": [
+      [261, 228, "time.sleep", [
+        "chainlit.message.MessageBase.from_dict",
+        "chainlit.message.Message.__init__"
+      ], "chainlit/message.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "chainlit/slack/app.py",
+    "entry": "download_slack_file",
+    "paths": []
+  },
+  {
+    "module": "chainlit/server.py",
+    "entry": "serve_public_file",
+    "paths": [
+      [230, 230, "pathlib.Path.resolve"],
+      [232, 8, "pathlib.Path.resolve", ["chainlit._utils.is_path_inside"], "chainlit/_utils.py"],
+      [232, 8, "pathlib.Path.resolve", ["chainlit._utils.is_path_inside"], "chainlit/_utils.py"],
+      [235, 235, "pathlib.Path.is_file"]
+    ]
+  },
+  {
+    "module": "chainlit/teams/app.py",
+    "entry": "TeamsEmitter.send_element",
+    "paths": [
+      [67, 67, "builtins.open"],
+      [68, 68, "_io.BufferedReader.read"]
+    ]
+  },
+  {
+    "module": "chainlit/data/storage_clients/s3.py",
+    "entry": "S3StorageClient.upload_file",
+    "paths": []
+  }
+]

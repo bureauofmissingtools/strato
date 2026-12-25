@@ -1,0 +1,17 @@
+[
+  {
+    "module": "mitmproxy/addons/readfile.py",
+    "entry": "ReadFile.load_flows_from_path",
+    "paths": [[63, 63, "builtins.open"]]
+  },
+  {
+    "module": "mitmproxy/addons/script.py",
+    "entry": "Script.watcher",
+    "paths": [[137, 137, "os.stat"]]
+  },
+  {
+    "module": "mitmproxy/proxy/server.py",
+    "entry": "TimeoutWatchdog.watch",
+    "paths": []
+  }
+]

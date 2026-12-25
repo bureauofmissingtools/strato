@@ -1,0 +1,17 @@
+[
+  {
+    "module": "jupyterlab/browser_check.py",
+    "entry": "run_browser",
+    "paths": [
+      [149, 159, "pathlib.Path.resolve", ["jupyterlab.commands.get_app_dir"], "jupyterlab/commands.py"],
+      [149, 175, "os.path.exists", ["jupyterlab.commands.get_app_dir"], "jupyterlab/commands.py"],
+      [149, 176, "os.path.exists", ["jupyterlab.commands.get_app_dir"], "jupyterlab/commands.py"],
+      [149, 182, "pathlib.Path.resolve", ["jupyterlab.commands.get_app_dir"], "jupyterlab/commands.py"],
+      [150, 150, "os.path.exists"],
+      [151, 151, "os.path.exists"],
+      [152, 152, "os.makedirs"],
+      [156, 156, "shutil.copy"]
+    ]
+  },
+  {"module": "jupyterlab/browser_check.py", "entry": "run_async_process", "paths": []}
+]

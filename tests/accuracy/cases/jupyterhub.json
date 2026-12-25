@@ -1,0 +1,23 @@
+[
+  {
+    "module": "jupyterhub/auth.py",
+    "entry": "LocalAuthenticator.add_user",
+    "paths": [
+      [1173, 1233, "subprocess.Popen", ["jupyterhub.auth.LocalAuthenticator.add_system_user"], "jupyterhub/auth.py"],
+      [1173, 1234, "subprocess.Popen.wait", ["jupyterhub.auth.LocalAuthenticator.add_system_user"], "jupyterhub/auth.py"]
+    ]
+  },
+  {
+    "module": "jupyterhub/spawner.py",
+    "entry": "LocalProcessSpawner.move_certs",
+    "paths": [
+      [2022, 2022, "shutil.rmtree"],
+      [2023, 2023, "os.makedirs"],
+      [2026, 2026, "shutil.move"],
+      [2027, 2027, "shutil.move"],
+      [2028, 2028, "shutil.copy"],
+      [2036, 2036, "shutil.chown"]
+    ]
+  },
+  {"module": "jupyterhub/tests/test_utils.py", "entry": "test_tornado_coroutines", "paths": []}
+]

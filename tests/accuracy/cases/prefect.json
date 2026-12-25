@@ -1,0 +1,43 @@
+[
+  {
+    "module": "prefect/blocks/webhook.py",
+    "entry": "Webhook.call",
+    "paths": [
+      [69, 102, "socket.gethostbyname", ["prefect.utilities.urls.validate_restricted_url"], "prefect/utilities/urls.py"]
+    ]
+  },
+  {
+    "module": "prefect/locking/filesystem.py",
+    "entry": "FileSystemLockManager.await_for_lock",
+    "paths": [
+      [241, 63, "builtins.open", [
+        "prefect.locking.filesystem.FileSystemLockManager.is_locked",
+        "prefect.locking.filesystem.FileSystemLockManager._get_lock_info"
+      ], "prefect/locking/filesystem.py"],
+      [241, 64, "_io.BufferedReader.read", [
+        "prefect.locking.filesystem.FileSystemLockManager.is_locked",
+        "prefect.locking.filesystem.FileSystemLockManager._get_lock_info"
+      ], "prefect/locking/filesystem.py"],
+      [241, 214, "pathlib.Path.unlink", ["prefect.locking.filesystem.FileSystemLockManager.is_locked"], "prefect/locking/filesystem.py"]
+    ]
+  },
+  {
+    "module": "prefect/locking/memory.py",
+    "entry": "MemoryLockManager.await_for_lock",
+    "paths": []
+  },
+  {
+    "module": "prefect/runner/storage.py",
+    "entry": "GitRepository.pull_code",
+    "paths": [
+      [273, 273, "pathlib.Path.exists"],
+      [318, 318, "shutil.rmtree"],
+      [344, 344, "shutil.rmtree"]
+    ]
+  },
+  {
+    "module": "prefect/runner/storage.py",
+    "entry": "GitRepository.is_shallow_clone",
+    "paths": []
+  }
+]

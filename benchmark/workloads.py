@@ -56,7 +56,10 @@ class Project:
 
 
 def archive_sources(name: str, fetch: bool) -> dict[str, bytes]:
-    pin = PACKAGES[name]
+    return pinned_sources(PACKAGES[name], fetch)
+
+
+def pinned_sources(pin: dict, fetch: bool) -> dict[str, bytes]:
     url = pin["url"]
     path = HERE / ".wheels" / url.rsplit("/", 1)[1]
     if path.exists():

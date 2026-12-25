@@ -1,0 +1,52 @@
+[
+  {
+    "module": "homeassistant/util/async_.py",
+    "entry": "gather_with_limited_concurrency",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/components/folder_watcher/config_flow.py",
+    "entry": "validate_setup",
+    "paths": [
+      [37, 37, "os.path.isdir"],
+      [39, 39, "os.access"],
+      [41, 656, "pathlib.Path.exists", ["homeassistant.core_config.Config.is_allowed_path"], "homeassistant/core_config.py"],
+      [41, 657, "pathlib.Path.resolve", ["homeassistant.core_config.Config.is_allowed_path"], "homeassistant/core_config.py"],
+      [41, 659, "pathlib.Path.resolve", ["homeassistant.core_config.Config.is_allowed_path"], "homeassistant/core_config.py"]
+    ]
+  },
+  {
+    "module": "homeassistant/components/landisgyr_heat_meter/config_flow.py",
+    "entry": "get_usb_ports",
+    "paths": [
+      [128, 197, "os.path.isdir", ["homeassistant.components.usb.get_serial_by_id"], "homeassistant/components/usb/__init__.py"],
+      [128, 200, "os.scandir", ["homeassistant.components.usb.get_serial_by_id"], "homeassistant/components/usb/__init__.py"],
+      [128, 201, "os.path.realpath", ["homeassistant.components.usb.get_serial_by_id"], "homeassistant/components/usb/__init__.py"]
+    ]
+  },
+  {
+    "module": "homeassistant/components/freebox/router.py",
+    "entry": "get_api",
+    "paths": [[62, 62, "os.path.exists"]]
+  },
+  {
+    "module": "homeassistant/components/stream/recorder.py",
+    "entry": "RecorderOutput.async_record",
+    "paths": [[67, 67, "os.makedirs"]]
+  },
+  {
+    "module": "homeassistant/components/backup/util.py",
+    "entry": "receive_file",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/components/local_calendar/store.py",
+    "entry": "LocalCalendarStore.async_load",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/components/local_calendar/store.py",
+    "entry": "LocalCalendarStore.async_store",
+    "paths": []
+  }
+]

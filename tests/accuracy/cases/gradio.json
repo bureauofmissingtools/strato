@@ -1,0 +1,32 @@
+[
+  {
+    "module": "gradio/components/audio.py",
+    "entry": "Audio.stream_output",
+    "paths": [
+      [371, 371, "httpx.get"],
+      [376, 376, "builtins.open"],
+      [377, 377, "_io.BufferedReader.read"]
+    ]
+  },
+  {
+    "module": "gradio/components/video.py",
+    "entry": "Video.stream_output",
+    "paths": [
+      [595, 451, "subprocess.run", ["gradio.components.video.Video.get_video_duration_ffprobe"], "gradio/components/video.py"],
+      [599, 599, "pathlib.Path.read_bytes"]
+    ]
+  },
+  {
+    "module": "gradio/components/video.py",
+    "entry": "Video.async_convert_mp4_to_ts",
+    "paths": []
+  },
+  {
+    "module": "gradio/route_utils.py",
+    "entry": "GradioMultiPartParser.parse",
+    "paths": [
+      [705, 705, "os.stat"],
+      [720, 720, "pathlib.Path.unlink"]
+    ]
+  }
+]

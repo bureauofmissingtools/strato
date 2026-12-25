@@ -1,0 +1,32 @@
+[
+  {
+    "module": "distributed/core.py",
+    "entry": "Server.upload_file",
+    "paths": [
+      [416, 409, "builtins.open", ["distributed.core.Server.upload_file.func"], "distributed/core.py"],
+      [416, 410, "_io.BufferedWriter.write", ["distributed.core.Server.upload_file.func"], "distributed/core.py"],
+      [416, 411, "_io.BufferedWriter.flush", ["distributed.core.Server.upload_file.func"], "distributed/core.py"],
+      [416, 412, "os.fsync", ["distributed.core.Server.upload_file.func"], "distributed/core.py"],
+      [422, 1129, "os.remove", ["distributed.utils.import_file"], "distributed/utils.py"]
+    ]
+  },
+  {
+    "module": "distributed/shuffle/_disk.py",
+    "entry": "DiskShardsBuffer.close",
+    "paths": [
+      [225, 36, "threading.Condition.wait_for", ["distributed.shuffle._disk.ReadWriteLock.write", "distributed.shuffle._disk.ReadWriteLock.acquire_write"], "distributed/shuffle/_disk.py"],
+      [225, 43, "threading.Condition.wait_for", ["distributed.shuffle._disk.ReadWriteLock.write", "distributed.shuffle._disk.ReadWriteLock.acquire_write"], "distributed/shuffle/_disk.py"],
+      [228, 228, "shutil.rmtree"]
+    ]
+  },
+  {
+    "module": "distributed/diagnostics/plugin.py",
+    "entry": "UploadDirectory.start",
+    "paths": [
+      [962, 1002, "builtins.open", ["distributed.diagnostics.plugin._extract_data"], "distributed/diagnostics/plugin.py"],
+      [962, 1003, "_io.BufferedWriter.write", ["distributed.diagnostics.plugin._extract_data"], "distributed/diagnostics/plugin.py"],
+      [962, 1008, "zipfile.ZipFile.extractall", ["distributed.diagnostics.plugin._extract_data"], "distributed/diagnostics/plugin.py"]
+    ]
+  },
+  {"module": "distributed/deploy/subprocess.py", "entry": "SubprocessWorker._start", "paths": []}
+]

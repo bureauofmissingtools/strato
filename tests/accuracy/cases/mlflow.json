@@ -1,0 +1,45 @@
+[
+  {
+    "module": "mlflow/anthropic/autolog.py",
+    "entry": "async_patched_class_call",
+    "paths": [
+      [31, 253, "os.path.exists", [
+        "mlflow.anthropic.autolog.TracingSession.__init__",
+        "mlflow.tracking.client.MlflowClient.__init__",
+        "mlflow.tracking._model_registry.utils._resolve_registry_uri",
+        "mlflow.tracking._model_registry.utils._get_registry_uri_from_context",
+        "mlflow.tracking._model_registry.utils._get_registry_uri_from_spark_session",
+        "mlflow.utils.databricks_utils.is_in_databricks_serverless_runtime",
+        "mlflow.utils.databricks_utils.get_databricks_runtime_version"
+      ], "mlflow/utils/databricks_utils.py", "STRATO004"],
+      [31, 256, "builtins.open", [
+        "mlflow.anthropic.autolog.TracingSession.__init__",
+        "mlflow.tracking.client.MlflowClient.__init__",
+        "mlflow.tracking._model_registry.utils._resolve_registry_uri",
+        "mlflow.tracking._model_registry.utils._get_registry_uri_from_context",
+        "mlflow.tracking._model_registry.utils._get_registry_uri_from_spark_session",
+        "mlflow.utils.databricks_utils.is_in_databricks_serverless_runtime",
+        "mlflow.utils.databricks_utils.get_databricks_runtime_version"
+      ], "mlflow/utils/databricks_utils.py", "STRATO004"],
+      [31, 257, "_io.TextIOWrapper.read", [
+        "mlflow.anthropic.autolog.TracingSession.__init__",
+        "mlflow.tracking.client.MlflowClient.__init__",
+        "mlflow.tracking._model_registry.utils._resolve_registry_uri",
+        "mlflow.tracking._model_registry.utils._get_registry_uri_from_context",
+        "mlflow.tracking._model_registry.utils._get_registry_uri_from_spark_session",
+        "mlflow.utils.databricks_utils.is_in_databricks_serverless_runtime",
+        "mlflow.utils.databricks_utils.get_databricks_runtime_version"
+      ], "mlflow/utils/databricks_utils.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "mlflow/gateway/providers/utils.py",
+    "entry": "send_request",
+    "paths": []
+  },
+  {
+    "module": "mlflow/gateway/providers/utils.py",
+    "entry": "send_stream_request",
+    "paths": []
+  }
+]

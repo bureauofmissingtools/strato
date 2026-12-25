@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import check
@@ -115,3 +121,98 @@ class AccuracyTests(unittest.TestCase):
             check.validate_report(report, files, 1)
         with self.assertRaisesRegex(ValueError, "warnings"):
             check.validate_report(report | {"warnings": [{"kind": "syntax"}]}, files, 0)
+
+    def test_application_scope_checks_full_chain_and_explicit_code(self):
+        case = {
+            "module": "app.py",
+            "entry": "run",
+            "prefix": ["app.start"],
+            "paths": [
+                [
+                    2,
+                    4,
+                    "time.sleep",
+                    ["app.start", "worker.Job.__init__"],
+                    "worker.py",
+                    "STRATO004",
+                ]
+            ],
+        }
+        (review,) = check.application_reviews([case])
+        hit = {
+            "code": "STRATO004",
+            "chain": [
+                {"file": "app.py", "function": "run"},
+                {"function": "app.start"},
+                {"function": "worker.Job.__init__"},
+                {"function": "time.sleep"},
+            ],
+            "intervention_location": {"file": "app.py", "line": 2},
+            "terminal_location": {"file": "worker.py", "line": 4},
+        }
+        unrelated = hit | {"chain": [hit["chain"][0], hit["chain"][-1]]}
+        check.compare(review, [hit, unrelated])
+        with self.assertRaisesRegex(ValueError, "missing"):
+            check.compare(review, [hit | {"code": "STRATO002"}])
+        for cases in (
+            [],
+            [case, case],
+            [case | {"paths": []}],
+            [case | {"prefix": ["wrong"]}],
+            [case | {"prefxi": []}],
+        ):
+            with self.assertRaises(ValueError):
+                check.application_reviews(cases)
+
+    def test_every_application_has_a_review(self):
+        for path in check.CASES.values():
+            with self.subTest(project=path.stem):
+                self.assertTrue(
+                    check.application_reviews(json.loads(path.read_bytes()))
+                )
+
+    def test_audit_retains_full_report_and_marks_each_scope(self):
+        files = {"app.py": b"async def load(): open('a')\nasync def quiet(): pass\n"}
+        review = Review(
+            "app.py", {("load",): (direct(1, "builtins.open"),), ("quiet",): ()}
+        )
+        report = {
+            "version": "2.0",
+            "exit_code": 0,
+            "warnings": [],
+            "diagnostics": [],
+            "summary": {"paths": 0},
+            "coverage": {
+                "source_files": 1,
+                "analyzed_files": ["app.py"],
+                "stub_files": [],
+                "failed_files": [],
+                "findings": 0,
+                "warning_count": 0,
+                "waived": 0,
+                "baselined": 0,
+            },
+        }
+        result = CompletedProcess([], 0, json.dumps(report).encode(), b"")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            check.subprocess, "run", return_value=result
+        ), redirect_stdout(StringIO()):
+            root = Path(tmp) / "project"
+            root.mkdir()
+            (root / "app.py").write_bytes(files["app.py"])
+            audit = Path(tmp) / "audit"
+            self.assertFalse(
+                check.scan(
+                    Path("strato"), root, files, [review], "demo/original", audit
+                )
+            )
+            dest = audit / "demo/original"
+            self.assertEqual((dest / "source/app.py").read_bytes(), files["app.py"])
+            self.assertEqual(json.loads((dest / "report.json").read_bytes()), report)
+            scores = json.loads((dest / "scores.json").read_bytes())
+            self.assertEqual([r["missing"] for r in scores], [1, 0])
+            self.assertEqual([r["unexpected"] for r in scores], [0, 0])
+            with self.assertRaises(FileExistsError):
+                check.scan(
+                    Path("strato"), root, files, [review], "demo/original", audit
+                )

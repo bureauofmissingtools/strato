@@ -1,0 +1,26 @@
+[
+  {
+    "module": "streamlit/web/server/server.py",
+    "entry": "Server.start",
+    "prefix": ["streamlit.web.server.server.start_listening", "streamlit.web.server.server._get_ssl_options"],
+    "paths": [
+      [300, 162, "pathlib.Path.exists", [
+        "streamlit.web.server.server.start_listening",
+        "streamlit.web.server.server._get_ssl_options"
+      ], "streamlit/web/server/server.py"],
+      [300, 165, "pathlib.Path.exists", [
+        "streamlit.web.server.server.start_listening",
+        "streamlit.web.server.server._get_ssl_options"
+      ], "streamlit/web/server/server.py"],
+      [300, 176, "ssl.SSLContext.load_cert_chain", [
+        "streamlit.web.server.server.start_listening",
+        "streamlit.web.server.server._get_ssl_options"
+      ], "streamlit/web/server/server.py"]
+    ]
+  },
+  {
+    "module": "streamlit/runtime/runtime.py",
+    "entry": "Runtime.start",
+    "paths": []
+  }
+]

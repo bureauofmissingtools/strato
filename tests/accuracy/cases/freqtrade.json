@@ -1,0 +1,43 @@
+[
+  {
+    "module": "freqtrade/rpc/api_server/web_ui.py",
+    "entry": "ui_version",
+    "paths": [
+      [26, 28, "pathlib.Path.is_file", ["freqtrade.commands.deploy_ui.read_ui_version"], "freqtrade/commands/deploy_ui.py"],
+      [26, 31, "pathlib.Path.open", ["freqtrade.commands.deploy_ui.read_ui_version"], "freqtrade/commands/deploy_ui.py"],
+      [26, 32, "_io.TextIOWrapper.read", ["freqtrade.commands.deploy_ui.read_ui_version"], "freqtrade/commands/deploy_ui.py"]
+    ]
+  },
+  {
+    "module": "freqtrade/rpc/api_server/web_ui.py",
+    "entry": "index_html",
+    "paths": [
+      [48, 48, "pathlib.Path.is_file"],
+      [52, 52, "pathlib.Path.is_file"]
+    ]
+  },
+  {
+    "module": "freqtrade/rpc/api_server/web_ui.py",
+    "entry": "favicon",
+    "paths": []
+  },
+  {
+    "module": "freqtrade/rpc/telegram.py",
+    "entry": "Telegram._performance",
+    "paths": [
+      [1511, 1999, "sqlalchemy.orm.scoped_session.execute", ["freqtrade.rpc.rpc.RPC._rpc_performance", "freqtrade.persistence.trade_model.Trade.get_overall_performance"], "freqtrade/persistence/trade_model.py"]
+    ]
+  },
+  {
+    "module": "freqtrade/rpc/telegram.py",
+    "entry": "Telegram._force_exit_inline",
+    "paths": [
+      [1351, 1871, "sqlalchemy.orm.scoped_session.scalars", ["freqtrade.persistence.trade_model.Trade.get_trades"], "freqtrade/persistence/trade_model.py"]
+    ]
+  },
+  {
+    "module": "freqtrade/rpc/telegram.py",
+    "entry": "Telegram._force_exit_action",
+    "paths": []
+  }
+]

@@ -14,7 +14,7 @@ Check the workflow log for affected cases and the results artifact for raw sampl
 
 ## Accuracy on pinned projects
 
-The [accuracy suite](https://github.com/bureauofmissingtools/strato/tree/main/tests/accuracy) scans eight pinned projects without executing them. The Linux wheel job checks specific async call chains, intervention lines, terminal sites and safe controls. For example, Jupyter Server opens a file on the event loop and offloads the write. Moving the write inline in a temporary copy must produce one additional finding in that helper.
+The [accuracy suite](https://github.com/bureauofmissingtools/strato/tree/main/tests/accuracy) scans 28 pinned projects without executing them. The Linux wheel job checks specific async call chains, intervention lines, terminal sites and safe controls. For example, Jupyter Server opens a file on the event loop and offloads the write. Moving the write inline in a temporary copy must produce one additional finding in that helper.
 
 These cases catch regressions in reviewed paths. They cannot establish precision or recall across all findings in a project. The [review notes](https://github.com/bureauofmissingtools/strato/blob/main/tests/accuracy/README.md) describe the selected functions and how to reproduce the checks.
 

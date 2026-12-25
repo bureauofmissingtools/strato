@@ -1,0 +1,34 @@
+[
+  {
+    "module": "_bentoml_impl/server/app.py",
+    "entry": "ContextMiddleware.__call__",
+    "paths": [
+      [66, 54, "pathlib.Path.iterdir", ["bentoml._internal.context.ServiceContext.in_request", "bentoml._internal.utils.filesystem.TempfilePool.release"], "bentoml/_internal/utils/filesystem.py"],
+      [66, 55, "pathlib.Path.is_dir", ["bentoml._internal.context.ServiceContext.in_request", "bentoml._internal.utils.filesystem.TempfilePool.release"], "bentoml/_internal/utils/filesystem.py"],
+      [66, 56, "shutil.rmtree", ["bentoml._internal.context.ServiceContext.in_request", "bentoml._internal.utils.filesystem.TempfilePool.release"], "bentoml/_internal/utils/filesystem.py"],
+      [66, 58, "pathlib.Path.unlink", ["bentoml._internal.context.ServiceContext.in_request", "bentoml._internal.utils.filesystem.TempfilePool.release"], "bentoml/_internal/utils/filesystem.py"]
+    ]
+  },
+  {
+    "module": "_bentoml_impl/client/http.py",
+    "entry": "AsyncHTTPClient._submit",
+    "paths": [
+      [743, 325, "builtins.open", ["_bentoml_impl.client.http.HTTPClient._build_request", "_bentoml_impl.client.http.HTTPClient._get_file"], "_bentoml_impl/client/http.py"]
+    ]
+  },
+  {
+    "module": "_bentoml_impl/client/http.py",
+    "entry": "AsyncHTTPClient.wait_until_server_ready",
+    "paths": []
+  },
+  {
+    "module": "bentoml/_internal/client/grpc.py",
+    "entry": "AsyncGrpcClient.from_url",
+    "paths": [
+      [375, 152, "os.path.exists", ["bentoml._internal.client.grpc.AsyncGrpcClient._create_channel", "bentoml.grpc.utils.load_from_file", "bentoml._internal.utils.filesystem.resolve_user_filepath"], "bentoml/_internal/utils/filesystem.py"],
+      [375, 153, "os.path.realpath", ["bentoml._internal.client.grpc.AsyncGrpcClient._create_channel", "bentoml.grpc.utils.load_from_file", "bentoml._internal.utils.filesystem.resolve_user_filepath"], "bentoml/_internal/utils/filesystem.py"],
+      [375, 52, "builtins.open", ["bentoml._internal.client.grpc.AsyncGrpcClient._create_channel", "bentoml.grpc.utils.load_from_file"], "bentoml/grpc/utils/__init__.py"],
+      [375, 53, "_io.BufferedReader.read", ["bentoml._internal.client.grpc.AsyncGrpcClient._create_channel", "bentoml.grpc.utils.load_from_file"], "bentoml/grpc/utils/__init__.py"]
+    ]
+  }
+]

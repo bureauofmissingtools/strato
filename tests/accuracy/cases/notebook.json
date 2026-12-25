@@ -1,0 +1,4 @@
+[
+  {"module": "notebook/app.py", "entry": "TreeHandler.get", "paths": []},
+  {"module": "notebook/app.py", "entry": "NotebookHandler.get", "paths": []}
+]

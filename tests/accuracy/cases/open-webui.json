@@ -1,0 +1,40 @@
+[
+  {
+    "module": "open_webui/utils/images/comfyui.py",
+    "entry": "comfyui_generate_image",
+    "paths": [
+      [175, 175, "websocket.WebSocket.connect"],
+      [191, 191, "websocket.WebSocket.close"]
+    ]
+  },
+  {
+    "module": "open_webui/routers/audio.py",
+    "entry": "get_voices",
+    "paths": [
+      [1130, 1034, "requests.get", ["open_webui.routers.audio.get_available_voices"], "open_webui/routers/audio.py"],
+      [1130, 1079, "requests.get", ["open_webui.routers.audio.get_available_voices"], "open_webui/routers/audio.py"],
+      [1130, 1105, "requests.get", [
+        "open_webui.routers.audio.get_available_voices",
+        "open_webui.routers.audio.get_elevenlabs_voices"
+      ], "open_webui/routers/audio.py"]
+    ]
+  },
+  {
+    "module": "open_webui/routers/pipelines.py",
+    "entry": "upload_pipeline",
+    "paths": [
+      [218, 218, "os.makedirs"],
+      [224, 224, "builtins.open"],
+      [225, 225, "shutil.copyfileobj"],
+      [230, 230, "builtins.open"],
+      [232, 232, "requests.post"],
+      [263, 263, "os.path.exists"],
+      [264, 264, "os.remove"]
+    ]
+  },
+  {
+    "module": "open_webui/routers/ollama.py",
+    "entry": "send_get_request",
+    "paths": []
+  }
+]

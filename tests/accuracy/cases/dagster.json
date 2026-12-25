@@ -1,0 +1,60 @@
+[
+  {
+    "module": "dagster/_api/list_repositories.py",
+    "entry": "gen_list_repositories_ephemeral_grpc",
+    "paths": [
+      [97, 49, "tempfile.TemporaryDirectory", [
+        "dagster._grpc.client.ephemeral_grpc_api_client",
+        "dagster._core.instance_for_test.instance_for_test"
+      ], "dagster/_core/instance_for_test.py"],
+      [97, 84, "builtins.open", [
+        "dagster._grpc.client.ephemeral_grpc_api_client",
+        "dagster._core.instance_for_test.instance_for_test"
+      ], "dagster/_core/instance_for_test.py"],
+      [97, 50, "os.path.isdir", [
+        "dagster._grpc.client.ephemeral_grpc_api_client",
+        "dagster._core.instance_for_test.instance_for_test",
+        "dagster._core.instance.DagsterInstance.from_config",
+        "dagster._core.instance.ref.InstanceRef.from_dir",
+        "dagster._core.instance.config.dagster_instance_config"
+      ], "dagster/_core/instance/config.py"],
+      [97, 55, "os.path.exists", [
+        "dagster._grpc.client.ephemeral_grpc_api_client",
+        "dagster._core.instance_for_test.instance_for_test",
+        "dagster._core.instance.DagsterInstance.from_config",
+        "dagster._core.instance.ref.InstanceRef.from_dir",
+        "dagster._core.instance.config.dagster_instance_config"
+      ], "dagster/_core/instance/config.py"],
+      [97, 289, "tempfile.NamedTemporaryFile", [
+        "dagster._grpc.client.ephemeral_grpc_api_client",
+        "dagster._grpc.server.GrpcServerProcess.__init__",
+        "dagster._grpc.server.GrpcServerProcess.start_server_process",
+        "dagster._utils.safe_tempfile_path_unmanaged"
+      ], "dagster/_utils/__init__.py", "STRATO004"],
+      [97, 6, "os.path.exists", [
+        "dagster._grpc.client.ephemeral_grpc_api_client",
+        "dagster._grpc.server.GrpcServerProcess.__init__",
+        "dagster._grpc.server.GrpcServerProcess.start_server_process",
+        "dagster._grpc.server.open_server_process",
+        "dagster._utils.path.is_likely_venv_executable"
+      ], "dagster/_utils/path.py", "STRATO004"],
+      [97, 1405, "time.sleep", [
+        "dagster._grpc.client.ephemeral_grpc_api_client",
+        "dagster._grpc.server.GrpcServerProcess.__init__",
+        "dagster._grpc.server.GrpcServerProcess.start_server_process",
+        "dagster._grpc.server.open_server_process",
+        "dagster._grpc.server.wait_for_grpc_server"
+      ], "dagster/_grpc/server.py", "STRATO004"],
+      [97, 1648, "subprocess.Popen.wait", [
+        "dagster._grpc.client.ephemeral_grpc_api_client",
+        "dagster._grpc.server.GrpcServerProcess.__exit__",
+        "dagster._grpc.server.GrpcServerProcess.wait"
+      ], "dagster/_grpc/server.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "dagster/_api/list_repositories.py",
+    "entry": "gen_list_repositories_grpc",
+    "paths": []
+  }
+]

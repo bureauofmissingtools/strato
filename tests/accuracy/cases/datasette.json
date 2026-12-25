@@ -1,0 +1,21 @@
+[
+  {
+    "module": "datasette/app.py",
+    "entry": "Datasette.render_template",
+    "paths": [
+      [1078, 543, "builtins.open", ["datasette.app.Datasette.app_css_hash"], "datasette/app.py"],
+      [1078, 544, "_io.TextIOWrapper.read", ["datasette.app.Datasette.app_css_hash"], "datasette/app.py"]
+    ]
+  },
+  {
+    "module": "datasette/database.py",
+    "entry": "Database.execute_fn",
+    "paths": [
+      [200, 76, "_sqlite3.connect", ["datasette.database.Database.connect"], "datasette/database.py"],
+      [200, 82, "sqlite3.Connection.execute", ["datasette.database.Database.connect"], "datasette/database.py"],
+      [200, 85, "_sqlite3.connect", ["datasette.database.Database.connect"], "datasette/database.py"],
+      [200, 96, "_sqlite3.connect", ["datasette.database.Database.connect"], "datasette/database.py"]
+    ]
+  },
+  {"module": "datasette/app.py", "entry": "DatasetteClient.get", "paths": []}
+]

@@ -1,0 +1,17 @@
+[
+  {
+    "module": "scrapy/signalmanager.py",
+    "entry": "SignalManager.wait_for",
+    "paths": []
+  },
+  {
+    "module": "scrapy/utils/reactor.py",
+    "entry": "CallLaterOnce.wait",
+    "paths": []
+  },
+  {
+    "module": "scrapy/spidermiddlewares/depth.py",
+    "entry": "DepthMiddleware.process_spider_output_async",
+    "paths": []
+  }
+]

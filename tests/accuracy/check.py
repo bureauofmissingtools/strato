@@ -6,6 +6,7 @@ import argparse
 import ast
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,22 +14,55 @@ from collections import Counter
 from pathlib import Path
 from zipfile import BadZipFile
 
-from reviews import FLOWER_WAIT, INLINE, ORIGINAL, Review
+from reviews import FLOWER_WAIT, INLINE, ORIGINAL, Finding, Review
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "benchmark"))
 import workloads
 
+CASES = {p.stem: p for p in (HERE / "cases").glob("*.json")}
+PROJECTS = ORIGINAL.keys() | CASES.keys()
 
-def check_pins() -> dict[str, int]:
+
+def check_pins() -> dict[str, dict]:
     pins = json.loads((HERE / "pins.json").read_bytes())
-    if not pins or pins.keys() != ORIGINAL.keys() or not INLINE.keys() <= pins.keys():
+    if (
+        pins.keys() != PROJECTS
+        or ORIGINAL.keys() & CASES.keys()
+        or not INLINE.keys() <= ORIGINAL.keys()
+    ):
         raise ValueError("review and pin inventories differ")
-    for name, pin in pins.items():
-        if workloads.PACKAGES[name]["sha256"] != pin["sha256"]:
+    for name in ORIGINAL:
+        if workloads.PACKAGES[name]["sha256"] != pins[name]["sha256"]:
             raise ValueError(f"{name} changed, independently review the new sources")
+    return pins
 
-    return {name: pin["sources"] for name, pin in pins.items()}
+
+def application_reviews(cases: list[dict]) -> list[Review]:
+    if not cases:
+        raise ValueError("empty application review")
+    reviews = []
+    seen = set()
+    for case in cases:
+        if case.keys() - {"module", "entry", "prefix", "paths"}:
+            raise ValueError(f"unknown review field: {case.keys()}")
+        module, entry = case["module"], case["entry"]
+        prefix = tuple(case.get("prefix", ()))
+        key = (module, entry, prefix)
+        if key in seen or (prefix and not case["paths"]):
+            raise ValueError(f"duplicate or vacuous scope: {key}")
+        seen.add(key)
+        hits = []
+        for row in case["paths"]:
+            hit = Finding(*row)
+            if hit.helper and not isinstance(hit.helper, list):
+                raise ValueError(f"expected a list of helpers: {key}")
+            helpers = tuple(hit.helper)
+            if helpers[: len(prefix)] != prefix:
+                raise ValueError(f"expected path outside scope: {key}")
+            hits.append(hit._replace(helper=helpers))
+        reviews.append(Review(module, {(entry,): tuple(hits)}, prefix))
+    return reviews
 
 
 def edit(source: bytes, before: str, after: str) -> bytes:
@@ -103,15 +137,14 @@ def validate_report(report: dict, files: dict[str, bytes], status: int) -> None:
         raise ValueError(f"unexpected analysis warnings: {unexpected[:3]}")
 
 
-def compare(review: Review, diagnostics: list[dict]) -> None:
+def differences(review: Review, diagnostics: list[dict]) -> tuple[Counter, Counter]:
     expected = Counter()
     for prefix, findings in review.paths.items():
         for hit in findings:
-            names = (
-                (*prefix, hit.helper, hit.operation)
-                if hit.helper
-                else (*prefix, hit.operation)
-            )
+            helpers = hit.helper
+            if isinstance(helpers, str):
+                helpers = (helpers,) if helpers else ()
+            names = (*prefix, *helpers, hit.operation)
             expected[
                 (
                     names,
@@ -119,29 +152,41 @@ def compare(review: Review, diagnostics: list[dict]) -> None:
                     hit.intervention,
                     hit.terminal_file or review.module,
                     hit.terminal,
-                    "STRATO002" if hit.helper else "STRATO001",
+                    hit.code or ("STRATO002" if helpers else "STRATO001"),
                 )
             ] += 1
     actual = Counter()
+    prefixes = [p + review.helper_prefix for p in review.paths]
     for d in diagnostics:
         chain = d["chain"]
         names = tuple(link["function"] for link in chain)
         if chain[0]["file"] != review.module or not any(
-            names[: len(prefix)] == prefix for prefix in review.paths
+            names[: len(prefix)] == prefix for prefix in prefixes
         ):
             continue
         site, end = d["intervention_location"], d["terminal_location"]
         actual[
             (names, site["file"], site["line"], end["file"], end["line"], d["code"])
         ] += 1
-    if expected != actual:
-        raise ValueError(
-            f"missing {dict(expected - actual)} unexpected {dict(actual - expected)}"
-        )
+    return expected - actual, actual - expected
 
 
-def scan(binary: Path, root: Path, files: dict[str, bytes], review: Review) -> None:
-    validate_sources(review, files)
+def compare(review: Review, diagnostics: list[dict]) -> None:
+    missing, extra = differences(review, diagnostics)
+    if missing or extra:
+        raise ValueError(f"missing {dict(missing)} unexpected {dict(extra)}")
+
+
+def scan(
+    binary: Path,
+    root: Path,
+    files: dict[str, bytes],
+    reviews: list[Review],
+    label: str,
+    audit: Path | None,
+) -> bool:
+    for review in reviews:
+        validate_sources(review, files)
     result = subprocess.run(
         [
             binary,
@@ -169,7 +214,42 @@ def scan(binary: Path, root: Path, files: dict[str, bytes], review: Review) -> N
         raise ValueError(f"exit {result.returncode}: {result.stderr[:500]!r}")
     report = json.loads(result.stdout)
     validate_report(report, files, result.returncode)
-    compare(review, report["diagnostics"])
+    by_module: dict[str, list[dict]] = {}
+    for diagnostic in report["diagnostics"]:
+        module = diagnostic["chain"][0]["file"]
+        by_module.setdefault(module, []).append(diagnostic)
+    if audit is None:
+        for review in reviews:
+            compare(review, by_module.get(review.module, []))
+        print(f"OK {label}", flush=True)
+        return True
+
+    dest = audit / label
+    shutil.copytree(root, dest / "source")
+    (dest / "report.json").write_bytes(result.stdout)
+    scores = []
+    for review in reviews:
+        for prefix, hits in review.paths.items():
+            scope = Review(review.module, {prefix: hits}, review.helper_prefix)
+            missing, extra = differences(scope, by_module.get(scope.module, []))
+            scores.append(
+                {
+                    "module": scope.module,
+                    "prefix": prefix + scope.helper_prefix,
+                    "expected": len(hits),
+                    "missing": missing.total(),
+                    "unexpected": extra.total(),
+                }
+            )
+    (dest / "scores.json").write_text(json.dumps(scores, indent=2) + "\n")
+    missing_count = sum(row["missing"] for row in scores)
+    extra_count = sum(row["unexpected"] for row in scores)
+    passed = not (missing_count or extra_count)
+    print(
+        f"{'OK' if passed else 'FAIL'} {label} missing={missing_count} unexpected={extra_count}",
+        flush=True,
+    )
+    return passed
 
 
 def main() -> None:
@@ -178,32 +258,58 @@ def main() -> None:
     parser.add_argument(
         "--fetch", action="store_true", help="download missing pinned archives"
     )
-    parser.add_argument("--project", choices=sorted(ORIGINAL), action="append")
+    parser.add_argument("--project", choices=sorted(PROJECTS), action="append")
+    parser.add_argument(
+        "--audit-dir",
+        type=Path,
+        help="save sources, full reports and scoped counts in a new directory",
+    )
     args = parser.parse_args()
+    failed = False
     label = "setup"
     try:
         inventory = check_pins()
         binary = args.binary.resolve(strict=True)
-        for name in sorted(set(args.project or ORIGINAL)):
+        if args.audit_dir:
+            args.audit_dir.mkdir(parents=True)
+        for name in sorted(set(args.project or PROJECTS)):
             label = name
-            files = workloads.archive_sources(name, args.fetch)
-            if sum(k.endswith(".py") for k in files) != inventory[name]:
+            pin = inventory[name]
+            archive = pin if name in CASES else workloads.PACKAGES[name]
+            files = workloads.pinned_sources(archive, args.fetch)
+            if sum(k.endswith(".py") for k in files) != pin["sources"]:
                 raise ValueError("reviewed archive inventory changed")
             with tempfile.TemporaryDirectory(prefix="strato-accuracy-") as tmp:
                 root = Path(tmp)
                 (root / "pyproject.toml").write_text("[tool.strato]\n")
+                # Give ty an empty environment instead of discovering host packages.
+                env = root / ".venv"
+                (env / "lib/python3.12/site-packages").mkdir(parents=True)
+                (env / "pyvenv.cfg").write_text(
+                    "home = /mock-python/bin\nversion = 3.12.0\ninclude-system-site-packages = false\n"
+                )
                 for key, data in files.items():
                     dest = root / key
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(data)
+                if name in CASES:
+                    reviews = application_reviews(json.loads(CASES[name].read_bytes()))
+                    label = f"{name}/original"
+                    if not scan(binary, root, files, reviews, label, args.audit_dir):
+                        failed = True
+                    continue
                 for variant, source, review in variants(
                     name, files[ORIGINAL[name].module]
                 ):
                     label = f"{name}/{variant}"
                     files[review.module] = source
                     (root / review.module).write_bytes(source)
-                    scan(binary, root, files, review)
-                    print(f"OK {label}", flush=True)
+                    if not scan(binary, root, files, [review], label, args.audit_dir):
+                        failed = True
+        if failed:
+            parser.exit(
+                1, "reviewed paths differ, see scores.json in each audit directory\n"
+            )
     except (
         OSError,
         ValueError,

@@ -10,8 +10,9 @@ class Finding(NamedTuple):
     intervention: int
     terminal: int
     operation: str
-    helper: str = ""
+    helper: str | tuple[str, ...] = ""
     terminal_file: str = ""  # Empty means the entry's module.
+    code: str = ""
 
 
 def direct(line: int, operation: str) -> Finding:
@@ -24,6 +25,7 @@ class Review:
     # Each key is an async entry or an exact async prefix for a scoped callee.
     # An empty tuple requires no inline blockers for that entry.
     paths: dict[tuple[str, ...], tuple[Finding, ...]]
+    helper_prefix: tuple[str, ...] = ()
 
 
 TELEGRAM = "telegram/_files/file.py"

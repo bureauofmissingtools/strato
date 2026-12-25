@@ -1,0 +1,26 @@
+[
+  {
+    "module": "airflow/api_fastapi/auth/tokens.py",
+    "entry": "JWKS.fetch_jwks",
+    "paths": [
+      [135, 165, "builtins.open", ["airflow.api_fastapi.auth.tokens.JWKS._fetch_local_jwks"], "airflow/api_fastapi/auth/tokens.py"]
+    ]
+  },
+  {
+    "module": "airflow/api_fastapi/auth/tokens.py",
+    "entry": "JWTValidator.avalidated_claims",
+    "paths": [
+      [135, 165, "builtins.open", [
+        "JWTValidator._get_validation_key",
+        "JWKS.get_key",
+        "JWKS.fetch_jwks",
+        "airflow.api_fastapi.auth.tokens.JWKS._fetch_local_jwks"
+      ], "airflow/api_fastapi/auth/tokens.py"]
+    ]
+  },
+  {
+    "module": "airflow/jobs/triggerer_job_runner.py",
+    "entry": "TriggerRunner.block_watchdog",
+    "paths": []
+  }
+]

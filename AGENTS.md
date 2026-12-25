@@ -36,6 +36,9 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 ## Linear roadmap
 - Track planned, active and completed work under the [Strato initiative](https://linear.app/missing-tools/initiative/strato-31dbe28410f4) in the `missing-tools` Linear workspace (team `BUE`). Create missing projects and issues there.
 
+## Accuracy experiments
+- For each proposed real-world project, pin update or synthetic accuracy case, audit the full report against source once. Check reachability, false positives, missed work and actionability. Track the experiment and fixes together in Linear. Keep only reproducible checks in [tests/accuracy](tests/accuracy/README.md). Never import or execute the pinned projects.
+
 ## Acceptance Fixtures
 - Production-style fixture cases live in `tests/fixtures/a01_*` through `a62_*` (A27 and A28 are covered by A38 and A39). Fixtures can include multiple modules, stubs, configuration and `expected.json`.
 - Some fixtures include local `pyproject.toml` with `[tool.strato.executor-wrappers]`; keep fixture config paths relative to the fixture root.
