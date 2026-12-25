@@ -1,0 +1,452 @@
+--- a/crates/strato_cache/src/lib.rs
++++ b/crates/strato_cache/src/lib.rs
+@@ -3,6 +3,39 @@
+ pub mod invalidation;
+ pub mod manifest;
+ pub mod storage;
++
++/// Counters for a disposable, one-scan profiling process.
++pub mod audit {
++    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++
++    /// Total nanoseconds and invocation count for a single operation.
++    pub struct Timer(AtomicU64, AtomicU64);
++    impl Timer {
++        /// Accumulate elapsed time across workers.
++        pub fn measure<T>(&self, operation: impl FnOnce() -> T) -> T {
++            let start = std::time::Instant::now();
++            let result = operation();
++            self.0.fetch_add(start.elapsed().as_nanos() as u64, Relaxed);
++            self.1.fetch_add(1, Relaxed);
++            result
++        }
++    }
++
++    macro_rules! counters {
++        ($($name:ident),*) => {
++            $(
++                #[doc = concat!("Probe for ", stringify!($name), ".")]
++                pub static $name: Timer = Timer(AtomicU64::new(0), AtomicU64::new(0));)*
++            /// Emit counts and worker totals after joining all workers.
++            pub fn dump() {
++                $(eprintln!("C {} {} {}", stringify!($name), $name.0.load(Relaxed), $name.1.load(Relaxed));)*
++            }
++        }
++    }
++    counters!(
++        SOURCE, HASH, AVAILABLE, READ, DIGEST, DECODE, ENCODE, WRITE, HIT, LOOKUP, EXTRACT, ERRORS
++    );
++}
+
+ pub use invalidation::CacheInvalidation;
+ pub use manifest::{
+--- a/crates/strato_cache/src/storage.rs
++++ b/crates/strato_cache/src/storage.rs
+@@ -32,7 +32,7 @@
+
+     /// Atomically publish one artifact.
+     pub fn write(&self, key: &StorageKey, artifact: &CacheArtifact) -> Result<(), StorageError> {
+-        self.publish(&self.path_for(key), artifact)
++        crate::audit::WRITE.measure(|| self.publish(&self.path_for(key), artifact))
+     }
+
+     /// Treat missing, damaged, or outdated artifacts as cache misses.
+@@ -108,7 +108,7 @@
+         if !self.prepare_namespace()? {
+             return Ok(());
+         }
+-        let bytes = serde_json::to_vec(value)?;
++        let bytes = crate::audit::ENCODE.measure(|| serde_json::to_vec(value))?;
+         let mut temp = tempfile::NamedTempFile::new_in(&self.root)?;
+         temp.write_all(HEADER)?;
+         temp.write_all(sha256_hex(&bytes).as_bytes())?;
+@@ -118,7 +118,7 @@
+     }
+
+     fn load<T: DeserializeOwned>(&self, path: &Utf8Path) -> Result<Option<T>, StorageError> {
+-        if !self.available()? {
++        if !crate::audit::AVAILABLE.measure(|| self.available())? {
+             return Ok(None);
+         }
+         match fs::symlink_metadata(path) {
+@@ -127,7 +127,7 @@
+             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+             Err(e) => return Err(e.into()),
+         }
+-        let bytes = match fs::read(path) {
++        let bytes = match crate::audit::READ.measure(|| fs::read(path)) {
+             Ok(bytes) => bytes,
+             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+             Err(e) => return Err(e.into()),
+@@ -138,10 +138,16 @@
+         else {
+             return Ok(None);
+         };
+-        if digest != sha256_hex(payload).as_bytes() {
++        if digest
++            != crate::audit::DIGEST
++                .measure(|| sha256_hex(payload))
++                .as_bytes()
++        {
+             return Ok(None);
+         }
+-        Ok(serde_json::from_slice(payload).ok())
++        Ok(crate::audit::DECODE
++            .measure(|| serde_json::from_slice(payload))
++            .ok())
+     }
+
+     fn path_for(&self, key: &StorageKey) -> Utf8PathBuf {
+--- a/crates/strato_core/src/dependencies.rs
++++ b/crates/strato_core/src/dependencies.rs
+@@ -189,6 +189,7 @@
+     mut enrollment: Enrollment,
+     warnings: &mut Vec<AnalysisWarning>,
+ ) -> Dependencies {
++    let timer = std::time::Instant::now();
+     let mut deps = Dependencies::default();
+     if roots.is_empty() {
+         return deps;
+@@ -277,6 +278,7 @@
+         });
+         parsed.syntax_by_path.insert(path, syntax);
+     }
++    eprintln!("P walk {}", timer.elapsed().as_nanos());
+     if !deps.files.is_empty() {
+         finalize(
+             &deps,
+--- a/crates/strato_core/src/discovery.rs
++++ b/crates/strato_core/src/discovery.rs
+@@ -88,11 +88,13 @@
+         .files
+         .into_iter()
+         .map(|(path, (kind, is_first_party))| {
+-            let source = fs::read_to_string(&path)
++            let source = strato_cache::audit::SOURCE
++                .measure(|| fs::read_to_string(&path))
+                 .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+             Ok(FileEntry {
+                 path,
+-                content_hash: strato_cache::sha256_hex(source.as_bytes()),
++                content_hash: strato_cache::audit::HASH
++                    .measure(|| strato_cache::sha256_hex(source.as_bytes())),
+                 source: source.into(),
+                 kind,
+                 is_first_party,
+--- a/crates/strato_core/src/lib.rs
++++ b/crates/strato_core/src/lib.rs
+@@ -225,6 +225,7 @@
+     gate_findings: bool,
+     paths: &[impl AsRef<std::path::Path>],
+ ) -> Result<AnalysisOutput, AnalysisError> {
++    let clock = std::time::Instant::now();
+     let input = run.input;
+     let config = run.config;
+     let limited = run.limited;
+@@ -253,6 +254,7 @@
+         filter.save(path)?;
+     }
+
++    eprintln!("P report {}", clock.elapsed().as_nanos());
+     let full_root = !limited
+         && paths.iter().any(|p| {
+             p.as_ref()
+@@ -296,13 +298,16 @@
+     paths: &[impl AsRef<std::path::Path>],
+     options: &AnalysisOptions,
+ ) -> Result<ProjectGraph, AnalysisError> {
++    let clock = std::time::Instant::now();
+     let mut manifest = discovery::discover_paths(paths, options)?;
+     apply_overrides(&mut manifest.config, options)?;
++    eprintln!("P discovery {}", clock.elapsed().as_nanos());
+     let mut parsed = if manifest.config.cache_enabled {
+         parser::parse_project_with_cache(&manifest)?
+     } else {
+         parser::parse_project(&manifest)?
+     };
++    let clock = std::time::Instant::now();
+     let mut warnings = std::mem::take(&mut manifest.warnings);
+     let site_packages = parsed.facade.site_packages();
+     let libraries = overrides::select(
+@@ -313,13 +318,16 @@
+         &site_packages,
+     )?;
+     let roots = site_packages.as_deref().unwrap_or_default();
++    eprintln!("P overrides {}", clock.elapsed().as_nanos());
+     let (initial, enrollment) = parsed.facade.begin_enrollment(roots);
+     let mut semantics = semantics::normalize(&parsed, initial);
++    eprintln!("P semantics {}", clock.elapsed().as_nanos());
+     let filter = if options.comparison {
+         policy::Filter::default()
+     } else {
+         policy::Filter::new(&manifest, &parsed, options, &mut warnings)?
+     };
++    eprintln!("P policy {}", clock.elapsed().as_nanos());
+     let dependencies = dependencies::load(
+         &mut parsed,
+         &mut manifest,
+@@ -331,11 +339,17 @@
+     // Graph construction uses owned facts. Reclaim the frozen ty database
+     // concurrently and join before returning, even on an analysis error.
+     // If spawning fails the builder drops the closure (and facade) locally.
++    eprintln!("P dependencies {}", clock.elapsed().as_nanos());
++    eprintln!("N deps {}", dependencies.files.len());
+     let facade = parsed.facade;
+     if std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
+         let _ = std::thread::Builder::new()
+             .stack_size(16 * 1024 * 1024)
+-            .spawn_scoped(scope, move || drop(facade));
++            .spawn_scoped(scope, move || {
++                let t = std::time::Instant::now();
++                drop(facade);
++                eprintln!("P drop {}", t.elapsed().as_nanos());
++            });
+     } else {
+         drop(facade);
+     }
+@@ -357,6 +371,7 @@
+     manifest.files.extend(dependencies.files);
+     coverage.library_overrides = libraries;
+     coverage.site_packages = site_packages.ok();
++    eprintln!("P coverage {}", clock.elapsed().as_nanos());
+     let mut graph = graph_builder::build_call_graph(
+         &parsed.syntax_by_path,
+         &semantics,
+@@ -380,6 +395,7 @@
+             &manifest.config.property_dispatch,
+         )?;
+     }
++    eprintln!("P graph {}", clock.elapsed().as_nanos());
+     Ok(ProjectGraph {
+         filter,
+         manifest,
+@@ -404,12 +420,14 @@
+             coverage,
+             filter,
+         } = prepare_project(scope, paths, options)?;
++        let clock = std::time::Instant::now();
+         let propagation = propagator::propagate_for_project(
+             &mut graph,
+             &syntax_by_path,
+             &manifest.config.root,
+             options.public_api,
+         );
++        eprintln!("P propagation {}", clock.elapsed().as_nanos());
+         let limited = manifest.files.iter().any(|f| {
+             f.is_first_party
+                 && f.kind == types::FileKind::Source
+--- a/crates/strato_core/src/parser.rs
++++ b/crates/strato_core/src/parser.rs
+@@ -59,6 +59,29 @@
+     manifest: &FileManifest,
+     storage: Option<&CacheStorage>,
+ ) -> Result<ParsedProject, ParseError> {
++    // A deliberately optimistic control. Prepay validated records outside the
++    // parse timer. This mode requires the exact warm inventory and hashes.
++    let ready = if std::env::var_os("STRATO_AUDIT_PRELOAD").is_some() {
++        let store = storage.expect("requires enabled cache");
++        let cache = SyntaxCache::open(store, manifest)?;
++        assert_eq!(cache.previous.as_ref(), Some(&cache.next));
++        let mut rows = Vec::new();
++        for file in &manifest.files {
++            let key = StorageKey::new(CacheArtifactKind::Syntax, file.path.to_string());
++            let Some(CacheArtifact::Syntax(record)) = store.read(&key)? else {
++                panic!("not warm");
++            };
++            assert_eq!(record.content_hash, file.content_hash);
++            assert_eq!(record.syntax.path, file.path);
++            assert_eq!(record.syntax.kind, file.kind);
++            rows.push(std::sync::Mutex::new(Some(record.syntax)));
++        }
++        Some(rows)
++    } else {
++        None
++    };
++    let storage = storage.filter(|_| ready.is_none());
++    let clock = std::time::Instant::now();
+     let project = StratoProject::from_snapshot(
+         manifest.config.root.as_std_path(),
+         manifest
+@@ -72,9 +95,11 @@
+     )?;
+     let mut facade = StratoTyFacade::new(project);
+     crate::overrides::configure_base_context_managers(&mut facade);
++    eprintln!("P snapshot {}", clock.elapsed().as_nanos());
+     let cache = storage
+         .map(|store| SyntaxCache::open(store, manifest))
+         .transpose()?;
++    eprintln!("P opened {}", clock.elapsed().as_nanos());
+     let mut syntax_by_path = BTreeMap::new();
+     let mut warnings = Vec::new();
+
+@@ -82,12 +107,21 @@
+     // Strato declarations and call-site syntax, never diagnostics or ty state.
+     for result in facade.map_files(|facade, file| {
+         let path = utf8_path(file.path());
+-        let syntax = if let Some(cache) = &cache {
++        let syntax = if let Some(rows) = &ready {
++            let syntax = rows[file.id().index()].lock().unwrap().take().unwrap();
++            assert_eq!(syntax.path, path);
++            Ok(syntax)
++        } else if let Some(cache) = &cache {
+             cache.get_or_extract(facade, file, &path)?
+         } else {
+-            facade.syntax_in_file(file.id()).map(convert_file_syntax)
++            strato_cache::audit::EXTRACT
++                .measure(|| facade.syntax_in_file(file.id()).map(convert_file_syntax))
+         };
+-        Ok::<_, ParseError>((path, syntax, facade.syntax_errors_in_file(file.id())))
++        Ok::<_, ParseError>((
++            path,
++            syntax,
++            strato_cache::audit::ERRORS.measure(|| facade.syntax_errors_in_file(file.id())),
++        ))
+     }) {
+         let (path, syntax, errors) = result?;
+         match errors {
+@@ -116,12 +150,16 @@
+             }),
+         }
+     }
++    eprintln!("P mapped {}", clock.elapsed().as_nanos());
+     if let Some(cache) = cache
+         && cache.previous.as_ref() != Some(&cache.next)
+     {
+         cache.storage.write_manifest(&cache.next)?;
+     }
+
++    eprintln!("P parse {}", clock.elapsed().as_nanos());
++    strato_cache::audit::dump();
++    strato_ty_adapter::facade::dump_module_times();
+     Ok(ParsedProject {
+         facade,
+         syntax_by_path,
+@@ -174,16 +212,20 @@
+             return Ok(facade.syntax_in_file(file.id()).map(convert_file_syntax));
+         };
+         if self.previous.as_ref().and_then(|m| m.entries.get(&key)) == Some(hash)
+-            && let Some(CacheArtifact::Syntax(cached)) = self.storage.read(&key)?
++            && let Some(CacheArtifact::Syntax(cached)) =
++                strato_cache::audit::LOOKUP.measure(|| self.storage.read(&key))?
+             && cached.content_hash == *hash
+             && cached.syntax.path == path
+             && (cached.syntax.kind == FileKind::Stub) == file.is_stub()
+         {
++            strato_cache::audit::HIT.measure(|| ());
+             return Ok(Ok(cached.syntax));
+         }
+
+-        let syntax = match facade.syntax_in_file(file.id()) {
+-            Ok(data) => convert_file_syntax(data),
++        let syntax = match strato_cache::audit::EXTRACT
++            .measure(|| facade.syntax_in_file(file.id()).map(convert_file_syntax))
++        {
++            Ok(data) => data,
+             Err(error) => return Ok(Err(error)),
+         };
+         let artifact = CacheArtifact::Syntax(CachedFileResult {
+--- a/crates/strato_ty_adapter/src/facade/enrollment.rs
++++ b/crates/strato_ty_adapter/src/facade/enrollment.rs
+@@ -58,12 +58,14 @@
+         if roots.is_empty() {
+             return (self.project_semantics(), enrollment);
+         }
++        let timer = std::time::Instant::now();
+         let mut raw = self.map_files(|facade, file| {
+             let (result, external) = facade
+                 .project
+                 .track_external(|| facade.semantic_facts_in_file(file.id()));
+             (file.clone(), result, external)
+         });
++        eprintln!("P initial_collect {}", timer.elapsed().as_nanos());
+         let has_candidates = raw.iter().any(|(_, result, _)| {
+             result.as_ref().is_ok_and(|facts| {
+                 facts.calls.iter().any(|call| {
+@@ -104,18 +106,27 @@
+ impl Enrollment {
+     /// Call only after the resolver root, source type and budgets are checked.
+     pub fn include(&mut self, path: &Utf8Path) -> FacadeResult<Dependency<'_>> {
++        let timer = std::time::Instant::now();
+         let (id, source) = self.facade.include_dependency(path)?;
+         let syntax = self.facade.syntax_in_file(id)?;
+         let errors = self.facade.syntax_errors_in_file(id)?;
++        let setup = timer.elapsed();
+         let (references, consulted) = if source.len() >= 8192 && errors.is_empty() {
+             super::recover(|| self.facade.dependency_references(id)).unwrap_or_default()
+         } else {
+             Default::default()
+         };
++        let refs = timer.elapsed();
+         let (result, mut external) = self
+             .facade
+             .project
+             .track_external(|| self.facade.collect_semantics(id, &references));
++        eprintln!(
++            "D {} {} {}",
++            setup.as_nanos(),
++            (refs - setup).as_nanos(),
++            (timer.elapsed() - refs).as_nanos()
++        );
+         external.extend(consulted);
+         let facts = result?;
+         let row = self
+@@ -133,17 +144,21 @@
+     /// Re-query only affected files and previous failures. Always recompute
+     /// receiver dispatch over the entire final set, including reused files.
+     pub fn finish(mut self) -> ProjectSemantics {
++        let timer = std::time::Instant::now();
+         self.collected.retain(|_, row| {
+             !row.external
+                 .iter()
+                 .any(|f| self.facade.project.contains_raw_file(*f))
+         });
++        eprintln!("N retained {}", self.collected.len());
++        eprintln!("N enrolled {}", self.facade.files().len());
+         let retained = &self.collected;
+         let files = self.facade.map_files(|facade, file| {
+             let result = (!retained.contains_key(&file.id().index()))
+                 .then(|| facade.semantic_facts_in_file(file.id()));
+             (file.clone(), result)
+         });
++        eprintln!("P requery {}", timer.elapsed().as_nanos());
+         let results = files
+             .into_iter()
+             .map(|(file, result)| {
+--- a/crates/strato_ty_adapter/src/facade.rs
++++ b/crates/strato_ty_adapter/src/facade.rs
+@@ -73,6 +73,15 @@
+
+ /// Compatibility alias for the original adapter name.
+ pub type TyFacade = StratoTyFacade;
++
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++static EXTRACT_MODULE: AtomicU64 = AtomicU64::new(0);
++static ERROR_MODULE: AtomicU64 = AtomicU64::new(0);
++/// Read before dependency work.
++pub fn dump_module_times() {
++    eprintln!("P module_extract {}", EXTRACT_MODULE.load(Relaxed));
++    eprintln!("P module_errors {}", ERROR_MODULE.load(Relaxed));
++}
+
+ impl StratoTyFacade {
+     /// Creates a facade around a ty-backed Strato project handle.
+@@ -175,7 +184,9 @@
+             return Err(FacadeError::UnknownFile(file));
+         };
+         recover(|| {
++            let clock = std::time::Instant::now();
+             let parsed = self.load_module(project_file.raw);
++            EXTRACT_MODULE.fetch_add(clock.elapsed().as_nanos() as u64, Relaxed);
+             let source = source_text(self.project.db(), project_file.raw);
+             let file_info = self.project.file_info(file).expect("file id was checked");
+             let mut collector = SyntaxCollector::new(source.as_str(), file_info.is_stub());
+@@ -205,7 +216,9 @@
+             return Err(FacadeError::UnknownFile(file));
+         };
+         recover(|| {
++            let clock = std::time::Instant::now();
+             let parsed = self.load_module(project_file.raw);
++            ERROR_MODULE.fetch_add(clock.elapsed().as_nanos() as u64, Relaxed);
+             parsed
+                 .errors()
+                 .iter()

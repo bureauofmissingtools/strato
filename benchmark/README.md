@@ -8,6 +8,8 @@ imports or runs the Python projects it scans.
 See the [full before-and-after results](performance-2026-12-24.md) for
 all 30 projects. The [initial mixed-project profile](profile-stack-500.md)
 breaks down phase timings, cache hit counts and scheduling experiments.
+The [0.5.0 cache audit](cache-audit/README.md) compares paired CLI runs,
+traces cache I/O and measures how much time predecoded syntax could save.
 
 ## Run and compare
 
