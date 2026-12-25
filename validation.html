@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-28b35f86.js";
+            window.path_to_searchindex_js = "searchindex-141e18a4.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -185,6 +185,9 @@
 <p>Each workload has its own baseline for each phase. The runner measures fresh, unchanged and single-file edits, plus original and edited scans with <code>--no-cache</code>. It checks <a href="./analysis-pipeline.html#in-memory-sessions">default sessions</a> and the explicit syntax cache separately.</p>
 <p>A median increase must exceed <strong>both 15% and 10 ms</strong>. For example, a change from 100 to 116 ms triggers a repeat. A change from 20 to 29 ms does not. CI fails if the same workload and phase exceed both limits again with the build order reversed. Faster cases cannot offset a slowdown.</p>
 <p>Check the workflow log for affected cases and the results artifact for raw samples. If the two builds produce different reports, the runner warns and withholds timing comparisons for that case. Review coverage and diagnostics before drawing conclusions about speed.</p>
+<h2 id="accuracy-on-pinned-projects"><a class="header" href="#accuracy-on-pinned-projects">Accuracy on pinned projects</a></h2>
+<p>The <a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/accuracy">accuracy suite</a> scans eight pinned projects without executing them. The Linux wheel job checks specific async call chains, intervention lines, terminal sites and safe controls. For example, Jupyter Server opens a file on the event loop and offloads the write. Moving the write inline in a temporary copy must produce one additional finding in that helper.</p>
+<p>These cases catch regressions in reviewed paths. They cannot establish precision or recall across all findings in a project. The <a href="https://github.com/bureauofmissingtools/strato/blob/main/tests/accuracy/README.md">review notes</a> describe the selected functions and how to reproduce the checks.</p>
 <h2 id="reviewed-asyncio-examples"><a class="header" href="#reviewed-asyncio-examples">Reviewed asyncio examples</a></h2>
 <p>The runtime probes replace <code>time.sleep</code> with a recorder in 31 small Python examples. Two compare a file-backed getter and method with in-memory overrides on the same <a href="./call-graph-type-resolution.html#instance-fields-and-overrides">instance field</a>. Two pass a concrete receiver through async helpers and check that only the subclass satisfying an <code>isinstance</code> guard reaches the sleep. The first 21 examples also cover guards, generators, context managers, constructors, callbacks and direct and transitive calls.</p>
 <p>Ten cases based on <a href="./appendix-b-acceptance-test-cases.html#fixture-index">A59 through A62</a> record the thread, Python call stack and line that reached <code>time.sleep</code>. The probes compare the full chain and terminal line with <code>check --all-paths</code>.</p>
