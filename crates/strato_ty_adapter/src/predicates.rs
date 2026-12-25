@@ -10,9 +10,9 @@ const EXACT: &str = " type is ";
 const OPAQUE: &str = " opaque";
 const ANY: &str = " any ";
 
-// A disjunction is local to this branch. The separator cannot appear in
-// identifiers or the escaped representation of a scalar literal.
-pub(crate) fn any(terms: &[(String, bool)]) -> (String, bool) {
+/// A branch is feasible if any of these alternative predicates holds.
+#[must_use]
+pub fn any(terms: &[(String, bool)]) -> (String, bool) {
     let terms = terms
         .iter()
         .map(|(key, positive)| format!("{}{key}", if *positive { '+' } else { '-' }))

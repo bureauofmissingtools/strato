@@ -308,3 +308,62 @@ async def run(ip: str, sel: selectors.BaseSelector):
         .collect();
     assert_eq!(lines, [6, 7, 8, 11]);
 }
+
+#[test]
+fn smtp_distinguishes_local_setup_from_resolution_delivery_and_offload() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"import asyncio
+from smtplib import SMTP as Client, SMTP_SSL
+def deliver():
+    s = Client()
+    s.connect('mail.example')
+    s.sendmail('from', ['to'], b'body')
+    s.quit()
+async def proxy():
+    deliver()
+async def connect():
+    SMTP_SSL('mail.example', local_hostname='local')
+    Client('', 25, None)
+    Client(local_hostname=None)
+async def safe():
+    Client(local_hostname='local')
+    Client('', 25, 'local')
+    SMTP_SSL(host='', local_hostname='local')
+    await asyncio.to_thread(deliver)
+    class Mock:
+        def sendmail(self): pass
+    Mock().sendmail()
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let lines: Vec<_> = result
+        .report
+        .diagnostics
+        .iter()
+        .map(|hit| hit.terminal_location.line)
+        .collect();
+    assert_eq!(lines, [4, 5, 6, 7, 11, 12, 13]);
+}
+
+#[test]
+fn smtp_constructor_checks_both_forwarded_arguments_at_each_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"import smtplib
+def make(host, local):
+    return smtplib.SMTP(host, local_hostname=local)
+async def local(): make('', 'localhost')
+async def remote(): make('relay', 'localhost')
+async def dns(): make('', None)
+async def options(**kw): smtplib.SMTP(**kw)
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let lines: Vec<_> = result
+        .report
+        .diagnostics
+        .iter()
+        .map(|hit| hit.intervention_location.line)
+        .collect();
+    // Shared terminals sort by entry name (dns, remote), then the direct call.
+    assert_eq!(lines, [6, 5, 7]);
+}

@@ -199,6 +199,24 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
         BlockingCategory::NetworkIo,
     ),
     (
+        "smtplib",
+        "LMTP SMTP SMTP_SSL",
+        "Offload the SMTP session with asyncio.to_thread()",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "smtplib.LMTP",
+        "connect",
+        "Offload the SMTP session with asyncio.to_thread()",
+        BlockingCategory::NetworkIo,
+    ),
+    (
+        "smtplib.SMTP",
+        "connect quit send_message sendmail",
+        "Offload the SMTP session with asyncio.to_thread()",
+        BlockingCategory::NetworkIo,
+    ),
+    (
         "socket",
         "create_connection",
         "Use asyncio.open_connection()",
@@ -392,6 +410,59 @@ pub(crate) fn uses_only_in_memory_ca_data(
         && !supplied(1, "capath")
 }
 
+// SMTP connects when host is truthy. Even without a connection it resolves
+// the local FQDN unless the caller provides a non-None local_hostname.
+fn smtp_setup_is_local(
+    call: &crate::types::SemanticCall,
+    conditions: &mut crate::rules::Conditions,
+) -> bool {
+    use crate::types::CallableParam::{Keyword, Position};
+    use strato_ty_adapter::predicates::{contradicts, entails};
+    let spread = call.bindings.iter().any(|(key, _)| key == " spread");
+    let mut possible = Vec::new();
+    for (index, name, suffix, default_blocks) in [
+        (0, "host", "", false),
+        (2, "local_hostname", " is None", true),
+    ] {
+        let key = if call.arguments.iter().any(|(p, _)| p == &Position(index)) {
+            format!("#{index}")
+        } else if call
+            .arguments
+            .iter()
+            .any(|(p, _)| matches!(p, Keyword(k) if k == name))
+        {
+            name.to_owned()
+        } else if spread {
+            possible.push((" opaque".to_owned(), true));
+            continue;
+        } else if default_blocks {
+            return false;
+        } else {
+            continue;
+        };
+        let test = [(format!("{key}{suffix}"), true)];
+        if entails(&call.bindings, &test) {
+            return false;
+        }
+        if !contradicts(&call.bindings, &test) {
+            let guard = call
+                .forwarded
+                .iter()
+                .find(|(param, _)| *param == key)
+                .map_or_else(
+                    || " opaque".to_owned(),
+                    |(_, source)| format!("{source}{suffix}"),
+                );
+            possible.push((guard, true));
+        }
+    }
+    if possible.is_empty() {
+        return true;
+    }
+    conditions.push(strato_ty_adapter::predicates::any(&possible));
+    false
+}
+
 /// Narrow polling operations using argument selectors extracted from the AST.
 /// Override rules and stub contracts take precedence over this built-in policy.
 pub(crate) fn is_nonblocking(
@@ -402,6 +473,14 @@ pub(crate) fn is_nonblocking(
     use crate::types::CallableParam::{Keyword, Position};
     if call.nonblocking_socket || uses_only_in_memory_ca_data(names, &call.arguments) {
         return true;
+    }
+    if names.iter().any(|n| {
+        matches!(
+            n.as_str(),
+            "smtplib.SMTP" | "smtplib.SMTP_SSL" | "smtplib.LMTP"
+        )
+    }) {
+        return smtp_setup_is_local(call, conditions);
     }
     let offset = u64::from(call.bindings.iter().any(|(key, _)| key == " unbound"));
     let mut zero = |position: u64, name: &str| {

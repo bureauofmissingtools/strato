@@ -1,8 +1,10 @@
 # Blocking functions
 
-The 334 general entries come from [the standard library rules](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Run `strato check --explain-coverage` for reviewed versions. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
+The 342 general entries come from [the standard library rules](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Run `strato check --explain-coverage` for reviewed versions. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
 
 The rules identify APIs that can block. Strato exempts recognized polling forms such as `q.get(block=False)`, `event.wait(0)`, `lock.acquire(blocking=False)` and `future.result(timeout=0)`. A literal zero in an unrelated parameter, such as the item in `q.put(0)`, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A `typing.BinaryIO` or `typing.TextIO` annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.
+
+An `smtplib` client can resolve the local hostname even when constructed without a remote host. An empty remote host and a supplied non-None `local_hostname` avoid both the connection and the lookup.
 
 Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a literal integer port because it needs no DNS or service-name lookup.
 
@@ -102,6 +104,14 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `requests.post` | Use aiohttp or httpx.AsyncClient |
 | `requests.put` | Use aiohttp or httpx.AsyncClient |
 | `requests.request` | Use aiohttp or httpx.AsyncClient |
+| `smtplib.LMTP.connect` | Offload the SMTP session with asyncio.to_thread() |
+| `smtplib.LMTP` | Offload the SMTP session with asyncio.to_thread() |
+| `smtplib.SMTP.connect` | Offload the SMTP session with asyncio.to_thread() |
+| `smtplib.SMTP.quit` | Offload the SMTP session with asyncio.to_thread() |
+| `smtplib.SMTP.send_message` | Offload the SMTP session with asyncio.to_thread() |
+| `smtplib.SMTP.sendmail` | Offload the SMTP session with asyncio.to_thread() |
+| `smtplib.SMTP_SSL` | Offload the SMTP session with asyncio.to_thread() |
+| `smtplib.SMTP` | Offload the SMTP session with asyncio.to_thread() |
 | `socket.create_connection` | Use asyncio.open_connection() |
 | `socket.getaddrinfo` | Use loop.getaddrinfo(), loop.getnameinfo() or offload DNS lookup |
 | `socket.getfqdn` | Use loop.getaddrinfo(), loop.getnameinfo() or offload DNS lookup |
