@@ -12,6 +12,12 @@ A median increase must exceed **both 15% and 10 ms**. For example, a change from
 
 Check the workflow log for affected cases and the results artifact for raw samples. If the two builds produce different reports, the runner warns and withholds timing comparisons for that case. Review coverage and diagnostics before drawing conclusions about speed.
 
+## Accuracy on pinned projects
+
+The [accuracy suite](https://github.com/bureauofmissingtools/strato/tree/main/tests/accuracy) scans eight pinned projects without executing them. The Linux wheel job checks specific async call chains, intervention lines, terminal sites and safe controls. For example, Jupyter Server opens a file on the event loop and offloads the write. Moving the write inline in a temporary copy must produce one additional finding in that helper.
+
+These cases catch regressions in reviewed paths. They cannot establish precision or recall across all findings in a project. The [review notes](https://github.com/bureauofmissingtools/strato/blob/main/tests/accuracy/README.md) describe the selected functions and how to reproduce the checks.
+
 ## Reviewed asyncio examples
 
 The runtime probes replace `time.sleep` with a recorder in 31 small Python examples. Two compare a file-backed getter and method with in-memory overrides on the same [instance field](./call-graph-type-resolution.md#instance-fields-and-overrides). Two pass a concrete receiver through async helpers and check that only the subclass satisfying an `isinstance` guard reaches the sleep. The first 21 examples also cover guards, generators, context managers, constructors, callbacks and direct and transitive calls.

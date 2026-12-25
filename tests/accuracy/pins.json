@@ -1,0 +1,34 @@
+{
+  "aiofiles": {
+    "sha256": "b4ec55f4195e3eb5d7abd1bf7e061763e864dd4954231fb8539a0ef8bb8260e5",
+    "sources": 10
+  },
+  "aiosmtpd": {
+    "sha256": "72c99179ba5aa9ae0abbda6994668239b64a5ce054471955fe75f581d2592475",
+    "sources": 30
+  },
+  "flower": {
+    "sha256": "9db2c621eeefbc844c8dd88be64aef61e84e2deb29b271e02ab2b5b9f01068e2",
+    "sources": 24
+  },
+  "jupyter-server": {
+    "sha256": "3d8db5be3bc64403b1c65b400a1d7f4647a5ce743f3b20dbdefe8ddb7b55af9e",
+    "sources": 88
+  },
+  "python-telegram-bot": {
+    "sha256": "23237f778655e634f08cfebbada96ed3692c2bdd3c20c122e90a6d606d6a4516",
+    "sources": 210
+  },
+  "starlette": {
+    "sha256": "595633ce89f8ffa71a015caed34a5b2dc1c0cdb3f0f1fbd1e69339cf2abeec35",
+    "sources": 34
+  },
+  "tracecat": {
+    "sha256": "67b7ad1d6aa6f7f0ffc04a6a37dab75ec6537c2241a556ada2b642789fe3396e",
+    "sources": 195
+  },
+  "uvicorn": {
+    "sha256": "deb49af569084536d269fe0a6d67e3754f104cf03aba7c11c40f01aadf33c403",
+    "sources": 38
+  }
+}
