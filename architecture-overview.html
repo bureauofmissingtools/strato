@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-7c831192.js";
+            window.path_to_searchindex_js = "searchindex-9936c699.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -194,9 +194,10 @@
     I --&gt; J[Report, coverage and exit code]
 </pre>
 
-<p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/lib.rs">core entry point</a> releases the facade before building the graph. The graph builder consumes Strato-owned declarations and normalized facts. It applies annotations while registering nodes. The cache supplies syntax only.</p>
+<p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/lib.rs">core entry point</a> releases the facade before building the graph. The graph builder consumes Strato-owned declarations and normalized facts. It applies annotations while registering nodes. Only syntax and discovery metadata can persist on disk. A short-lived <a href="./analysis-pipeline.html#in-memory-sessions">session</a> can retain the underlying database in memory between checks.</p>
 <h2 id="public-api-contract-strato_core"><a class="header" href="#public-api-contract-strato_core">Public API contract (<code>strato_core</code>)</a></h2>
 <p>Call <code>analyze_path_with_options</code> for one path or <code>analyze_paths_with_options</code> to select several paths in one project. Library defaults preserve individual interventions. To match CLI grouping, create a mutable <code>AnalysisOptions</code> value with <code>AnalysisOptions::defaults()</code> and set its <code>group_by_site</code> field to <code>true</code>.</p>
+<p>For sequential checks in the same environment, create an <code>AnalysisSession::default()</code> and pass <code>Some(&amp;mut session)</code> to <code>impact::check_in_session</code>. The library keeps the session in the calling process until you drop it. It never starts a background worker.</p>
 <div class="table-wrapper">
 <table>
 <thead>

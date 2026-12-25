@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-7c831192.js";
+            window.path_to_searchindex_js = "searchindex-9936c699.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -216,8 +216,8 @@ exclude = ["generated/**"]
 <p>Fail when calls have no proven target, including <a href="./known-limitations-scope-boundaries.html">implicit operations on unknown receivers</a>. These count toward <code>unresolved_calls</code> and also fail <code>--strict</code>.</p>
 <p><strong><code>baseline</code></strong> (<code>str</code>, default unset)</p>
 <p>Path to an existing Strato baseline containing accepted interventions.</p>
-<p><strong><code>cache_enabled</code></strong> (<code>bool</code>, default <code>false</code>)</p>
-<p>Opt in to persistent syntax artifacts that can contain source code. Use <code>--no-cache</code> to skip the cache for one run.</p>
+<p><strong><code>cache_enabled</code></strong> (optional <code>bool</code>)</p>
+<p>Omit this setting for automatic <a href="./analysis-pipeline.html#in-memory-sessions">in-memory sessions</a> on eligible Linux checks and no persistent files. Set it to <code>true</code> to also store syntax artifacts that can contain source code. Set it to <code>false</code> to disable both. Use <code>--no-cache</code> to skip all reuse for one run.</p>
 <p><strong><code>cache_dir</code></strong> (<code>str</code>, default <code>".strato_cache"</code>)</p>
 <p>Directory for those artifacts.</p>
 <h2 id="git-comparison-policy"><a class="header" href="#git-comparison-policy">Git comparison policy</a></h2>
@@ -263,7 +263,7 @@ respect_gitignore = true
 # Enable after creating and reviewing the baseline.
 # baseline = ".strato-baseline.json"
 cache_dir = ".strato_cache"
-cache_enabled = false
+# cache_enabled = false  # Uncomment to disable in-memory reuse too.
 stub_paths = ["stubs/"]
 output_format = "text"
 

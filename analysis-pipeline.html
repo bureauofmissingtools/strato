@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-7c831192.js";
+            window.path_to_searchindex_js = "searchindex-9936c699.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -186,7 +186,7 @@
 </ol>
 <h2 id="semantic-resolution"><a class="header" href="#semantic-resolution">Semantic resolution</a></h2>
 <ol start="3">
-<li><strong>Resolve.</strong> <code>StratoTyFacade</code> uses the run-local ty database to normalize calls, properties, implicit operations, imports, aliases and decorator identities. Execution scope separates definition-time expressions from deferred bodies. Unresolvable targets supply no speculative edge. Syntax errors, missing imports and recoverable adapter errors can produce warnings. A recoverable unwinding panic at a facade boundary can be isolated. Process aborts cannot.</li>
+<li><strong>Resolve.</strong> <code>StratoTyFacade</code> uses the ty database for the current snapshot to normalize calls, properties, implicit operations, imports, aliases and decorator identities. Execution scope separates definition-time expressions from deferred bodies. Unresolvable targets supply no speculative edge. Syntax errors, missing imports and recoverable adapter errors can produce warnings. A recoverable unwinding panic at a facade boundary can be isolated. Process aborts cannot.</li>
 </ol>
 <p>For examples of how argument values and startup dependencies affect individual paths, see <a href="./call-graph-type-resolution.html#guards-on-helper-arguments">guards on helper arguments</a> and <a href="./blocking-propagation.html#first-and-repeated-imports">first and repeated imports</a>.</p>
 <h2 id="graph-and-reporting"><a class="header" href="#graph-and-reporting">Graph and reporting</a></h2>
@@ -197,11 +197,14 @@
 <li><strong>Report.</strong> Trace explanations that touch the selection. Apply waivers and baseline matching before display grouping. Evaluate the policy with the full finding count and <a href="./appendix-c-output-format-specifications.html#warnings-and-coverage">coverage</a>. See how configuration, I/O and unusable input failures map to <a href="./supporting-systems.html#exit-codes">exit codes</a>.</li>
 </ol>
 <h2 id="caching-strategy"><a class="header" href="#caching-strategy">Caching strategy</a></h2>
-<p>The cache is disabled by default. The <a href="./design-overview.html#caching-strategy">cache boundary</a> covers Strato-owned file metadata and syntax. A cache hit saves syntax extraction. Resolving calls and imports still depends on the current project.</p>
+<p>For a large project, run the same <code>strato check .</code> command again after editing a file. On Linux, ordinary read-only checks with at least 32 KiB of discovered source can reuse a local worker. The first check starts the worker. Each subsequent check reads current sources and configuration before reusing any work. No files are written by default.</p>
+<h3 id="in-memory-sessions"><a class="header" href="#in-memory-sessions">In-memory sessions</a></h3>
+<p>The worker keeps the ty database, parsed modules and file-level semantic queries in memory. It accepts only local clients with the same effective user and group. The executable, working directory, command arguments and environment must match. A check sends no source or command to the worker. It receives the ordinary report and exit status.</p>
+<p>Strato compares source bytes, including stubs, and updates changed file revisions. Salsa invalidates dependent queries, including those in unchanged callers. Strato checks observed external files, directory listings and failed import probes. Changes to external inputs, project membership or resolver settings trigger a new database. Dependency collection follows the same order and budgets on every check. The graph, propagation, coverage, warnings and diagnostics are rebuilt each time.</p>
+<p>Each worker exits after 15 seconds idle or 32 checks. Up to three workers per user can retain memory. When a worker is unavailable, Strato checks in the foreground. Other platforms, small projects, verbose runs, baseline writes, diffs, impact and coverage reports use a single invocation. Use <code>--no-cache</code> to skip both forms of reuse, or <a href="./appendix-d-configuration-schema.html#core-settings">set <code>cache_enabled = false</code></a> for the project.</p>
 <h3 id="stored-artifacts"><a class="header" href="#stored-artifacts">Stored artifacts</a></h3>
 <p>The manifest associates each canonical file path and artifact kind with a SHA-256 content hash. Each syntax record contains the hash, declarations, import syntax, raw decorators and syntactic call sites. Call sites contain raw source expressions, so treat a shared cache as source-bearing data.</p>
-<h3 id="run-local-data"><a class="header" href="#run-local-data">Run-local data</a></h3>
-<p>Ruff parsed modules, the ty database, semantic facts, call edges, propagation results, analysis warnings and diagnostics remain local to one run.</p>
+<p>The <a href="./design-overview.html#caching-strategy">persistent cache</a> is opt-in. Only Strato-owned syntax artifacts and the manifest go to disk.</p>
 <h3 id="cache-location-and-format"><a class="header" href="#cache-location-and-format">Cache location and format</a></h3>
 <p>The default directory is <code>.strato_cache/strato-v2/</code>. Each cache file has a format header, a checksum and a JSON payload. A marker identifies the owned directory. Strato publishes complete files using atomic renames.</p>
 <h3 id="cache-invalidation"><a class="header" href="#cache-invalidation">Cache invalidation</a></h3>

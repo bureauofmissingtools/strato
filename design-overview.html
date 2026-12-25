@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-7c831192.js";
+            window.path_to_searchindex_js = "searchindex-9936c699.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -188,7 +188,7 @@
 <h2 id="blocking-propagation"><a class="header" href="#blocking-propagation">Blocking propagation</a></h2>
 <p><a href="./blocking-propagation.html">Strongly connected components</a> group mutually recursive functions and expose sink-first evaluation order. Filtering executor and explicit non-blocking edges before grouping prevents protected calls from closing a transmitting cycle. The reporting pass separately selects feasible explanations using available argument facts.</p>
 <h2 id="caching-strategy"><a class="header" href="#caching-strategy">Caching strategy</a></h2>
-<p>Strato persists only <a href="./analysis-pipeline.html#caching-strategy">its own discovery and syntax artifacts</a>. A change to a dependency can change the meaning of an unchanged file. Recomputing semantic facts avoids carrying stale edges into the next run.</p>
+<p>Strato persists only <a href="./analysis-pipeline.html#caching-strategy">its own discovery and syntax artifacts</a>. A change to a dependency can change the meaning of an unchanged file. A <a href="./analysis-pipeline.html#in-memory-sessions">live session</a> validates the import environment and uses tracked queries to invalidate affected files before rebuilding the graph.</p>
 <h2 id="determinism-contract"><a class="header" href="#determinism-contract">Determinism contract</a></h2>
 <p>Normalize file identities, merge worker results in stable order, use ordered collections for output-affecting data and break equal-length path ties consistently. <a href="./appendix-b-acceptance-test-cases.html#what-the-runner-does">The acceptance runner</a> checks repeated output. Fix the version, environment, configuration and inputs when comparing runs. Remember that a waiver can expire at midnight UTC.</p>
 

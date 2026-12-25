@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-7c831192.js";
+            window.path_to_searchindex_js = "searchindex-9936c699.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -603,8 +603,8 @@ exclude = ["generated/**"]
 <p>Fail when calls have no proven target, including <a href="#what-a-clean-run-means">implicit operations on unknown receivers</a>. These count toward <code>unresolved_calls</code> and also fail <code>--strict</code>.</p>
 <p><strong><code>baseline</code></strong> (<code>str</code>, default unset)</p>
 <p>Path to an existing Strato baseline containing accepted interventions.</p>
-<p><strong><code>cache_enabled</code></strong> (<code>bool</code>, default <code>false</code>)</p>
-<p>Opt in to persistent syntax artifacts that can contain source code. Use <code>--no-cache</code> to skip the cache for one run.</p>
+<p><strong><code>cache_enabled</code></strong> (optional <code>bool</code>)</p>
+<p>Omit this setting for automatic <a href="#in-memory-sessions">in-memory sessions</a> on eligible Linux checks and no persistent files. Set it to <code>true</code> to also store syntax artifacts that can contain source code. Set it to <code>false</code> to disable both. Use <code>--no-cache</code> to skip all reuse for one run.</p>
 <p><strong><code>cache_dir</code></strong> (<code>str</code>, default <code>".strato_cache"</code>)</p>
 <p>Directory for those artifacts.</p>
 <h2 id="git-comparison-policy"><a class="header" href="#git-comparison-policy">Git comparison policy</a></h2>
@@ -650,7 +650,7 @@ respect_gitignore = true
 # Enable after creating and reviewing the baseline.
 # baseline = ".strato-baseline.json"
 cache_dir = ".strato_cache"
-cache_enabled = false
+# cache_enabled = false  # Uncomment to disable in-memory reuse too.
 stub_paths = ["stubs/"]
 output_format = "text"
 
@@ -1088,7 +1088,7 @@ fail_on_warning = true
 <tr><td><code>--baseline PATH</code></td><td>Report interventions absent from this file.</td></tr>
 <tr><td><code>--public-api</code></td><td>Treat <a href="#public-api-entry-points">public async functions and methods</a> in application code as independent entry points.</td></tr>
 <tr><td><code>--no-gitignore</code></td><td>Include Git-ignored sources.</td></tr>
-<tr><td><code>--no-cache</code></td><td>Skip reading and populating the syntax cache.</td></tr>
+<tr><td><code>--no-cache</code></td><td>Skip both the live session and the disk cache.</td></tr>
 <tr><td><code>--site-packages DIR</code></td><td>Supply <a href="#how-selection-works">installed library metadata</a>. Repeat to combine directories.</td></tr>
 <tr><td><code>--python-version VER</code></td><td>Target Python 3.7 through 3.15. Defaults to the lowest compatible minor in <code>project.requires-python</code>, falling back to 3.9.</td></tr>
 <tr><td><code>--impact</code></td><td>Compare <a href="#impact-options">helper fixes</a> without applying the finding budget.</td></tr>
@@ -1945,9 +1945,10 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
     I --&gt; J[Report, coverage and exit code]
 </pre>
 
-<p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/lib.rs">core entry point</a> releases the facade before building the graph. The graph builder consumes Strato-owned declarations and normalized facts. It applies annotations while registering nodes. The cache supplies syntax only.</p>
+<p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/lib.rs">core entry point</a> releases the facade before building the graph. The graph builder consumes Strato-owned declarations and normalized facts. It applies annotations while registering nodes. Only syntax and discovery metadata can persist on disk. A short-lived <a href="#in-memory-sessions">session</a> can retain the underlying database in memory between checks.</p>
 <h2 id="public-api-contract-strato_core"><a class="header" href="#public-api-contract-strato_core">Public API contract (<code>strato_core</code>)</a></h2>
 <p>Call <code>analyze_path_with_options</code> for one path or <code>analyze_paths_with_options</code> to select several paths in one project. Library defaults preserve individual interventions. To match CLI grouping, create a mutable <code>AnalysisOptions</code> value with <code>AnalysisOptions::defaults()</code> and set its <code>group_by_site</code> field to <code>true</code>.</p>
+<p>For sequential checks in the same environment, create an <code>AnalysisSession::default()</code> and pass <code>Some(&amp;mut session)</code> to <code>impact::check_in_session</code>. The library keeps the session in the calling process until you drop it. It never starts a background worker.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -1973,7 +1974,7 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <h2 id="blocking-propagation"><a class="header" href="#blocking-propagation">Blocking propagation</a></h2>
 <p><a href="#blocking-propagation-1">Strongly connected components</a> group mutually recursive functions and expose sink-first evaluation order. Filtering executor and explicit non-blocking edges before grouping prevents protected calls from closing a transmitting cycle. The reporting pass separately selects feasible explanations using available argument facts.</p>
 <h2 id="caching-strategy"><a class="header" href="#caching-strategy">Caching strategy</a></h2>
-<p>Strato persists only <a href="#caching-strategy-1">its own discovery and syntax artifacts</a>. A change to a dependency can change the meaning of an unchanged file. Recomputing semantic facts avoids carrying stale edges into the next run.</p>
+<p>Strato persists only <a href="#caching-strategy-1">its own discovery and syntax artifacts</a>. A change to a dependency can change the meaning of an unchanged file. A <a href="#in-memory-sessions">live session</a> validates the import environment and uses tracked queries to invalidate affected files before rebuilding the graph.</p>
 <h2 id="determinism-contract"><a class="header" href="#determinism-contract">Determinism contract</a></h2>
 <p>Normalize file identities, merge worker results in stable order, use ordered collections for output-affecting data and break equal-length path ties consistently. <a href="#what-the-runner-does">The acceptance runner</a> checks repeated output. Fix the version, environment, configuration and inputs when comparing runs. Remember that a waiver can expire at midnight UTC.</p>
 <div style="break-before: page; page-break-before: always;"></div>
@@ -1985,7 +1986,7 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 </ol>
 <h2 id="semantic-resolution"><a class="header" href="#semantic-resolution">Semantic resolution</a></h2>
 <ol start="3">
-<li><strong>Resolve.</strong> <code>StratoTyFacade</code> uses the run-local ty database to normalize calls, properties, implicit operations, imports, aliases and decorator identities. Execution scope separates definition-time expressions from deferred bodies. Unresolvable targets supply no speculative edge. Syntax errors, missing imports and recoverable adapter errors can produce warnings. A recoverable unwinding panic at a facade boundary can be isolated. Process aborts cannot.</li>
+<li><strong>Resolve.</strong> <code>StratoTyFacade</code> uses the ty database for the current snapshot to normalize calls, properties, implicit operations, imports, aliases and decorator identities. Execution scope separates definition-time expressions from deferred bodies. Unresolvable targets supply no speculative edge. Syntax errors, missing imports and recoverable adapter errors can produce warnings. A recoverable unwinding panic at a facade boundary can be isolated. Process aborts cannot.</li>
 </ol>
 <p>For examples of how argument values and startup dependencies affect individual paths, see <a href="#guards-on-helper-arguments">guards on helper arguments</a> and <a href="#first-and-repeated-imports">first and repeated imports</a>.</p>
 <h2 id="graph-and-reporting"><a class="header" href="#graph-and-reporting">Graph and reporting</a></h2>
@@ -1996,11 +1997,14 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <li><strong>Report.</strong> Trace explanations that touch the selection. Apply waivers and baseline matching before display grouping. Evaluate the policy with the full finding count and <a href="#warnings-and-coverage">coverage</a>. See how configuration, I/O and unusable input failures map to <a href="#exit-codes">exit codes</a>.</li>
 </ol>
 <h2 id="caching-strategy-1"><a class="header" href="#caching-strategy-1">Caching strategy</a></h2>
-<p>The cache is disabled by default. The <a href="#caching-strategy">cache boundary</a> covers Strato-owned file metadata and syntax. A cache hit saves syntax extraction. Resolving calls and imports still depends on the current project.</p>
+<p>For a large project, run the same <code>strato check .</code> command again after editing a file. On Linux, ordinary read-only checks with at least 32 KiB of discovered source can reuse a local worker. The first check starts the worker. Each subsequent check reads current sources and configuration before reusing any work. No files are written by default.</p>
+<h3 id="in-memory-sessions"><a class="header" href="#in-memory-sessions">In-memory sessions</a></h3>
+<p>The worker keeps the ty database, parsed modules and file-level semantic queries in memory. It accepts only local clients with the same effective user and group. The executable, working directory, command arguments and environment must match. A check sends no source or command to the worker. It receives the ordinary report and exit status.</p>
+<p>Strato compares source bytes, including stubs, and updates changed file revisions. Salsa invalidates dependent queries, including those in unchanged callers. Strato checks observed external files, directory listings and failed import probes. Changes to external inputs, project membership or resolver settings trigger a new database. Dependency collection follows the same order and budgets on every check. The graph, propagation, coverage, warnings and diagnostics are rebuilt each time.</p>
+<p>Each worker exits after 15 seconds idle or 32 checks. Up to three workers per user can retain memory. When a worker is unavailable, Strato checks in the foreground. Other platforms, small projects, verbose runs, baseline writes, diffs, impact and coverage reports use a single invocation. Use <code>--no-cache</code> to skip both forms of reuse, or <a href="#core-settings">set <code>cache_enabled = false</code></a> for the project.</p>
 <h3 id="stored-artifacts"><a class="header" href="#stored-artifacts">Stored artifacts</a></h3>
 <p>The manifest associates each canonical file path and artifact kind with a SHA-256 content hash. Each syntax record contains the hash, declarations, import syntax, raw decorators and syntactic call sites. Call sites contain raw source expressions, so treat a shared cache as source-bearing data.</p>
-<h3 id="run-local-data"><a class="header" href="#run-local-data">Run-local data</a></h3>
-<p>Ruff parsed modules, the ty database, semantic facts, call edges, propagation results, analysis warnings and diagnostics remain local to one run.</p>
+<p>The <a href="#caching-strategy">persistent cache</a> is opt-in. Only Strato-owned syntax artifacts and the manifest go to disk.</p>
 <h3 id="cache-location-and-format"><a class="header" href="#cache-location-and-format">Cache location and format</a></h3>
 <p>The default directory is <code>.strato_cache/strato-v2/</code>. Each cache file has a format header, a checksum and a JSON payload. A marker identifies the owned directory. Strato publishes complete files using atomic renames.</p>
 <h3 id="cache-invalidation"><a class="header" href="#cache-invalidation">Cache invalidation</a></h3>
@@ -2138,13 +2142,13 @@ sort edges and remove duplicates
 <tr><th>Scenario</th><th>Target on 500 files</th></tr>
 </thead>
 <tbody>
-<tr><td>Unchanged syntax cache</td><td>Under 500 ms</td></tr>
-<tr><td>Empty syntax cache</td><td>Under 5 s</td></tr>
+<tr><td>Unchanged project in a live session</td><td>Under 500 ms</td></tr>
+<tr><td>Fresh check</td><td>Under 5 s</td></tr>
 <tr><td>One changed source file</td><td>Under 1 s</td></tr>
 </tbody>
 </table>
 </div>
-<p>These are design targets. Actual timings depend on the project, installed dependencies and hardware. The <a href="https://github.com/bureauofmissingtools/strato/tree/main/benchmark">performance suite</a> measures fresh CLI processes on 30 workloads, including two 500-source projects. Each run compares the original and edited reports with cache-disabled controls. The syntax cache is opt-in. Strato rebuilds semantic facts and the call graph on every invocation.</p>
+<p>These are design targets. Actual timings depend on the project, installed dependencies and hardware. The <a href="https://github.com/bureauofmissingtools/strato/tree/main/benchmark">performance suite</a> measures fresh CLI processes on 30 workloads, including two 500-source projects. Each run compares the original and edited reports with cache-disabled controls. The suite can exercise <a href="#in-memory-sessions">default sessions</a> and the opt-in disk cache. Each measured round uses a new project directory.</p>
 <h2 id="reviewed-asyncio-examples"><a class="header" href="#reviewed-asyncio-examples">Reviewed asyncio examples</a></h2>
 <p>The runtime probes replace <code>time.sleep</code> with a recorder in 31 small Python examples. Two compare a file-backed getter and method with in-memory overrides on the same <a href="#instance-fields-and-overrides">instance field</a>. Two pass a concrete receiver through async helpers and check that only the subclass satisfying an <code>isinstance</code> guard reaches the sleep. The first 21 examples also cover guards, generators, context managers, constructors, callbacks and direct and transitive calls.</p>
 <p>Ten cases based on <a href="#fixture-index">A59 through A62</a> record the thread, Python call stack and line that reached <code>time.sleep</code>. The probes compare the full chain and terminal line with <code>check --all-paths</code>.</p>
