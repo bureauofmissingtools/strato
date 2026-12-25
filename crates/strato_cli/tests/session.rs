@@ -23,7 +23,7 @@ fn repeated_checks_observe_edits_configuration_and_errors() {
         assert_eq!(actual.status.code(), Some(status), "{actual:?}");
         assert_eq!(actual, check(format, true));
     };
-    let fill = "#".repeat(256 * 1024);
+    let fill = "#".repeat(32 * 1024);
     fs::write(
         &source,
         format!("{fill}\nimport time\nasync def handler(): time.sleep(1)\n"),

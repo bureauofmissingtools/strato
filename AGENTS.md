@@ -45,9 +45,9 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 - Precision policy: unresolved/unknown calls should be skipped rather than flagged; avoid false positives.
 - Blocking propagation is specified as SCC/Tarjan-based, not iterative fixpoint.
 - Output-affecting data and diagnostics must be deterministic; prefer sorted collections/order (`BTreeMap`-style behavior) where output order can change.
-- Strato's cross-run cache boundary is Strato-owned discovery/syntax artifacts only; Ruff parsed modules, ty's Salsa database, semantic facts, call graph, propagation results, and diagnostics are not serialized.
+- Persist only Strato-owned discovery and syntax artifacts. A live session can reuse the ty database and tracked queries after revalidating inputs. Never persist Ruff modules, ty state, semantic facts, graph, propagation results or diagnostics.
 - Individual syntax errors, unresolvable imports, facade failures, and recoverable facade-boundary panics are warnings; config errors, I/O errors, and no analyzable source files are fatal.
-- Performance targets in the docs are <5s fresh analysis and <500ms cached on 500 files; treat them as validation targets until implementation exists.
+- Validate 500-file targets of <5 s fresh, <500 ms unchanged and <1 s after one edit. Benchmark defaults and explicit cache settings against cache-disabled controls.
 - v1 scope is asyncio-first; trio/anyio support is explicitly out of scope in the design docs.
 
 ## Docs

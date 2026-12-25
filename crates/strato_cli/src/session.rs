@@ -13,7 +13,7 @@ use std::{
     },
     path::PathBuf,
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rustix::{
@@ -27,6 +27,9 @@ use strato_core::{
 };
 
 const WORKER: &str = "strato-session";
+// Even compact projects can resolve substantial installed dependencies.
+// Keep tiny commands in-process to avoid worker startup and retained memory.
+const MIN_SOURCE_BYTES: usize = 32 * 1024;
 const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 
 fn address() -> io::Result<SocketAddr> {
@@ -106,7 +109,7 @@ pub(super) fn check(
     // Avoid resident databases and process creation for small projects.
     let manifest = discover_paths(paths, options).ok()?;
     if !manifest.config.session_enabled
-        || manifest.files.iter().map(|f| f.source.len()).sum::<usize>() < 256 * 1024
+        || manifest.files.iter().map(|f| f.source.len()).sum::<usize>() < MIN_SOURCE_BYTES
     {
         let result = check_discovered(None, manifest, paths, options, |diagnostics| {
             if details {
@@ -189,17 +192,17 @@ fn serve(
         out.flush()
     };
     respond(&mut io::stdout().lock())?;
+    // Release the slot promptly if a temporary workspace is removed.
     let timeout = Timespec {
-        tv_sec: 1,
-        tv_nsec: 0,
+        tv_sec: 0,
+        tv_nsec: 200_000_000,
     };
-    let mut idle = 0;
+    let mut last = Instant::now();
     let mut remaining = 31;
-    while remaining > 0 {
+    while remaining > 0 && last.elapsed() < Duration::from_secs(15) {
         let mut fds = [PollFd::new(&listener, PollFlags::IN)];
         if poll(&mut fds, Some(&timeout))? == 0 {
-            idle += 1;
-            if idle == 15 || env::current_dir().is_err() {
+            if env::current_dir().is_err() {
                 break;
             }
             continue;
@@ -208,10 +211,10 @@ fn serve(
         if !trusted(&client) {
             continue;
         }
-        idle = 0;
         remaining -= 1;
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
         respond(&mut client)?;
+        last = Instant::now();
     }
     Ok(())
 }

@@ -20,7 +20,7 @@ For examples of how argument values and startup dependencies affect individual p
 
 ## Caching strategy
 
-For a large project, run the same `strato check .` command again after editing a file. On Linux, ordinary read-only checks with at least 256 KiB of discovered source can reuse a local worker. The first check starts the worker. Each subsequent check reads current sources and configuration before reusing any work. No files are written by default.
+For a large project, run the same `strato check .` command again after editing a file. On Linux, ordinary read-only checks with at least 32 KiB of discovered source can reuse a local worker. The first check starts the worker. Each subsequent check reads current sources and configuration before reusing any work. No files are written by default.
 
 ### In-memory sessions
 
