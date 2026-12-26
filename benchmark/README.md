@@ -1,6 +1,7 @@
 # Strato performance benchmarks
 
-See the [installed-package benchmarks](performance-2026-12-26-fresh.md) and
+See the [peak memory comparison](memory-2026-12-26.md),
+[installed-package benchmarks](performance-2026-12-26-fresh.md) and
 [earlier Linux results](performance-2026-12-26.md) for release comparisons,
 async-doctor measurements and profile-guided builds.
 
