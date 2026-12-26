@@ -14,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 from zipfile import BadZipFile
 
-from reviews import FLOWER_WAIT, INLINE, ORIGINAL, Finding, Review
+from reviews import FLOWER_WAIT, INLINE, ORIGINAL, ROUTES, Finding, Review
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "benchmark"))
@@ -29,6 +29,7 @@ def check_pins() -> dict[str, dict]:
     if (
         pins.keys() != PROJECTS
         or ORIGINAL.keys() & CASES.keys()
+        or not ROUTES.keys() <= CASES.keys()
         or not INLINE.keys() <= ORIGINAL.keys()
     ):
         raise ValueError("review and pin inventories differ")
@@ -177,6 +178,19 @@ def compare(review: Review, diagnostics: list[dict]) -> None:
         raise ValueError(f"missing {dict(missing)} unexpected {dict(extra)}")
 
 
+def route_score(route: tuple[str, str, str], diagnostics: list[dict]) -> dict:
+    caller, _, callee = route
+    witnessed = False
+    direct = 0
+    for diagnostic in diagnostics:
+        names = tuple(link["function"] for link in diagnostic["chain"])
+        for i, name in enumerate(names[:-1]):
+            if name == caller:
+                witnessed |= names[i : i + 3] == route
+                direct += names[i + 1] == callee
+    return {"route": route, "missing": int(not witnessed), "unexpected": direct}
+
+
 def scan(
     binary: Path,
     root: Path,
@@ -218,6 +232,13 @@ def scan(
     for diagnostic in report["diagnostics"]:
         module = diagnostic["chain"][0]["file"]
         by_module.setdefault(module, []).append(diagnostic)
+    scores = []
+    route = ROUTES.get(label.partition("/")[0])
+    if route:
+        score = route_score(route, report["diagnostics"])
+        if audit is None and (score["missing"] or score["unexpected"]):
+            raise ValueError(f"missing route or unexpected direct calls: {score}")
+        scores.append(score)
     if audit is None:
         for review in reviews:
             compare(review, by_module.get(review.module, []))
@@ -227,7 +248,6 @@ def scan(
     dest = audit / label
     shutil.copytree(root, dest / "source")
     (dest / "report.json").write_bytes(result.stdout)
-    scores = []
     for review in reviews:
         for prefix, hits in review.paths.items():
             scope = Review(review.module, {prefix: hits}, review.helper_prefix)

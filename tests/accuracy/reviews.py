@@ -5,6 +5,23 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import NamedTuple
 
+# The direct edge is infeasible, but a different call can reach the same
+# operation. Test the route without endorsing every downstream diagnostic.
+ROUTES = {
+    # No address supplied. Only the existing worker can construct a client.
+    "distributed": (
+        "distributed.worker.get_client",
+        "distributed.worker.Worker._get_client",
+        "distributed.client.Client.__init__",
+    ),
+    # Literal provider keys cannot pass the OIDC prefix check.
+    "litellm": (
+        "litellm.litellm_core_utils.get_llm_provider_logic.get_llm_provider",
+        "get_secret_str",
+        "get_secret",
+    ),
+}
+
 
 class Finding(NamedTuple):
     intervention: int

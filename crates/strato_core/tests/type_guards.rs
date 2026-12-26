@@ -572,3 +572,155 @@ async def escape():
         &["alias", "escape"],
     );
 }
+
+#[test]
+fn guarded_normalization_can_change_only_callers_that_enter_it() {
+    assert_handlers(
+        r"
+import time
+def connect(address=None, resolve=True):
+    if address and resolve:
+        address = str(address)
+    if address:
+        time.sleep(1)
+
+def lookup(key, client):
+    if key.startswith('env/'):
+        key = key.replace('env/', '')
+    if key.startswith('file/'):
+        time.sleep(2)
+    return client.__class__.__name__
+
+def overwrite(flag, key):
+    if flag:
+        key = 'file/user'
+    if key.startswith('file/'):
+        time.sleep(3)
+
+async def omitted(): connect()
+async def empty(): connect('')
+async def direct(): connect('remote', False)
+async def normalized(): connect('remote')
+async def ordinary(): lookup('API_KEY', None)
+async def prefixed(): lookup('file/key', None)
+async def rewritten(): lookup('env/file/key', None)
+async def unknown(key): lookup(key, None)
+async def changed(): overwrite(True, 'ordinary')
+async def untouched(): overwrite(False, 'ordinary')
+async def may_change(flag): overwrite(flag, 'ordinary')
+",
+        &[
+            "changed",
+            "direct",
+            "may_change",
+            "normalized",
+            "prefixed",
+            "rewritten",
+            "unknown",
+        ],
+    );
+}
+
+#[test]
+fn defaults_are_resolved_where_declared_and_never_override_a_spread() {
+    assert_handlers(
+        r"
+import time
+MISSING = object()
+def listen(flag=MISSING):
+    if flag in (True, False):
+        time.sleep(1)
+async def omitted(): listen()
+async def explicit(): listen(False)
+async def numeric(): listen(1)
+async def spread(options): listen(**options)
+async def external(value): listen(value)
+async def different(): listen(None)
+def independent(key, fallback):
+    if key.startswith('file/') or fallback:
+        time.sleep(2)
+async def alternate(): independent('plain', True)
+async def no_fallback(): independent('plain', False)
+
+def combined(flag, force):
+    if flag in (True, False) or force:
+        time.sleep(3)
+async def forced(): combined(None, True)
+async def selected(): combined(False, False)
+
+def object(): return False
+def shadowed(flag=object()):
+    if flag in (True, False): time.sleep(4)
+async def custom_factory(): shadowed()
+",
+        &[
+            "alternate",
+            "custom_factory",
+            "explicit",
+            "external",
+            "forced",
+            "numeric",
+            "selected",
+            "spread",
+        ],
+    );
+}
+
+#[test]
+fn context_fields_apply_only_to_an_unmodified_self_returning_manager() {
+    assert_handlers(
+        r"
+import time
+class Manager:
+    async def __aenter__(self) -> 'Server': return self
+    async def __aexit__(self, *args): pass
+
+class Server(Manager):
+    def __init__(self, *, insecure=False, context=None, dump=None):
+        super().__init__()
+        self.insecure = insecure
+        self.context = context
+        self.dump = dump
+    @staticmethod
+    def configure(): pass
+    def setup(self):
+        context = self.context
+        if context is None and not self.insecure:
+            context = object()
+        if context is not None:
+            self.configure()
+            time.sleep(1)
+        if self.dump is not None:
+            time.sleep(2)
+    async def __call__(self):
+        self.setup()
+        yield 1
+
+class Replacement(Server):
+    async def __aenter__(self) -> Server: return Server(dump='x')
+
+async def quiet():
+    async with Server(insecure=True) as server:
+        async for item in server(): pass
+async def secure():
+    async with Server() as server:
+        async for item in server(): pass
+async def supplied():
+    async with Server(insecure=True, context=1) as server:
+        async for item in server(): pass
+async def dump():
+    async with Server(insecure=True, dump='x') as server:
+        async for item in server(): pass
+async def changed():
+    async with Server(insecure=True, dump='x') as server:
+        server.insecure = False
+        async for item in server(): pass
+async def replaced():
+    async with Replacement(insecure=True) as server:
+        async for item in server(): pass
+",
+        &[
+            "changed", "changed", "dump", "replaced", "replaced", "secure", "supplied",
+        ],
+    );
+}

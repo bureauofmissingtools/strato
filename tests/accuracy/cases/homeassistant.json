@@ -1,5 +1,15 @@
 [
   {
+    "module": "homeassistant/components/abode/__init__.py",
+    "entry": "setup_hass_events",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/components/apache_kafka/__init__.py",
+    "entry": "KafkaManager.start",
+    "paths": []
+  },
+  {
     "module": "homeassistant/util/async_.py",
     "entry": "gather_with_limited_concurrency",
     "paths": []

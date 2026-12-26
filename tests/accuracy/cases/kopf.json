@@ -1,5 +1,10 @@
 [
   {
+    "module": "kopf/_kits/webhooks.py",
+    "entry": "WebhookNgrokTunnel.__call__",
+    "paths": []
+  },
+  {
     "module": "kopf/_core/reactor/running.py",
     "entry": "spawn_tasks",
     "paths": [

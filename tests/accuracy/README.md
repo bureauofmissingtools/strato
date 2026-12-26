@@ -20,7 +20,9 @@ Each scan uses `check . --public-api --all-paths --no-cache --python-version 3.1
 
 ## Application cases
 
-The 20 added projects cover 13,770 Python files. Five reviewers compared the output with source, grouping repeated paths by operation and checking callers, guards and worker boundaries. The cases check 129 paths and 30 quiet entries. Some quiet entries exercise unknown dispatch. Silence there does not prove safety.
+The 20 added projects cover 13,770 Python files. Five reviewers compared the output with source, grouping repeated paths by operation and checking callers, guards and worker boundaries. The cases check 129 paths and 33 quiet entries. Some quiet entries exercise unknown dispatch. Silence there does not prove safety.
+
+Two additional [route checks](reviews.py) reject impossible direct calls in Dask Distributed and LiteLLM. Each also requires a chain through the intermediate helper to prevent a blanket suppression from passing.
 
 Each JSON object names a module and async entry. A path row contains the intervention line, terminal line and operation, optionally followed by the ordered helper names, terminal file and diagnostic code. The default code is STRATO001 for direct calls and STRATO002 for transitive calls. An optional `prefix` selects one helper chain within the entry. An empty `paths` list requires silence for the entire entry.
 

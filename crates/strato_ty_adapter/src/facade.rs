@@ -943,6 +943,9 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
             _ => {
                 match stmt {
                     Stmt::With(w) => {
+                        if w.is_async {
+                            self.context_call(w);
+                        }
                         for item in &w.items {
                             self.consume(&item.context_expr, Use::Context);
                             if let Some(target) = &item.optional_vars {

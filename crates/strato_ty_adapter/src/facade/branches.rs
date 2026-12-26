@@ -35,6 +35,28 @@ pub(super) fn type_checking(model: &SemanticModel<'_>, expr: &Expr) -> Option<bo
     }
 }
 
+// A read such as client.__class__.__name__ does not invalidate unrelated
+// parameters. Check for stores once per function, before collecting facts.
+pub(super) fn changes_class(function: &ast::StmtFunctionDef, source: &str) -> bool {
+    #[derive(Default)]
+    struct Mutation(bool);
+    impl<'a> SourceOrderVisitor<'a> for Mutation {
+        fn visit_expr(&mut self, expr: &'a Expr) {
+            self.0 |= matches!(expr, Expr::Attribute(a) if a.attr.as_str() == "__class__" && a.ctx != ast::ExprContext::Load)
+                || matches!(expr, Expr::StringLiteral(s) if s.value.to_str() == "__class__");
+            if !self.0 {
+                ast::visitor::source_order::walk_expr(self, expr);
+            }
+        }
+    }
+    if !source[function.range()].contains("__class__") {
+        return false;
+    }
+    let mut mutation = Mutation::default();
+    mutation.visit_body(&function.body);
+    mutation.0
+}
+
 impl SemanticCollector<'_, '_> {
     pub(super) fn only_running_loop_probe(&self, body: &[ast::Stmt]) -> bool {
         let value = match body {
@@ -54,7 +76,12 @@ impl SemanticCollector<'_, '_> {
     fn predicate(&self, expr: &Expr) -> Option<(String, bool)> {
         let (name, suffix, expected) = match expr {
             Expr::Name(_) | Expr::Attribute(_) => (expr, "", true),
-            Expr::Call(call) => return Some((classes::predicate(self, call)?, true)),
+            Expr::Call(call) => {
+                if let Some((receiver, suffix)) = prefix_test(call) {
+                    return Some((format!("{}{suffix}", self.parameter_path(receiver)?), true));
+                }
+                return Some((classes::predicate(self, call)?, true));
+            }
             Expr::Compare(test) => {
                 let [op @ (CmpOp::Is | CmpOp::IsNot | CmpOp::Eq | CmpOp::NotEq)] =
                     test.ops.as_ref()
@@ -94,6 +121,76 @@ impl SemanticCollector<'_, '_> {
         Some((format!("{}{suffix}", self.parameter_path(name)?), expected))
     }
 
+    // After "if guard: x = ...", a later test of x can only pass if
+    // the old value passed or the assignment could execute. Use ty's
+    // reaching definitions so that loops and other rebindings stay unknown.
+    fn after_write(&self, test: &Expr, positive: &mut Vec<(String, bool)>) {
+        let (name, suffix, expected) = match test {
+            Expr::Name(_) => (test, String::new(), true),
+            Expr::Call(call) => {
+                let Some((name, suffix)) = prefix_test(call) else {
+                    return;
+                };
+                (name, suffix, true)
+            }
+            Expr::Compare(cmp)
+                if matches!(cmp.operands.as_ref(), [_, Expr::NoneLiteral(_)])
+                    && matches!(cmp.ops.as_ref(), [CmpOp::Is | CmpOp::IsNot]) =>
+            {
+                (&cmp.operands[0], " is None".into(), cmp.ops[0] == CmpOp::Is)
+            }
+            _ => return,
+        };
+        let Some(n) = name.as_name_expr() else { return };
+        let Some(reaching) = self.model.reaching_definitions(n) else {
+            return;
+        };
+        let [a, b] = reaching.definitions() else {
+            return;
+        };
+        let db = self.model.db();
+        if self.objects.type_mutation
+            || a.scope(db) != b.scope(db)
+            || a.file(db) != self.model.file()
+            || self.model.scope(name.into()) != Some(a.scope(db).file_scope_id(db))
+        {
+            return;
+        }
+        let module = self.facade.load_module(self.model.file());
+        for (write, original) in [(a, b), (b, a)] {
+            let DefinitionKind::Assignment(assign) = write.kind(db) else {
+                continue;
+            };
+            let Some(guards) = self
+                .objects
+                .conditional_writes
+                .get(&assign.target(&module).start())
+            else {
+                continue;
+            };
+            let path = match original.kind(db) {
+                kind if kind.is_parameter_def() => n.id.to_string(),
+                DefinitionKind::Assignment(old)
+                    if old.unpack().is_none()
+                        && old.target(&module).start() < assign.target(&module).start() =>
+                {
+                    let Some(path) = self.parameter_path(old.value(&module)) else {
+                        return;
+                    };
+                    path
+                }
+                _ => return,
+            };
+            let original_test = (format!("{path}{suffix}"), expected);
+            for guard in guards {
+                if !guard.0.starts_with(' ') {
+                    positive.push(predicates::any(&[original_test.clone(), guard.clone()]));
+                }
+            }
+            return;
+        }
+    }
+
     // A true conjunction or a false disjunction constrains every operand.
     // The opposite side needs a disjunction of the operand conditions.
     fn branch_facts(
@@ -115,9 +212,9 @@ impl SemanticCollector<'_, '_> {
                     let (p, n) = (positive.len(), negative.len());
                     self.branch_facts(operand, positive, negative);
                     simple &= if and {
-                        negative.len() == n + 1
+                        negative.len() == n + 1 && !negative[n].0.starts_with(" any ")
                     } else {
-                        positive.len() == p + 1
+                        positive.len() == p + 1 && !positive[p].0.starts_with(" any ")
                     };
                 }
                 let (terms, start) = if and {
@@ -141,6 +238,21 @@ impl SemanticCollector<'_, '_> {
                 if let Some((key, expected)) = self.predicate(test) {
                     positive.push((key.clone(), expected));
                     negative.push((key, !expected));
+                } else if let Expr::Compare(cmp) = test
+                    && cmp.ops.as_ref() == [CmpOp::In]
+                    && let [operand, Expr::Tuple(tuple)] = cmp.operands.as_ref()
+                    && let Some(path) = self.parameter_path(operand)
+                    && let Some(values) = tuple.elts.iter().map(scalar).collect::<Option<Vec<_>>>()
+                    && !values.is_empty()
+                {
+                    let terms = values
+                        .into_iter()
+                        .map(|v| (format!("{path} equals {v}"), true))
+                        .collect::<Vec<_>>();
+                    positive.push(predicates::any(&terms));
+                    negative.extend(terms.into_iter().map(|(key, _)| (key, false)));
+                } else if !self.objects.conditional_writes.is_empty() {
+                    self.after_write(test, positive);
                 }
             }
         }
@@ -253,6 +365,14 @@ impl SemanticCollector<'_, '_> {
             let mut positive = Vec::new();
             let mut negative = Vec::new();
             self.branch_facts(test, &mut positive, &mut negative);
+            if self.objects.depth == 1
+                && let [ast::Stmt::Assign(assign)] = body.as_slice()
+                && let [Expr::Name(target)] = assign.targets.as_slice()
+            {
+                self.objects
+                    .conditional_writes
+                    .insert(target.start(), positive.clone());
+            }
             let len = self.conditions.len();
             self.conditions.extend(positive);
             self.visit_arm(body);
@@ -321,8 +441,8 @@ impl SemanticCollector<'_, '_> {
                 return None;
             }
             if depth == 0 {
-                let function = def.scope(db).node(db).as_function()?.node(module);
-                if self.source[function.range()].contains("__class__") {
+                def.scope(db).node(db).as_function()?;
+                if self.objects.type_mutation {
                     return None;
                 }
             }
@@ -457,13 +577,64 @@ impl SemanticCollector<'_, '_> {
             } else if !spread
                 && call.arguments.find_keyword(name).is_none()
                 && let Some(arg) = param.default()
-                && arg.is_literal_expr()
             {
-                self.argument_facts(name, arg, &mut out);
+                if arg.is_literal_expr() {
+                    self.value_facts(name, arg, &mut out);
+                } else if let Some(def) = def
+                    && matches!(arg, Expr::Name(_) | Expr::Call(_))
+                    && def.kind(db).is_function_def()
+                    && self.facade.project.contains_raw_file(def.file(db))
+                    && object_default(&SemanticModel::new(db, def.program_file(db)), arg)
+                {
+                    // An object() sentinel cannot equal any supported scalar.
+                    out.known.push((format!("{name} equals <object>"), true));
+                }
             }
         }
         out
     }
+}
+
+// Only a unique direct builtin construction certifies a default sentinel.
+// Resolve in the declaring module, never in the caller's namespace.
+fn object_default(model: &SemanticModel<'_>, expr: &Expr) -> bool {
+    let parsed;
+    let db = model.db();
+    let value = if let Expr::Name(n) = expr {
+        let Some(r) = model.reaching_definitions(n) else {
+            return false;
+        };
+        if !r.identifies_all_bindings() {
+            return false;
+        }
+        let [d] = r.definitions() else { return false };
+        let DefinitionKind::Assignment(a) = d.kind(db) else {
+            return false;
+        };
+        if d.file(db) != model.file() || a.unpack().is_some() {
+            return false;
+        }
+        parsed = ruff_db::parsed::parsed_module(db, d.python_file(db)).load(db);
+        a.value(&parsed)
+    } else {
+        expr
+    };
+    matches!(value, Expr::Call(call) if call.arguments.is_empty()
+        && classes::constructor(model, value).is_some_and(|c| c.first().is_some_and(|name| name == "builtins.object")))
+}
+
+fn prefix_test(call: &ast::ExprCall) -> Option<(&Expr, String)> {
+    let attr = call.func.as_attribute_expr()?;
+    let [Expr::StringLiteral(prefix)] = call.arguments.args.as_ref() else {
+        return None;
+    };
+    if attr.attr.as_str() != "startswith" || !call.arguments.keywords.is_empty() {
+        return None;
+    }
+    Some((
+        &attr.value,
+        format!(" startswith {:?}", prefix.value.to_str()),
+    ))
 }
 
 fn scalar(arg: &Expr) -> Option<String> {

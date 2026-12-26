@@ -8,6 +8,7 @@ use super::{
     branches::{Arguments, classes, literal_truth},
 };
 use crate::predicates::{self, MAX_FIELDS};
+use crate::targets::DefinitionKey;
 pub(crate) use dispatch::Dispatch;
 pub(super) use dispatch::resolve;
 use ruff_python_ast::{self as ast, Expr, Stmt};
@@ -125,10 +126,19 @@ enum Root {
     Allocation(TextSize),
 }
 
+#[derive(Clone)]
+pub(super) struct ContextCall {
+    pub(super) method: DefinitionKey,
+    pub(super) fields: Vec<(String, bool)>,
+}
+
 #[derive(Default, Clone)]
 pub(super) struct Locals {
     values: BTreeMap<Root, Object>,
     reads: BTreeMap<TextSize, Option<Object>>,
+    pub(super) type_mutation: bool,
+    pub(super) context_calls: BTreeMap<TextSize, ContextCall>,
+    pub(super) conditional_writes: BTreeMap<TextSize, Vec<(String, bool)>>,
     pub(super) depth: usize,
 }
 
@@ -186,7 +196,7 @@ impl<'db> SemanticCollector<'_, 'db> {
                 if depth < MAX_FIELDS
                     && let Some(def) = classes::definition(self.model, &call.func)
                 {
-                    self.initial_fields(&mut result, def, call, depth);
+                    self.initial_fields(&mut result.fields, def, call, depth, false);
                 }
                 Some(result)
             }
@@ -242,14 +252,136 @@ impl<'db> SemanticCollector<'_, 'db> {
             .or_else(|| classes::constructor(model, default).map(|v| Object::new(Source::Exact(v))))
     }
 
+    // Only the first use of a fresh, self-returning async context can
+    // consume the constructor snapshot. Do not transfer through arbitrary
+    // __aenter__ code, intervening statements, or a replacement receiver.
+    pub(super) fn context_call(&mut self, stmt: &ast::StmtWith) {
+        let [item] = stmt.items.as_slice() else {
+            return;
+        };
+        let Some(Expr::Name(local)) = item.optional_vars.as_deref() else {
+            return;
+        };
+        let Some(constructor) = item.context_expr.as_call_expr() else {
+            return;
+        };
+        let first = match stmt.body.first() {
+            Some(Stmt::Try(t)) => t.body.first(),
+            other => other,
+        };
+        let Some(Stmt::For(iter)) = first else { return };
+        let Some(call) = iter.iter.as_call_expr() else {
+            return;
+        };
+        if !iter.is_async
+            || !matches!(&*call.func, Expr::Name(n) if n.id == local.id)
+            || !call.arguments.keywords.is_empty()
+            || !call
+                .arguments
+                .args
+                .iter()
+                .all(|a| a.is_literal_expr() || matches!(a, Expr::Name(n) if n.id != local.id))
+        {
+            return;
+        }
+        let Some(def) = classes::definition(self.model, &constructor.func) else {
+            return;
+        };
+        let Some((method, receiver)) = self.context_receiver(def) else {
+            return;
+        };
+        let mut fields = BTreeMap::new();
+        self.initial_fields(&mut fields, def, constructor, 0, true);
+        let mut out = Arguments::default();
+        for (field, value) in fields {
+            if value.literal_truth.is_some() {
+                value.bind(&format!("{receiver}.{field}"), &mut out);
+            }
+        }
+        if !out.known.is_empty() {
+            self.objects.context_calls.insert(
+                call.start(),
+                ContextCall {
+                    method,
+                    fields: out.known,
+                },
+            );
+        }
+    }
+
+    fn context_receiver(&self, mut def: Definition<'db>) -> Option<(DefinitionKey, String)> {
+        let db = self.model.db();
+        let mut receiver = None;
+        for _ in 0..32 {
+            let DefinitionKind::Class(class) = def.kind(db) else {
+                return None;
+            };
+            if !self.facade.project.contains_raw_file(def.file(db)) {
+                return None;
+            }
+            let module = self.facade.load_module(def.file(db));
+            let class = class.node(&module);
+            let methods = class.body.iter().filter_map(Stmt::as_function_def_stmt);
+            if !class.decorator_list.is_empty()
+                || methods.clone().any(|m| {
+                    matches!(
+                        m.name.as_str(),
+                        "__new__" | "__setattr__" | "__getattribute__" | "__getattr__"
+                    )
+                })
+            {
+                return None;
+            }
+            if receiver.is_none() {
+                let invoke = methods.clone().find(|m| m.name.as_str() == "__call__")?;
+                if !invoke.decorator_list.is_empty() {
+                    return None;
+                }
+                let scope = self.facade.function_scope(
+                    def.file(db),
+                    Some(&self.facade.definition_name(def)),
+                    invoke,
+                );
+                let method = self
+                    .facade
+                    .qualified_target(def, &scope)
+                    .definition()?
+                    .clone();
+                let name = invoke.parameters.iter_non_variadic_params().next()?.name();
+                receiver = Some((method, name.to_string()));
+            }
+            if let Some(enter) = methods.clone().find(|m| m.name.as_str() == "__aenter__") {
+                let [Stmt::Return(ret)] = enter.body.as_slice() else {
+                    return None;
+                };
+                let name = ret.value.as_ref()?.as_name_expr()?;
+                return (enter.is_async
+                    && enter.decorator_list.is_empty()
+                    && name.id.as_str()
+                        == enter
+                            .parameters
+                            .iter_non_variadic_params()
+                            .next()?
+                            .name()
+                            .as_str())
+                .then_some(receiver)
+                .flatten();
+            }
+            let [base] = class.bases() else { return None };
+            def = classes::definition(&SemanticModel::new(db, def.program_file(db)), base)?;
+        }
+        None
+    }
+
     // Inspect only plain instance stores in a statically selected __init__.
     // Conditional writes, custom setters or an escaping self cancel evidence.
     fn initial_fields(
         &self,
-        result: &mut Object,
+        result: &mut BTreeMap<String, Object>,
         mut def: Definition<'db>,
         call: &ast::ExprCall,
         depth: usize,
+        context: bool,
     ) {
         let db = self.model.db();
         for _ in 0..32 {
@@ -285,9 +417,14 @@ impl<'db> SemanticCollector<'_, 'db> {
                 return;
             };
             let mut fields = BTreeMap::new();
-            for stmt in &init.body {
+            for (index, stmt) in init.body.iter().enumerate() {
                 let (target, value) = match stmt {
                     Stmt::Expr(e) if e.value.is_string_literal_expr() => continue,
+                    Stmt::Expr(e)
+                        if index == 0 && context && base_initializer(&model, &e.value) =>
+                    {
+                        continue;
+                    }
                     Stmt::Pass(_) => continue,
                     Stmt::Assign(a) if a.targets.len() == 1 => (&a.targets[0], a.value.as_ref()),
                     Stmt::AnnAssign(a) => {
@@ -328,7 +465,7 @@ impl<'db> SemanticCollector<'_, 'db> {
                     fields.insert(field, object.captured());
                 }
             }
-            result.fields = fields;
+            *result = fields;
             return;
         }
     }
@@ -378,4 +515,25 @@ impl<'db> SemanticCollector<'_, 'db> {
             self.objects.values.insert(root, obj);
         }
     }
+}
+
+// A cooperative base initializer precedes the plain, unconditional
+// stores being read. Never infer the base class's own fields here.
+fn base_initializer(model: &SemanticModel<'_>, expr: &Expr) -> bool {
+    let Some(call) = expr.as_call_expr() else {
+        return false;
+    };
+    let Some(attr) = call.func.as_attribute_expr() else {
+        return false;
+    };
+    let Some(base) = attr.value.as_call_expr() else {
+        return false;
+    };
+    let db = model.db();
+    call.arguments.is_empty()
+        && attr.attr.as_str() == "__init__"
+        && base.arguments.is_empty()
+        && classes::definition(model, &base.func).is_some_and(|def| {
+            def.name(db).as_deref() == Some("super") && def.file(db).path(db).is_vendored_path()
+        })
 }

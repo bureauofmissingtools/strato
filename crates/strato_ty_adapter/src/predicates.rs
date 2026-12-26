@@ -169,6 +169,18 @@ fn contradicts_one(facts: &[(String, bool)], key: &str, expected: bool) -> bool 
                 })
         });
     }
+    // Literal strings use the same escaped, quoted representation on both
+    // sides. Drop just the final quote of the prefix, not the opening quote.
+    if let Some((path, prefix)) = key.split_once(" startswith ")
+        && let Some(prefix) = prefix.strip_suffix('"')
+        && let Some((_, actual)) = facts
+            .iter()
+            .filter(|(_, yes)| *yes)
+            .filter_map(|(k, _)| k.split_once(" equals "))
+            .find(|(p, v)| *p == path && v.starts_with('"'))
+    {
+        return actual.starts_with(prefix) != expected;
+    }
     if let Some((path, value)) = key.split_once(" equals ")
         && let Some((_, actual)) = facts
             .iter()

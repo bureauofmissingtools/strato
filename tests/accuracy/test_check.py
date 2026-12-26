@@ -39,6 +39,27 @@ class AccuracyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing async definition"):
             check.validate_sources(review, {"app.py": b"async def wait(): pass"})
 
+    def test_missing_route_and_impossible_direct_calls(self):
+        route = ("caller", "via", "callee")
+
+        def diagnostic(*names):
+            return {"chain": [{"function": n} for n in names]}
+
+        via = diagnostic("entry", *route, "open")
+        direct = diagnostic("entry", "caller", "callee", "open")
+        other = diagnostic("entry", "other", "via", "callee", "open")
+        for paths, missing, unexpected in (
+            ([], 1, 0),
+            ([other], 1, 0),
+            ([direct], 1, 1),
+            ([via, direct], 0, 1),
+            ([via, other], 0, 0),
+        ):
+            score = check.route_score(route, paths)
+            self.assertEqual(
+                (score["missing"], score["unexpected"]), (missing, unexpected)
+            )
+
     def test_exact_path_and_multiplicity(self):
         review = Review("app.py", {("run",): (direct(3, "time.sleep"),), ("safe",): ()})
         finding = {

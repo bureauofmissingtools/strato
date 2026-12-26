@@ -198,6 +198,11 @@ impl<'db> SemanticCollector<'_, 'db> {
             std::path::PathBuf::from(d.file(self.model.db()).path(self.model.db()).to_string())
         });
         let mut bindings = self.argument_bindings(call, signature);
+        if let Some(snapshot) = self.objects.context_calls.get(&call.start())
+            && target.definition() == Some(&snapshot.method)
+        {
+            bindings.known.extend_from_slice(&snapshot.fields);
+        }
         if external {
             if let Expr::Attribute(attr) = call.func.as_ref()
                 && matches!(
@@ -334,6 +339,31 @@ impl<'db> SemanticCollector<'_, 'db> {
         }
     }
 
+    // A static method accessed through an instance receives no implicit
+    // receiver. Explicit arguments must still invalidate their own objects.
+    fn static_method(&self, func: &Expr) -> bool {
+        let Some(def) = callbacks::callable(self.model, func) else {
+            return false;
+        };
+        let db = self.model.db();
+        let DefinitionKind::Function(method) = def.kind(db) else {
+            return false;
+        };
+        let module = self.facade.load_module(def.file(db));
+        let [decorator] = method.node(&module).decorator_list.as_slice() else {
+            return false;
+        };
+        if !matches!(&decorator.expression, Expr::Name(n) if n.id.as_str() == "staticmethod") {
+            return false;
+        }
+        let model = SemanticModel::new(db, def.program_file(db));
+        super::branches::classes::definition(&model, &decorator.expression).is_some_and(|d| {
+            d.name(db).as_deref() == Some("staticmethod")
+                && d.file(db).path(db).is_vendored_path()
+                && super::module_name(db, d.program_file(db)).as_deref() == Some("builtins")
+        })
+    }
+
     pub(super) fn call(&mut self, call: &ast::ExprCall, usage: Use) {
         let mut target = self.target(&call.func);
         for hook in self.constructor_hooks(&call.func) {
@@ -387,6 +417,7 @@ impl<'db> SemanticCollector<'_, 'db> {
                 self.visit_expr(arg);
             }
         }
+        let project_call = target.definition().is_some();
         self.emit_call(call, target, usage, false);
         for keyword in &call.arguments.keywords {
             self.visit_expr(&keyword.value);
@@ -396,7 +427,10 @@ impl<'db> SemanticCollector<'_, 'db> {
         } else {
             self.visit_expr(&call.func);
         }
-        if let Expr::Attribute(attr) = &*call.func {
+        if let Expr::Attribute(attr) = &*call.func
+            && attr.value.is_name_expr()
+            && !(project_call && self.static_method(&call.func))
+        {
             self.escape(&attr.value);
         }
         if type_check {
@@ -537,6 +571,7 @@ impl<'db> SemanticCollector<'_, 'db> {
                 let frame = super::imports::ImportFrame::new(&function.body);
                 let previous = std::mem::replace(&mut self.imports.frame, frame);
                 let objects = std::mem::take(&mut self.objects);
+                self.objects.type_mutation = super::branches::changes_class(function, self.source);
                 self.visit_body(&function.body);
                 self.objects = objects;
                 self.imports.frame = previous;
