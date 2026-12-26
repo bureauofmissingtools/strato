@@ -1,0 +1,229 @@
+[
+  {
+    "name": "Pi",
+    "bin": "pi-acp",
+    "args": [],
+    "requires": [
+      "pi"
+    ]
+  },
+  {
+    "name": "OpenClaw",
+    "bin": "openclaw",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Codex",
+    "bin": "codex-acp",
+    "args": [],
+    "requires": []
+  },
+  {
+    "name": "Claude Code",
+    "bin": "claude-agent-acp",
+    "args": [],
+    "requires": []
+  },
+  {
+    "name": "Gemini CLI",
+    "bin": "gemini",
+    "args": [
+      "--acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Cursor",
+    "bin": "cursor-agent",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "GitHub Copilot",
+    "bin": "copilot",
+    "args": [
+      "--acp",
+      "--stdio"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Ante",
+    "bin": "ante",
+    "args": [
+      "acp"
+    ],
+    "requires": [
+      "ante-acp"
+    ]
+  },
+  {
+    "name": "DeepSeek Harness",
+    "bin": "dsh",
+    "args": [
+      "--profile",
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Devin",
+    "bin": "devin",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Factory Droid",
+    "bin": "droid",
+    "args": [
+      "exec",
+      "--output-format",
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "fx",
+    "bin": "fx",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Goose",
+    "bin": "goose",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Grok Build",
+    "bin": "grok",
+    "args": [
+      "agent",
+      "stdio"
+    ],
+    "requires": []
+  },
+  {
+    "name": "iFlow",
+    "bin": "iflow",
+    "args": [
+      "--experimental-acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Junie",
+    "bin": "junie",
+    "args": [
+      "--acp=true"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Kilo Code",
+    "bin": "kilo",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Kimi Code",
+    "bin": "kimi",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Kiro",
+    "bin": "kiro-cli-chat",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "MCode",
+    "bin": "mcode",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Octomind",
+    "bin": "octomind",
+    "args": [
+      "acp",
+      "developer:general"
+    ],
+    "requires": []
+  },
+  {
+    "name": "OpenCode",
+    "bin": "opencode",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Poolside",
+    "bin": "pool",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Qoder",
+    "bin": "qodercli",
+    "args": [
+      "--acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Qwen Code",
+    "bin": "qwen",
+    "args": [
+      "--acp"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Trae",
+    "bin": "traecli",
+    "args": [
+      "acp",
+      "serve"
+    ],
+    "requires": []
+  },
+  {
+    "name": "Mistral Vibe",
+    "bin": "vibe-acp",
+    "args": [],
+    "requires": []
+  },
+  {
+    "name": "ZeroClaw",
+    "bin": "zeroclaw",
+    "args": [
+      "acp"
+    ],
+    "requires": []
+  }
+]

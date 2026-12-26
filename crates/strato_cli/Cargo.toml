@@ -14,6 +14,12 @@ name = "strato"
 path = "src/main.rs"
 
 [dependencies]
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache", "unstable-rendered-line-info"] }
+mise-agent-env = "2026.12.1"
+is_ci = "1.2.0"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+command-group = "5.0.1"
+which = "7"
 toml.workspace = true
 serde.workspace = true
 clap.workspace = true
@@ -32,5 +38,7 @@ workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tikv-jemallocator = "0.8.0"
-rustix = { version = "1.1.6", features = ["net", "process", "event"] }
 sha2.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["net", "process", "event", "termios"] }

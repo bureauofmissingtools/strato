@@ -42,7 +42,9 @@ See [supported platforms and version pinning](https://missingtools.dev/strato/in
 
 ## Choose a fix and measure it
 
-Strato groups blocking sites by function and operation, separates tests and examples, and shows up to three candidates. Run `strato check . --details` for all groups.
+On `main`, `strato check .` opens a [keyboard review](https://missingtools.dev/strato/error-reporting-diagnostics.html#review-in-the-terminal) when you run it directly in a supported terminal. Use ↑/↓ to choose a fix, ←/→ to compare callers, **Enter** for next steps and **c** for coverage. Press **a** to preview an optional question for an installed coding agent. Sending requires [acpx](https://github.com/openclaw/acpx), a local agent or adapter and confirmation with **Shift+Y**. Press **q** to return to the shell.
+
+For a plain report, use `strato check . --output text`. It shows up to three candidates and separates application paths from tests and examples. Use `--details` for all groups. Pipes and CI stay non-interactive by default.
 
 To see how often supported calls run, [record a trusted asyncio workload](https://missingtools.dev/strato/runtime.html) before and after your change. For example, if your project has a representative workload, run `strato record -- python workload.py`. This executes your program. Compare throughput or latency under the same load and rerun `strato check .` to verify the fix.
 

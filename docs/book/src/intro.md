@@ -24,6 +24,8 @@ uvx strato check .
 
 Strato shows the file, line, and call chain for each finding. Here, `STRATO002` on line 7 traces `handler → helper → time.sleep` and the check exits with code 1. A [clean run](./known-limitations-scope-boundaries.md) covers only the calls Strato could resolve.
 
+On `main`, the [interactive review](./error-reporting-diagnostics.md#review-in-the-terminal) opens in supported terminals. Press **q** to exit or use `--output text` for plain output.
+
 ### Advanced
 
 [Run the unstable version or build from source](./installation.md).

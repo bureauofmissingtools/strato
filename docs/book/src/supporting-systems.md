@@ -10,6 +10,12 @@ Pass files or directories that belong to one project. File arguments with a proj
 
 Use `strato check` to report blocking calls and enforce a finding budget. Use [`--explain-coverage`](#inspect-coverage) to investigate coverage, [`--impact`](./impact.md) to compare fixes and [`diff`](./ci.md#compare-two-revisions) to catch new paths. To measure a trusted Python workload, see [`record`](./runtime.md).
 
+## Interactive and scripted use
+
+On `main`, an ordinary `strato check` opens the [interactive review](./error-reporting-diagnostics.md#review-in-the-terminal) when Strato recognizes a foreground command from an interactive shell. It also recognizes common `uvx` and `uv run` launches. All three standard streams must be terminals and the window must be at least 30 columns by 8 rows.
+
+Automatic review stays off for pipes, redirected input or output, CI, detected coding agents, `NO_COLOR`, `NONINTERACTIVE`, dumb terminals and unfamiliar launchers. Detection is best effort. **Use `--output text` in scripts that inherit a terminal**, especially those that emulate interactive shells. Explicit output formats, quiet or verbose output, `--details`, `--all-paths`, baseline writing, coverage and impact reports stay non-interactive. Configured JSON and SARIF reports also stay non-interactive.
+
 ## Check options
 
 ```text
@@ -19,7 +25,8 @@ strato check [PATHS...] [OPTIONS]
 | Option | Behavior |
 |--------|----------|
 | `--config PATH` | Use an explicit TOML configuration file. |
-| `--output FORMAT` | Choose `text` (default), `json`, or `sarif`. |
+| `--output FORMAT` | Request non-interactive `text`, `json` or `sarif`. |
+| `--tui` | Explicitly request review in a usable foreground terminal, including an unrecognized shell. |
 | `--severity LEVEL` | Choose `error` (default) or `warning`. Warning findings are advisory by default. |
 | `--strict` | Activate both analysis coverage checks. |
 | `--write-baseline PATH` | Record accepted interventions in a versioned JSON file. |

@@ -36,7 +36,7 @@ pub(crate) fn run(project: Project, output: ReportFormat) -> i32 {
     })
 }
 
-fn gap_advice(coverage: &Coverage, include_calls: bool) -> Vec<&'static str> {
+pub(crate) fn gap_advice(coverage: &Coverage, include_calls: bool) -> Vec<&'static str> {
     let mut advice = Vec::new();
     if !coverage.failed_files.is_empty() {
         advice

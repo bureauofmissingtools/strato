@@ -2,6 +2,34 @@
 
 Start at the highlighted expression, then follow `chain` from the async entry to the operation that can block. The first useful fix may be several frames away from the highlighted line.
 
+## Review in the terminal
+
+On `main`, run `strato check .` directly in your terminal. Try the [profile example](./problem-statement-motivation.md) before and after moving the read off the event loop. The first check shows the path from `handler` to `Path.read_text` and exits 1. After the fix, expect zero findings and exit 0. Use **q** to leave the review and keep a text summary in the terminal. Your choices in the review never change the check status.
+
+| Key | Action |
+| --- | --- |
+| ↑ / ↓ | Select a ranked group. On narrow screens, one group fills the screen. |
+| ← / → or Tab | Cycle through paths in the selected group. Compare the async boundary with the blocking site. |
+| Enter | Review the suggested fix, its projected effect when available and what to measure. |
+| c | Check warnings, unresolved calls and policy failures, even on a passing run. |
+| Page Up / Page Down | Scroll long explanations. Space also pages down. |
+| a | Choose a coding agent. |
+| Esc | Go back or cancel a pending request. From findings, exit the review. |
+
+For example, the [shared renderer](./impact.md#compare-helpers) has two callers. Select `render_page` and switch between `dashboard` and `preview`. Offloading the renderer would clear only one entry. The counter read still blocks `dashboard`. A projection counts paths. To tell whether other tasks finish sooner, [measure a trusted workload](./runtime.md).
+
+### Ask a coding agent
+
+Press **a** to list supported agents, with locally detected adapters first. Select an agent and press **Enter**. You can preview a request without installing anything. Strato checks executable names on your search path. It skips relative locations, the current directory, the analyzed project and their subdirectories. Opening the list never installs or contacts an agent.
+
+To send a request, install [acpx](https://github.com/openclaw/acpx) with `npm install -g acpx` and set up the selected agent with its Agent Client Protocol (ACP) support. For example, OpenCode provides `opencode acp` directly. Codex needs the separate `codex-acp` adapter. Install the commands shown in the picker outside the project, sign in and reopen the list. Detection only confirms that the executables are present.
+
+Review both executable paths and the exact message. The selected group and path come first among the findings. The message samples up to three groups, three paths per group and eight lines of coverage. It marks omissions and truncates long reports. Check file names, function names and warnings for sensitive information.
+
+**Shift+Y** sends the preview to the selected agent and displays its reply. **Esc** backs out before sending. After sending, cancellation can stop the local process but cannot recall the data. A failed request leaves the original report available.
+
+Strato runs acpx in a temporary directory, passes the prompt over standard input and asks for advice without edits. It disables acpx file access, terminal commands and MCP servers and denies permission requests. The agent can still use its own tools, account and provider. It may contact a remote service, retain the request or incur charges. Only use an agent you trust.
+
 ## Choose what to review
 
 Strato 0.2.0 and later start a text report with a table. **Paths** count unsuppressed findings. **Sites** count distinct terminal file, line and column positions. A shared helper can appear in both the test and application rows and count once in the total. A thousand test callers can still lead to one fix.

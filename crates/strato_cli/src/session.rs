@@ -22,18 +22,32 @@ use rustix::{
     process::{getegid, geteuid},
 };
 use sha2::{Digest, Sha256};
-use strato_core::{
-    AnalysisOptions, AnalysisSession, discovery::discover_paths, impact::check_discovered,
-};
+use strato_core::{AnalysisOptions, AnalysisSession, discovery::discover_paths};
+
+use super::{View, output::review::Review};
 
 const WORKER: &str = "strato-session";
+const REVIEW_WORKER: &str = "strato-review-session";
+
+pub(super) fn worker_view() -> Option<bool> {
+    let name = env::args_os().next()?;
+    if name == REVIEW_WORKER {
+        Some(true)
+    } else if name == WORKER {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 // Even compact projects can resolve substantial installed dependencies.
 // Keep tiny commands in-process to avoid worker startup and retained memory.
 const MIN_SOURCE_BYTES: usize = 32 * 1024;
 const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 
-fn address() -> io::Result<SocketAddr> {
+fn address(review: bool) -> io::Result<SocketAddr> {
     let mut hash = Sha256::new();
+    hash.update([u8::from(review)]);
     hash.update(geteuid().as_raw().to_le_bytes());
     hash.update(getegid().as_raw().to_le_bytes());
     for path in [
@@ -66,19 +80,32 @@ fn address() -> io::Result<SocketAddr> {
     SocketAddr::from_abstract_name(hash.finalize())
 }
 
-fn receive(mut input: impl Read) -> Option<i32> {
+fn receive(mut input: impl Read, interactive: bool) -> Option<i32> {
     // Buffer one complete response so a dying worker can be retried locally
     // without printing partial results. No diagnostics are persisted.
-    let mut header = [0u8; 5];
+    let mut header = [0u8; 9];
     input.read_exact(&mut header).ok()?;
-    let size = u32::from_le_bytes(header[1..].try_into().ok()?) as usize;
-    if header[0] > 1 || size > MAX_RESPONSE {
+    let size = u32::from_le_bytes(header[1..5].try_into().ok()?) as usize;
+    let review_size = u32::from_le_bytes(header[5..].try_into().ok()?) as usize;
+    if header[0] > 1
+        || size > MAX_RESPONSE
+        || review_size > size
+        || (!interactive && review_size != 0)
+    {
         return None;
     }
     let mut bytes = vec![0; size];
     input.read_exact(&mut bytes).ok()?;
+    let (review, bytes) = bytes.split_at(review_size);
+    if !review.is_empty() {
+        let review: Review = serde_json::from_slice(review).ok()?;
+        if review.exit_code != i32::from(header[0]) {
+            return None;
+        }
+        super::tui::run(&review);
+    }
     Some(super::write_output(header[0].into(), |out| {
-        out.write_all(&bytes)
+        out.write_all(bytes)
     }))
 }
 
@@ -86,15 +113,10 @@ fn trusted(socket: &UnixStream) -> bool {
     socket_peercred(socket).is_ok_and(|peer| peer.uid == geteuid() && peer.gid == getegid())
 }
 
-pub(super) fn check(
-    paths: &[PathBuf],
-    options: &AnalysisOptions,
-    quiet: bool,
-    details: bool,
-) -> Option<i32> {
-    let address = address().ok()?;
-    if env::args_os().next().is_some_and(|s| s == WORKER) {
-        let result = serve(&address, paths, options, quiet, details);
+pub(super) fn check(paths: &[PathBuf], options: &AnalysisOptions, view: View) -> Option<i32> {
+    let address = address(view.review()).ok()?;
+    if worker_view().is_some() {
+        let result = serve(&address, paths, options, view);
         return Some(if result.is_ok() { 0 } else { 2 });
     }
     if let Ok(stream) = UnixStream::connect_addr(&address) {
@@ -104,30 +126,21 @@ pub(super) fn check(
         stream
             .set_read_timeout(Some(Duration::from_secs(30)))
             .ok()?;
-        return receive(stream);
+        return receive(stream, view.review());
     }
     // Avoid resident databases and process creation for small projects.
     let manifest = discover_paths(paths, options).ok()?;
     if !manifest.config.session_enabled
         || manifest.files.iter().map(|f| f.source.len()).sum::<usize>() < MIN_SOURCE_BYTES
     {
-        let result = check_discovered(None, manifest, paths, options, |diagnostics| {
-            if details {
-                std::collections::BTreeSet::new()
-            } else {
-                super::output::text::candidates(diagnostics)
-            }
-        });
-        return Some(match result {
-            Ok((analysis, projections)) => super::write_output(analysis.exit_code, |out| {
-                super::render(out, &analysis, quiet, details, &projections)
-            }),
+        return Some(match view.analyze(None, manifest, paths, options) {
+            Ok((analysis, projections)) => view.present(&analysis, &projections),
             Err(error) => super::handle_error(error),
         });
     }
     drop(manifest);
     let mut child = Command::new("/proc/self/exe")
-        .arg0(WORKER)
+        .arg0(if view.review() { REVIEW_WORKER } else { WORKER })
         .args(env::args_os().skip(1))
         .process_group(0)
         .stdin(Stdio::null())
@@ -135,7 +148,7 @@ pub(super) fn check(
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let response = receive(child.stdout.take()?);
+    let response = receive(child.stdout.take()?, view.review());
     if response.is_none() {
         let _ = child.wait();
     }
@@ -146,8 +159,7 @@ fn serve(
     address: &SocketAddr,
     paths: &[PathBuf],
     options: &AnalysisOptions,
-    quiet: bool,
-    details: bool,
+    view: View,
 ) -> io::Result<()> {
     let listener = UnixListener::bind_addr(address)?;
     // Locks are automatically released on exit, including a killed worker.
@@ -163,22 +175,15 @@ fn serve(
         if !manifest.config.session_enabled {
             return Err(io::Error::other("session disabled"));
         }
-        let (analysis, projections) = check_discovered(
-            Some(&mut session),
-            manifest,
-            paths,
-            options,
-            |diagnostics| {
-                if details {
-                    std::collections::BTreeSet::new()
-                } else {
-                    super::output::text::candidates(diagnostics)
-                }
-            },
-        )
-        .map_err(io::Error::other)?;
+        let (analysis, projections) = view
+            .analyze(Some(&mut session), manifest, paths, options)
+            .map_err(io::Error::other)?;
         let mut bytes = Vec::new();
-        super::render(&mut bytes, &analysis, quiet, details, &projections)?;
+        if view.review() && analysis.output_format == strato_core::types::OutputFormat::Text {
+            serde_json::to_writer(&mut bytes, &Review::new(&analysis, &projections))?;
+        }
+        let review_size = u32::try_from(bytes.len()).map_err(io::Error::other)?;
+        view.render(&mut bytes, &analysis, &projections)?;
         if bytes.len() > MAX_RESPONSE {
             return Err(io::Error::other("large response"));
         }
@@ -188,6 +193,7 @@ fn serve(
                 .map_err(io::Error::other)?
                 .to_le_bytes(),
         )?;
+        out.write_all(&review_size.to_le_bytes())?;
         out.write_all(&bytes)?;
         out.flush()
     };
@@ -227,11 +233,12 @@ mod tests {
     fn incomplete_or_invalid_replies_fall_back_before_output() {
         for bytes in [
             &[][..],
-            &[1, 4, 0, 0, 0, 1],
-            &[3, 0, 0, 0, 0],
-            &[0, 0, 0, 0, 5],
+            &[1, 4, 0, 0, 0, 0, 0, 0, 0, 1],
+            &[1, 0, 0, 0, 0, 5, 0, 0, 0],
+            &[3, 0, 0, 0, 0, 0, 0, 0, 0],
+            &[0, 0, 0, 0, 5, 0, 0, 0, 0],
         ] {
-            assert_eq!(receive(bytes), None);
+            assert_eq!(receive(bytes, false), None);
         }
     }
 }

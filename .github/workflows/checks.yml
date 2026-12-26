@@ -28,6 +28,8 @@ jobs:
         run: |
           cargo build --locked -p strato_cli
           python scripts/check_docs.py target/debug/strato
+      - name: Check terminal review and agent handoff in a foreground shell
+        run: python tests/test_terminal.py
       - name: Build and exercise the manual
         run: |
           sh scripts/install-docs.sh

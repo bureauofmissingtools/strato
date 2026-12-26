@@ -19,6 +19,12 @@ flowchart TD
 
 The [core entry point](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/lib.rs) releases the facade before building the graph. The graph builder consumes Strato-owned declarations and normalized facts. It applies annotations while registering nodes. Only syntax and discovery metadata can persist on disk. A short-lived [session](./analysis-pipeline.md#in-memory-sessions) can retain the underlying database in memory between checks.
 
+## Terminal review
+
+The CLI builds an in-memory view from the completed check, retaining individual callers and reusing the text report’s ranking and helper projections. [Ratatui](https://ratatui.rs/) runs only in the foreground client. On Linux, interactive and plain sessions have distinct socket identities. The worker returns review data and the text summary together, so selecting another caller requires no new analysis. Strato keeps review state in memory.
+
+The [registry generator](https://github.com/bureauofmissingtools/strato/blob/main/scripts/update_agents.mjs) uses the pinned [acpx registry](https://github.com/openclaw/acpx) to select portable, locally installed launchers. Run `node scripts/update_agents.mjs` to regenerate the embedded list after updating the package version and checksum. Only an explicit [send](./error-reporting-diagnostics.md#ask-a-coding-agent) starts acpx.
+
 ## Public API contract (`strato_core`)
 
 Call `analyze_path_with_options` for one path or `analyze_paths_with_options` to select several paths in one project. Library defaults preserve individual interventions. To match CLI grouping, create a mutable `AnalysisOptions` value with `AnalysisOptions::defaults()` and set its `group_by_site` field to `true`.

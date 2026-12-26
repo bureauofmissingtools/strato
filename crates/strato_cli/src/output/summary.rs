@@ -47,6 +47,9 @@ pub(super) struct Candidate<'a> {
     pub guidance: &'a str,
     #[serde(skip)]
     pub diagnostic: &'a Diagnostic,
+    /// Only the interactive review needs to navigate beyond the representative.
+    #[serde(skip)]
+    pub members: Vec<&'a Diagnostic>,
 }
 
 // Ordering represents inspection priority, never an estimate of elapsed time.
@@ -240,6 +243,14 @@ impl<'a> Summary<'a> {
     }
 
     pub fn new(diagnostics: &'a [Diagnostic]) -> Self {
+        Self::build(diagnostics, false)
+    }
+
+    pub fn for_review(diagnostics: &'a [Diagnostic]) -> Self {
+        Self::build(diagnostics, true)
+    }
+
+    fn build(diagnostics: &'a [Diagnostic], keep_members: bool) -> Self {
         let owners = common_helpers(diagnostics);
         let mut sites = BTreeSet::new();
         let mut origins = BTreeMap::<_, Counts>::new();
@@ -286,10 +297,14 @@ impl<'a> Summary<'a> {
                         context: d.context,
                         guidance: guidance(d),
                         diagnostic: d,
+                        members: Vec::new(),
                     },
                     BTreeSet::new(),
                 )
             });
+            if keep_members {
+                candidate.members.push(d);
+            }
             candidate.categories.insert(d.category);
             candidate.operations.insert(&operation.function);
             candidate.sites += usize::from(locations.insert(site(d)));

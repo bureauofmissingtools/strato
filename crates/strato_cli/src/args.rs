@@ -26,7 +26,13 @@ pub(crate) enum Command {
     Check {
         #[command(flatten)]
         project: Project,
-        /// Output format.
+        /// Open the interactive review in a foreground terminal, even in an unfamiliar shell.
+        #[arg(hide_short_help = true, help_heading = "Display", long, conflicts_with_all = [
+            "output", "explain_coverage", "impact", "write_baseline", "all_paths",
+            "details", "quiet", "verbose",
+        ])]
+        tui: bool,
+        /// Choose a non-interactive format. Defaults to interactive review in a human terminal.
         #[arg(long, value_enum)]
         output: Option<OutputFormat>,
         /// Show only coverage and environment details (text or JSON). Only coverage gates apply.

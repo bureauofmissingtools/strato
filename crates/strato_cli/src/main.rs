@@ -1,12 +1,15 @@
 //! Strato command-line entry point.
 
+mod agents;
 mod args;
 mod coverage;
 mod diff;
+mod interactive;
 mod output;
 mod runtime;
 #[cfg(target_os = "linux")]
 mod session;
+mod tui;
 
 use args::{Cli, Command};
 use clap::Parser;
@@ -42,6 +45,7 @@ fn run(cli: Cli) -> i32 {
         } => diff::run(revision.as_deref(), staged, output, fail_on_coverage_loss),
         Command::Check {
             project,
+            tui,
             output,
             explain_coverage,
             impact,
@@ -64,19 +68,110 @@ fn run(cli: Cli) -> i32 {
                 group_by_site: !all_paths,
                 ..common
             };
-            run_check(&paths, &options, quiet, verbose, details || all_paths)
+            let details = details || all_paths;
+            let view = if !quiet
+                && verbose == 0
+                && !details
+                && output.is_none()
+                && options.write_baseline.is_none()
+                && wants_review(tui)
+            {
+                View::Review
+            } else {
+                View::Report { quiet, details }
+            };
+            run_check(&paths, &options, verbose, view)
         }
+    }
+}
+
+fn wants_review(force: bool) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some(review) = session::worker_view() {
+        return review;
+    }
+    if force {
+        interactive::terminal()
+    } else {
+        interactive::available()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum View {
+    Report { quiet: bool, details: bool },
+    Review,
+}
+
+impl View {
+    fn review(self) -> bool {
+        matches!(self, Self::Review)
+    }
+
+    // A worker never opens the terminal. It returns the same presentation data
+    // the foreground process would have built, over the private session socket.
+    fn analyze(
+        self,
+        session: Option<&mut strato_core::AnalysisSession>,
+        manifest: strato_core::types::FileManifest,
+        paths: &[std::path::PathBuf],
+        options: &AnalysisOptions,
+    ) -> Result<(strato_core::AnalysisOutput, Projections), AnalysisError> {
+        let mut expanded;
+        let options = if self.review() && manifest.config.output_format == OutputFormat::Text {
+            expanded = options.clone();
+            expanded.group_by_site = false;
+            &expanded
+        } else {
+            options
+        };
+        strato_core::impact::check_discovered(session, manifest, paths, options, |diagnostics| {
+            if matches!(self, Self::Report { details: true, .. }) {
+                std::collections::BTreeSet::new()
+            } else {
+                output::text::candidates(diagnostics)
+            }
+        })
+    }
+
+    fn render(
+        self,
+        out: &mut impl Write,
+        analysis: &strato_core::AnalysisOutput,
+        projections: &Projections,
+    ) -> io::Result<()> {
+        let (quiet, details) = match self {
+            Self::Report { quiet, details } => (quiet, details),
+            Self::Review if analysis.output_format == OutputFormat::Text => {
+                let mut text = Vec::new();
+                output::text::render(&mut text, analysis, false, false, projections)?;
+                return out.write_all(
+                    output::review::scrollback(&String::from_utf8_lossy(&text)).as_bytes(),
+                );
+            }
+            Self::Review => (false, false),
+        };
+        render(out, analysis, quiet, details, projections)
+    }
+
+    fn present(self, analysis: &strato_core::AnalysisOutput, projections: &Projections) -> i32 {
+        if self.review() && analysis.output_format == OutputFormat::Text {
+            tui::run(&output::review::Review::new(analysis, projections));
+        }
+        write_output(analysis.exit_code, |out| {
+            self.render(out, analysis, projections)
+        })
     }
 }
 
 fn run_check(
     paths: &[std::path::PathBuf],
     options: &AnalysisOptions,
-    quiet: bool,
     verbose: u8,
-    details: bool,
+    view: View,
 ) -> i32 {
-    if verbose > 0 && !quiet {
+    let progress = verbose > 0 && !matches!(view, View::Report { quiet: true, .. });
+    if progress {
         for path in paths {
             eprintln!("Analyzing {}", path.display());
         }
@@ -85,24 +180,19 @@ fn run_check(
     if !options.no_cache
         && options.write_baseline.is_none()
         && verbose == 0
-        && let Some(status) = session::check(paths, options, quiet, details)
+        && let Some(status) = session::check(paths, options, view)
     {
         return status;
     }
-    let result = if details {
-        strato_core::analyze_paths_with_options(paths, options)
-            .map(|check| (check, Projections::new()))
-    } else {
-        strato_core::impact::check_with_impact(paths, options, output::text::candidates)
-    };
+    let result = strato_core::discovery::discover_paths(paths, options)
+        .map_err(AnalysisError::from)
+        .and_then(|manifest| view.analyze(None, manifest, paths, options));
     match result {
         Ok((analysis, projections)) => {
-            if !quiet {
+            if progress {
                 print_progress(&analysis, verbose);
             }
-            write_output(analysis.exit_code, |out| {
-                render(out, &analysis, quiet, details, &projections)
-            })
+            view.present(&analysis, &projections)
         }
         Err(error) => handle_error(error),
     }
