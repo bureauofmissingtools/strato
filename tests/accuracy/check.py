@@ -14,7 +14,16 @@ from collections import Counter
 from pathlib import Path
 from zipfile import BadZipFile
 
-from reviews import FLOWER_WAIT, INLINE, ORIGINAL, ROUTES, Finding, Review
+from reviews import (
+    FLOWER_WAIT,
+    FOREIGN_REVIEW,
+    FOREIGN_SOURCE,
+    INLINE,
+    ORIGINAL,
+    ROUTES,
+    Finding,
+    Review,
+)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "benchmark"))
@@ -317,6 +326,17 @@ def main() -> None:
                     label = f"{name}/original"
                     if not scan(binary, root, files, reviews, label, args.audit_dir):
                         failed = True
+                    if name == "homeassistant":
+                        label = f"{name}/foreign"
+                        module = FOREIGN_REVIEW.module
+                        with (root / module).open("xb") as caller:
+                            caller.write(FOREIGN_SOURCE)
+                        files[module] = FOREIGN_SOURCE
+                        reviews.append(FOREIGN_REVIEW)
+                        if not scan(
+                            binary, root, files, reviews, label, args.audit_dir
+                        ):
+                            failed = True
                     continue
                 for variant, source, review in variants(
                     name, files[ORIGINAL[name].module]

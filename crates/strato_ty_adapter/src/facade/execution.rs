@@ -364,6 +364,32 @@ impl<'db> SemanticCollector<'_, 'db> {
         })
     }
 
+    // A submitted coroutine executes on the destination loop. Record the
+    // selected definition without adding an inline call from the submitter.
+    fn submission(&mut self, call: &ast::ExprCall, threadsafe: bool) {
+        let Some(coro) = call
+            .arguments
+            .find_positional(0)
+            .or_else(|| call.arguments.find_keyword("coro").map(|kw| &kw.value))
+        else {
+            return;
+        };
+        let module = self.facade.load_module(self.model.file());
+        if let Some(Expr::Call(invocation)) = self.origin(&module, coro)
+            && let ResolvedTarget::FirstPartyDefinition(key) = self.target(&invocation.func)
+        {
+            // Local loop runners are classified with their module. A runner
+            // in a different module can also start a framework coroutine.
+            let same_file = key
+                .as_str()
+                .rsplit_once(':')
+                .is_some_and(|(path, _)| path == self.model.file_path().as_str());
+            if threadsafe || !same_file {
+                self.submitted.insert(key);
+            }
+        }
+    }
+
     pub(super) fn call(&mut self, call: &ast::ExprCall, usage: Use) {
         let mut target = self.target(&call.func);
         for hook in self.constructor_hooks(&call.func) {
@@ -374,6 +400,22 @@ impl<'db> SemanticCollector<'_, 'db> {
             }
         }
         let use_args = if let ResolvedTarget::ExternalQualifiedNames(names) = &target {
+            if (names.contains("asyncio.run_coroutine_threadsafe")
+                || names.contains("asyncio.tasks.run_coroutine_threadsafe"))
+                && !super::branches::threads::application_destination(self, call)
+            {
+                self.submission(call, true);
+            } else if names.iter().any(|name| {
+                matches!(
+                    name.as_str(),
+                    "asyncio.run"
+                        | "asyncio.runners.run"
+                        | "asyncio.Runner.run"
+                        | "asyncio.runners.Runner.run"
+                ) || name.ends_with(".run_until_complete")
+            }) {
+                self.submission(call, false);
+            }
             if names.contains("importlib.reload") {
                 self.reload(call);
             }

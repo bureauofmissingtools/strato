@@ -351,3 +351,202 @@ async def run(other):
     lines.sort_unstable();
     assert_eq!(lines, [6, 7, 13, 15, 17]);
 }
+
+fn home_assistant_project() -> tempfile::TempDir {
+    let root = project(
+        r"from homeassistant.components.app import relay
+async def external(f):
+    relay(f)
+
+import asyncio
+from homeassistant.components.app import transferred, other_runner
+def run(f):
+    asyncio.run(other_runner(f))
+def post(other_loop, f):
+    asyncio.run_coroutine_threadsafe(transferred(f), other_loop)
+",
+    );
+    let package = root.path().join("homeassistant");
+    for sub in ["", "components", "helpers"] {
+        let dir = package.join(sub);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("__init__.py"), "").unwrap();
+    }
+    fs::write(
+        package.join("core.py"),
+        r"import asyncio
+class HomeAssistant:
+    def __init__(self):
+        self.loop = asyncio.get_running_loop()
+        self.loop_thread_id = self.loop._thread_id
+",
+    )
+    .unwrap();
+    fs::write(
+        package.join("bootstrap.py"),
+        r"from homeassistant.helpers import frame
+from homeassistant.core import HomeAssistant
+async def start():
+    frame.async_setup(HomeAssistant())
+",
+    )
+    .unwrap();
+    fs::write(
+        package.join("components/app.py"),
+        r"import asyncio
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import frame
+
+def submit_back(hass: HomeAssistant, f):
+    asyncio.run_coroutine_threadsafe(return_to_app(f), hass.loop)
+async def return_to_app(f):
+    relay(f)
+def relay(f):
+    frame.report(f)
+async def transferred(f):
+    relay(f)
+async def other_runner(f):
+    relay(f)
+async def async_setup_entry(f):
+    await transferred(f)
+async def foreign_object(other, f):
+    frame.unknown(other, f)
+async def shadowed(holder, f):
+    frame.shadow(holder, f)
+",
+    )
+    .unwrap();
+    fs::write(
+        package.join("components/other.py"),
+        r"import asyncio
+from homeassistant.components.app import relay
+async def private_loop(f):
+    relay(f)
+def start(f):
+    asyncio.run(private_loop(f))
+",
+    )
+    .unwrap();
+    fs::write(
+        package.join("helpers/frame.py"),
+        r"from homeassistant.core import HomeAssistant
+from concurrent.futures import Future
+import threading
+class Holder:
+    hass: HomeAssistant | None = None
+_hass = Holder()
+def async_setup(hass: HomeAssistant):
+    _hass.hass = hass
+def report(f: Future):
+    if (hass := _hass.hass) is None:
+        raise RuntimeError
+    if hass.loop_thread_id != threading.get_ident():
+        f.result()
+def unknown(hass: HomeAssistant, f: Future):
+    if hass.loop_thread_id != threading.get_ident():
+        f.result()
+
+def shadow(_hass: Holder, f: Future):
+    if (hass := _hass.hass) is None:
+        raise RuntimeError
+    if hass.loop_thread_id != threading.get_ident():
+        f.result()
+",
+    )
+    .unwrap();
+
+    root
+}
+
+#[test]
+fn only_home_assistant_loop_entries_own_the_registered_instance() {
+    let root = home_assistant_project();
+    let package = root.path().join("homeassistant");
+    let callers = || {
+        let report = analyze_path_with_options(root.path(), &AnalysisOptions::defaults())
+            .unwrap()
+            .report;
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        let mut callers = Vec::new();
+        for diagnostic in report.diagnostics {
+            assert!(
+                diagnostic
+                    .chain
+                    .last()
+                    .unwrap()
+                    .function
+                    .ends_with("Future.result")
+            );
+            callers.push(diagnostic.chain[0].function.clone());
+        }
+        callers.sort();
+        callers
+    };
+    assert_eq!(
+        callers(),
+        [
+            "external",
+            "foreign_object",
+            "other_runner",
+            "private_loop",
+            "shadowed",
+            "transferred"
+        ]
+    );
+
+    // The same package and field names are insufficient if the constructor
+    // takes its loop from elsewhere, or if no startup registration resolves.
+    let core = package.join("core.py");
+    let original = fs::read_to_string(&core).unwrap();
+    fs::write(
+        &core,
+        original.replace("get_running_loop", "new_event_loop"),
+    )
+    .unwrap();
+    let all = [
+        "async_setup_entry",
+        "external",
+        "foreign_object",
+        "other_runner",
+        "private_loop",
+        "return_to_app",
+        "shadowed",
+        "transferred",
+    ];
+    assert_eq!(callers(), all);
+    fs::write(&core, original).unwrap();
+    fs::write(package.join("bootstrap.py"), "").unwrap();
+    assert_eq!(callers(), all);
+}
+
+#[test]
+fn ordinary_runners_do_not_turn_a_private_helper_into_a_public_entry() {
+    let dir = project(
+        r"import asyncio
+from app import _log
+def launch():
+    asyncio.run(_log(False))
+",
+    );
+    fs::write(
+        dir.path().join("app.py"),
+        r"import time
+async def _log(enabled):
+    if enabled:
+        time.sleep(1)
+
+async def request():
+    await _log(True)
+",
+    )
+    .unwrap();
+    let report = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults())
+        .unwrap()
+        .report;
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let [hit] = report.diagnostics.as_slice() else {
+        panic!("{report:?}")
+    };
+    assert_eq!(hit.chain[0].function, "request");
+    assert_eq!(hit.terminal_location.line, 4);
+}

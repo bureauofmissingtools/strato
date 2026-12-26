@@ -205,7 +205,8 @@ pub(crate) fn propagate_for_project(
             policies[id.0] = EntryPolicy {
                 context,
                 public,
-                independent: framework.contains(&function.location.start)
+                independent: graph.submitted.contains(&id)
+                    || framework.contains(&function.location.start)
                     || (public_api && public && context == SourceContext::Application),
             };
         }
@@ -395,6 +396,7 @@ struct Trace<'g> {
     node: NodeId,
     facts: Facts<'g>,
     widened: bool,
+    on_home_loop: bool,
     // A shorter path entirely outside the selection must not hide a
     // longer path through a selected file that reaches the same target.
     in_selection: bool,
@@ -507,6 +509,7 @@ fn trace_routes<'a>(
                 node,
                 facts: Facts::default(),
                 widened: false,
+                on_home_loop: graph.home_assistant_entries.contains(&node),
                 in_selection: matches(node),
                 parent: None,
             });
@@ -534,7 +537,12 @@ fn trace_routes<'a>(
                     trace.facts = Facts::default();
                     trace.widened = true;
                 }
-                if !visited.insert((node, trace.in_selection, trace.facts.clone())) {
+                if !visited.insert((
+                    node,
+                    trace.in_selection,
+                    trace.on_home_loop,
+                    trace.facts.clone(),
+                )) {
                     continue;
                 }
                 *count += 1;
@@ -548,6 +556,11 @@ fn trace_routes<'a>(
                         || initialized.skips(edge)
                         || excluded.contains(&edge.to)
                         || edge.via.is_some_and(|via| excluded.contains(&via))
+                        || (queue[cursor].on_home_loop
+                            && edge.conditions.iter().any(|(key, expected)| {
+                                !expected
+                                    && key == strato_ty_adapter::predicates::HOME_ASSISTANT_LOOP
+                            }))
                         || contradicts(&queue[cursor].facts, &edge.conditions)
                     {
                         continue;
@@ -573,6 +586,7 @@ fn trace_routes<'a>(
                             .or_default()
                             .push(Trace {
                                 node: edge.to,
+                                on_home_loop: queue[cursor].on_home_loop,
                                 facts: callee_facts(edge, &queue[cursor].facts),
                                 widened: queue[cursor].widened,
                                 in_selection,

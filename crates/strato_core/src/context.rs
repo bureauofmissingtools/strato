@@ -1,9 +1,12 @@
 //! Execution context of a reported path. Syntax evidence never adds graph edges.
 use crate::{
-    graph::EdgeKind,
+    graph::{CallGraph, EdgeKind},
     propagator::{ChainLink, SourceContext},
     reporter::relative_path,
-    types::{FileKind, FileSyntax, SourceLocation, definition_key},
+    types::{
+        FileKind, FileSyntax, SemanticCall, SemanticFacts, SemanticTarget, SourceLocation,
+        definition_key,
+    },
 };
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
@@ -62,6 +65,88 @@ pub(crate) fn framework_entries(syntax: &FileSyntax) -> BTreeSet<u32> {
         .into_iter()
         .filter_map(|(offset, (_, framework))| framework.map(|_| offset))
         .collect()
+}
+
+// Home Assistant dispatches its native async integrations on the application
+// loop. Only enable that contract in a source checkout whose bootstrap
+// actually registers the frame helper. External callers remain independent.
+pub(crate) fn index_loop_entries(
+    graph: &mut CallGraph,
+    syntax: &BTreeMap<Utf8PathBuf, FileSyntax>,
+    facts: &SemanticFacts,
+) {
+    let Some((bootstrap, _)) = facts
+        .module_names
+        .iter()
+        .find(|(_, name)| *name == "homeassistant.bootstrap")
+    else {
+        return;
+    };
+    let Some(root) = bootstrap.parent() else {
+        return;
+    };
+    let installed = facts.calls_by_path.get(bootstrap).is_some_and(|calls| {
+        calls.iter().any(|call| {
+            let SemanticTarget::FirstPartyDefinition(key) = &call.target else {
+                return false;
+            };
+            call.module_name.as_deref() == Some("homeassistant.helpers.frame")
+                && graph
+                    .node_id(key)
+                    .is_some_and(|id| graph.nodes()[id.0].qualified_name == "async_setup")
+        })
+    });
+    for (path, module) in &facts.module_names {
+        let Ok(relative) = path.strip_prefix(root) else {
+            continue;
+        };
+        if !module.starts_with("homeassistant.")
+            || SourceContext::from_path(relative.as_str()) != SourceContext::Application
+        {
+            continue;
+        }
+        // An integration starting its own loop has no single proven
+        // owner. The framework runner and its CLI instead create the
+        // application on the loop they start.
+        let private_loop = module != "homeassistant.runner"
+            && !module.starts_with("homeassistant.scripts.")
+            && facts
+                .calls_by_path
+                .get(path)
+                .is_some_and(|calls| calls.iter().any(starts_loop));
+        let Some(file) = syntax.get(path) else {
+            continue;
+        };
+        for function in &file.functions {
+            if !function.is_async {
+                continue;
+            }
+            let key = definition_key(path, function);
+            let Some(id) = graph.node_id(&key) else {
+                continue;
+            };
+            // Only split a submitted entry from its ordinary callers within
+            // this framework. A separate runner elsewhere is not evidence
+            // that a private helper should become an independent API.
+            if facts.submitted.contains(&key) {
+                graph.submitted.insert(id);
+            } else if installed && !private_loop {
+                graph.home_assistant_entries.insert(id);
+            }
+        }
+    }
+}
+
+fn starts_loop(call: &SemanticCall) -> bool {
+    let SemanticTarget::ExternalQualifiedNames(names) = &call.target else {
+        return false;
+    };
+    names.iter().any(|name| {
+        matches!(
+            name.as_str(),
+            "asyncio.run" | "asyncio.runners.run" | "asyncio.Runner" | "asyncio.new_event_loop"
+        ) || name.ends_with(".run_until_complete")
+    })
 }
 
 // Use local imports and direct constructors only. A bare @app.get or a

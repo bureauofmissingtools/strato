@@ -7,6 +7,9 @@
 const TYPES: &str = " types ";
 const TEST: &str = " isinstance ";
 const EXACT: &str = " type is ";
+pub(crate) const CURRENT_THREAD: &str = " current thread";
+/// Ambient fact supplied only for Home Assistant event-loop entries.
+pub const HOME_ASSISTANT_LOOP: &str = " homeassistant loop";
 const OPAQUE: &str = " opaque";
 const ANY: &str = " any ";
 
@@ -154,6 +157,9 @@ fn contradicts_one(facts: &[(String, bool)], key: &str, expected: bool) -> bool 
         } else {
             alternatives.any(|(sign, inner)| contradicts_one(facts, inner, sign != "+"))
         };
+    }
+    if key == CURRENT_THREAD {
+        return !expected;
     }
     if key == OPAQUE {
         return false;

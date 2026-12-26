@@ -45,6 +45,29 @@ class Review:
     helper_prefix: tuple[str, ...] = ()
 
 
+# A coroutine in an independent application can run on another thread
+# while Home Assistant serves its own loop. The wait must still be visible.
+FOREIGN_SOURCE = b"""from homeassistant.helpers import frame
+
+async def foreign_entry():
+    frame.report_usage("foreign loop")
+"""
+FOREIGN_REVIEW = Review(
+    "foreign_loop.py",
+    {
+        ("foreign_entry",): (
+            Finding(
+                4,
+                202,
+                "concurrent.futures._base.Future.result",
+                "homeassistant.helpers.frame.report_usage",
+                "homeassistant/helpers/frame.py",
+            ),
+        )
+    },
+)
+
+
 TELEGRAM = "telegram/_files/file.py"
 JUPYTER = "jupyter_server/services/contents/largefilemanager.py"
 UPLOAD = ("AsyncLargeFileManager.save", "AsyncLargeFileManager._save_large_file")

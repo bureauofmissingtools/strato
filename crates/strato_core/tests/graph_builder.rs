@@ -132,6 +132,7 @@ fn graph_with_callable_kinds() -> CallGraph {
         unresolved_sites: BTreeMap::new(),
         startup_imports: BTreeMap::new(),
         unresolved_imports: BTreeMap::new(),
+        submitted: std::collections::BTreeSet::new(),
         stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
@@ -262,6 +263,7 @@ fn graph_builder_materializes_only_known_external_phantoms_and_skips_unknowns() 
         unresolved_sites: BTreeMap::new(),
         startup_imports: BTreeMap::new(),
         unresolved_imports: BTreeMap::new(),
+        submitted: std::collections::BTreeSet::new(),
         stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
@@ -343,6 +345,7 @@ fn graph_builder_skips_unknown_dynamic_call_property_and_dunder_without_artifact
         unresolved_sites: BTreeMap::new(),
         startup_imports: BTreeMap::new(),
         unresolved_imports: BTreeMap::new(),
+        submitted: std::collections::BTreeSet::new(),
         stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
@@ -408,6 +411,7 @@ fn graph_builder_marks_decorator_and_executor_wrapper_edges() {
         unresolved_sites: BTreeMap::new(),
         startup_imports: BTreeMap::new(),
         unresolved_imports: BTreeMap::new(),
+        submitted: std::collections::BTreeSet::new(),
         stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
@@ -482,6 +486,7 @@ fn graph_builder_distinguishes_decorator_calls_from_attribute_reads() {
         unresolved_sites: BTreeMap::new(),
         startup_imports: BTreeMap::new(),
         unresolved_imports: BTreeMap::new(),
+        submitted: std::collections::BTreeSet::new(),
         stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
@@ -542,6 +547,7 @@ fn graph_builder_is_deterministic_across_repeated_builds() {
         unresolved_sites: BTreeMap::new(),
         startup_imports: BTreeMap::new(),
         unresolved_imports: BTreeMap::new(),
+        submitted: std::collections::BTreeSet::new(),
         stub_annotations: BTreeMap::new(),
         module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(

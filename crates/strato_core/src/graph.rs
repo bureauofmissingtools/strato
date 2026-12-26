@@ -126,6 +126,10 @@ pub struct CallGraph {
     edges: Vec<CallEdge>,
     database_names: BTreeMap<NodeId, String>,
     pub(crate) reasons: BTreeMap<NodeId, String>,
+    // Only the entry determines the ambient loop. Calling into framework
+    // code from another application does not change threads.
+    pub(crate) home_assistant_entries: std::collections::BTreeSet<NodeId>,
+    pub(crate) submitted: std::collections::BTreeSet<NodeId>,
     pub(crate) dependencies: std::collections::BTreeSet<NodeId>,
 }
 

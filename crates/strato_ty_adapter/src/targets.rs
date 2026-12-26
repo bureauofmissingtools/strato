@@ -296,6 +296,8 @@ impl UnresolvedSite {
 /// Semantic facts for one file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterFileSemantics {
+    /// Coroutines handed to a separately selected event loop, by definition.
+    pub submitted: BTreeSet<DefinitionKey>,
     pub(crate) dispatch: crate::facade::objects::Dispatch,
     /// Paths of source modules resolved outside the selected set.
     pub unselected_definitions: BTreeSet<PathBuf>,

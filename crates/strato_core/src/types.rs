@@ -415,6 +415,8 @@ pub use strato_cache::{
 /// In-memory semantic facts for one analysis run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticFacts {
+    /// First-party coroutine definitions submitted to an explicitly selected loop.
+    pub submitted: BTreeSet<String>,
     /// Python sources resolved but absent from the graph, grouped by importer.
     pub unselected_definitions: BTreeMap<Utf8PathBuf, BTreeSet<Utf8PathBuf>>,
     /// Byte ranges of unresolved calls by source.

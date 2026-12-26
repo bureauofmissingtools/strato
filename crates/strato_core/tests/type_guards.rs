@@ -724,3 +724,60 @@ async def replaced():
         ],
     );
 }
+
+#[test]
+fn current_thread_evidence_follows_inline_calls_only() {
+    assert_handlers(
+        r"import asyncio
+from threading import get_ident as ident
+from concurrent.futures import Future
+captured = ident()
+def by_id(owner, future: Future):
+    if owner != ident():
+        future.result()
+def by_loop(loop, future: Future):
+    if ident() == loop._thread_id:
+        return
+    future.result()
+def relay(loop, f):
+    by_loop(loop, f)
+async def current(f):
+    by_id(ident(), f)
+async def running(f):
+    loop = asyncio.get_running_loop()
+    relay(loop, f)
+async def local(f: Future):
+    here = ident()
+    if here != ident():
+        f.result()
+async def field(f):
+    by_id(asyncio.get_running_loop()._thread_id, f)
+async def different(f):
+    relay(asyncio.new_event_loop(), f)
+async def external_owner(other, f):
+    by_id(other.loop_thread_id, f)
+async def module_owner(f):
+    by_id(captured, f)
+async def unknown(loop, f):
+    relay(loop, f)
+async def equal(f: Future):
+    if asyncio.get_running_loop()._thread_id == ident():
+        f.result()
+async def fake(threading, f):
+    by_id(threading.get_ident(), f)
+async def unrelated(f: Future):
+    loop_thread_id = -1
+    if loop_thread_id != ident():
+        f.result()
+",
+        &[
+            "different",
+            "equal",
+            "external_owner",
+            "fake",
+            "module_owner",
+            "unknown",
+            "unrelated",
+        ],
+    );
+}

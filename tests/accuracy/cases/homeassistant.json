@@ -1,5 +1,35 @@
 [
   {
+    "module": "homeassistant/components/acmeda/entity.py",
+    "entry": "AcmedaEntity.async_remove_and_unregister",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/components/amcrest/camera.py",
+    "entry": "AmcrestCam.async_camera_image",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/components/androidtv/media_player.py",
+    "entry": "ADBDevice.adb_command",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/components/shopping_list/intent.py",
+    "entry": "AddItemIntent.async_handle",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/components/backup/manager.py",
+    "entry": "BackupManager.async_get_backup",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/helpers/template.py",
+    "entry": "Template.async_render_will_timeout",
+    "paths": [[725, 725, "threading.Thread.join"]]
+  },
+  {
     "module": "homeassistant/components/abode/__init__.py",
     "entry": "setup_hass_events",
     "paths": []

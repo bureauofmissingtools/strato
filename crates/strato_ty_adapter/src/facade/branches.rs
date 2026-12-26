@@ -2,6 +2,7 @@
 //! callers supplying different values never change each other's graph.
 pub(super) mod classes;
 mod properties;
+pub(super) mod threads;
 
 use super::{ParsedModuleRef, SemanticCollector};
 use crate::{callbacks::Use, predicates};
@@ -92,6 +93,11 @@ impl SemanticCollector<'_, '_> {
                     return None;
                 };
                 if matches!(op, CmpOp::Eq | CmpOp::NotEq) {
+                    if self.thread_apis
+                        && let Some(key) = threads::guard(self, name, literal)
+                    {
+                        return Some((key, *op == CmpOp::Eq));
+                    }
                     let (name, value) = if let Some(val) = scalar(literal) {
                         (name, val)
                     } else {
@@ -490,6 +496,11 @@ impl SemanticCollector<'_, '_> {
     }
 
     pub(super) fn value_facts(&self, name: &str, arg: &Expr, out: &mut Arguments) {
+        if self.thread_apis
+            && let Some(key) = threads::argument(self, name, arg)
+        {
+            out.known.push((key, true));
+        }
         scalar_facts(name, arg, out);
         let classes = classes::literal(arg).or_else(|| classes::constructor(self.model, arg));
         if let Some(classes) = &classes {

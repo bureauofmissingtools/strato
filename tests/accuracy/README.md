@@ -8,7 +8,7 @@ python3 -m unittest discover -s tests/accuracy
 python3 tests/accuracy/check.py target/release/strato --fetch
 ```
 
-A successful run prints 34 `OK` lines and exits 0. Repeat `--project NAME` to select a subset. After the first download, omit `--fetch` to use only the local archive cache. The [Linux wheel job](../../.github/workflows/checks.yml) runs the same checks against the installed CLI.
+A successful run prints 35 `OK` lines and exits 0. Repeat `--project NAME` to select a subset. After the first download, omit `--fetch` to use only the local archive cache. The [Linux wheel job](../../.github/workflows/checks.yml) runs the same checks against the installed CLI.
 
 For an audit, add `--audit-dir /tmp/strato-before` and repeat with a second binary and a fresh directory. Each project and variant gets an isolated source tree, the full `report.json` and per-scope counts in `scores.json`. A mismatch still exits 1 after checking the remaining cases. Inspect both reports and source before classifying discrepancies. A changed chain can count as both missing and unexpected for a single operation.
 
@@ -20,7 +20,9 @@ Each scan uses `check . --public-api --all-paths --no-cache --python-version 3.1
 
 ## Application cases
 
-The 20 added projects cover 13,770 Python files. Five reviewers compared the output with source, grouping repeated paths by operation and checking callers, guards and worker boundaries. The cases check 129 paths and 33 quiet entries. Some quiet entries exercise unknown dispatch. Silence there does not prove safety.
+The 20 added projects cover 13,770 Python files. Five reviewers compared the output with source, grouping repeated paths by operation and checking callers, guards and worker boundaries. The cases check 130 paths and 38 quiet entries. Some quiet entries exercise unknown dispatch. Silence there does not prove safety.
+
+A second Home Assistant scan adds a temporary [caller](reviews.py) outside the framework. Its call to the same frame helper must still reach the cross-thread future wait. Both scans require the template worker join and check the same in-package callers.
 
 Two additional [route checks](reviews.py) reject impossible direct calls in Dask Distributed and LiteLLM. Each also requires a chain through the intermediate helper to prevent a blanket suppression from passing.
 
