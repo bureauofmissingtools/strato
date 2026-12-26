@@ -71,15 +71,21 @@ fn try_select<'db>(
     instance: bool,
 ) -> Option<Selection<'db>> {
     // Stop at the nearest binding on each path. If the paths disagree,
-    // defer to ty for MRO precedence. Bound the walk even for invalid
-    // cyclic hierarchies and use the full lookup for repeated bases.
-    let mut pending = vec![root];
+    // defer to ty for MRO precedence. A shared base in a diamond only
+    // needs visiting once. A back edge on the active path is a cycle.
+    let mut pending = vec![(root, 0)];
+    let mut ancestors = Vec::new();
     let mut seen = Vec::new();
     let mut selected = None;
-    while let Some(def) = pending.pop() {
-        if seen.contains(&def) {
+    while let Some((def, depth)) = pending.pop() {
+        ancestors.truncate(depth);
+        if ancestors.contains(&def) {
             return None;
         }
+        if seen.contains(&def) {
+            continue;
+        }
+        ancestors.push(def);
         seen.push(def);
         let DefinitionKind::Class(class) = def.kind(db) else {
             return None;
@@ -145,7 +151,7 @@ fn try_select<'db>(
             else {
                 return None;
             };
-            pending.push(parent);
+            pending.push((parent, depth + 1));
         }
     }
     Some(selected.map_or(Selection::Absent, Selection::Method))
@@ -169,6 +175,8 @@ class Base(Generic[T]):
     def __call__(self): pass
     def __getitem__(self, item): pass
 class Child(Base[int]): pass
+class Sibling(Base[int]): pass
+class Diamond(Child, Sibling): pass
 class Other:
     def __init__(self): pass
     def __new__(cls): return super().__new__(cls)
@@ -192,6 +200,7 @@ b = Both(1)
 c = Decorated()
 d = Written()
 e = Shadow(1)
+f = Diamond(1)
 ",
         )
         .unwrap();
@@ -225,6 +234,6 @@ e = Shadow(1)
             }
             checked += 1;
         }
-        assert!(checked >= 16, "{checked}");
+        assert!(checked >= 19, "{checked}");
     }
 }
