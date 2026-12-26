@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-899bf54c.js";
+            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -216,6 +216,10 @@ async def log_status(obj):
 </table>
 </div>
 <p>Use <a href="./appendix-b-acceptance-test-cases.html">the fixture index</a> to reproduce A31 and A51. Default checks of both fixtures exit 0.</p>
+<h2 id="check-the-path-before-acting"><a class="header" href="#check-the-path-before-acting">Check the path before acting</a></h2>
+<p>For a factory registered at startup, Strato can connect a lookup on the same registry to the registered function. A dynamic key can admit several possible implementations. Check which one your configuration selects. Plugins imported by name at runtime can remain invisible.</p>
+<p>For <code>async with</code>, Strato can follow both hooks on a directly constructed project class with a known class hierarchy. A type annotation alone does not establish which hooks run. Abstract bases, custom construction and decorated methods can prevent this inference.</p>
+<p>A cached lookup can appear on several paths. Strato prefers the first setup call it can identify and recognizes some properties evaluated in a constructor. It can miss later cache eviction or report work that a previous call already completed. Check the first invocation and any changes to the key.</p>
 <h2 id="give-the-analyzer-the-missing-fact"><a class="header" href="#give-the-analyzer-the-missing-fact">Give the analyzer the missing fact</a></h2>
 <ul>
 <li><strong>Unknown receiver.</strong> Use a truthful type annotation, construct a known implementation or narrow a union with <code>isinstance</code>. An abstract file interface may also represent an in-memory stream.</li>

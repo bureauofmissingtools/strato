@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-899bf54c.js";
+            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -179,7 +179,9 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="blocking-functions"><a class="header" href="#blocking-functions">Blocking functions</a></h1>
-<p>The 366 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="./library-overrides.html">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="./problem-statement-motivation.html">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="./appendix-d-configuration-schema.html#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
+<p>The 376 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="./library-overrides.html">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="./problem-statement-motivation.html">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="./appendix-d-configuration-schema.html#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
+<p>For <code>zipfile.ZipFile</code>, Strato looks for a filesystem path. An in-memory archive or an unknown stream does not trigger the constructor rule. Extraction has a separate rule. For <code>ssl.create_default_context</code>, Strato needs a recognizable path passed as <code>cafile</code> or <code>capath</code>. A dynamically assembled trust configuration may escape detection.</p>
+<p>A worker can open a file and return it to the event loop. A later inline read or close can still block. The same applies to reading a synchronous subprocess pipe after waiting for the child. Strato checks for evidence of a pipe on that stream.</p>
 <p>JSON and YAML stream operations require evidence of a file-backed stream. Strato can follow a file opened in binary mode through a helper to a generic read. A cast to a buffered reader alone cannot prove that an in-memory stream supports <code>peek</code>.</p>
 <p>A synchronous <code>with</code> can acquire a primitive lock. Strato reports implicit acquisition when it can trace the lock or its owner to a shared module-level object. Other sharing patterns can be missed. Iterating <code>concurrent.futures.as_completed</code> may wait. Reading the result of a future yielded by that iterator does not wait for completion again.</p>
 <p>For SQLite, Strato can follow a concrete connection through a direct callback or a setup helper on a known owner. It exempts fixed in-memory version probes and recognized in-memory <code>query_only</code> setup. Other SQL can still perform I/O or expensive work on a memory connection.</p>
@@ -335,9 +337,13 @@
 </thead>
 <tbody>
 <tr><td><code>builtins.open</code></td><td>Use aiofiles.open()</td></tr>
+<tr><td><code>codecs.open</code></td><td>Offload opening and using the encoded file to a worker thread</td></tr>
+<tr><td><code>dagster_shared.yaml_utils.load_yaml_from_globs</code></td><td>Offload YAML file discovery and loading</td></tr>
+<tr><td><code>dask.utils.tmpfile</code></td><td>Offload temporary file management</td></tr>
 <tr><td><code>glob.glob</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>glob.iglob</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>importlib.machinery.SourceFileLoader.exec_module</code></td><td>Load the module before starting the event loop or offload the import</td></tr>
+<tr><td><code>importlib.reload</code></td><td>Reload modules outside the event loop</td></tr>
 <tr><td><code>io.BufferedRandom.flush</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedRandom.read</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedRandom.readinto</code></td><td>Offload the file operation</td></tr>
@@ -371,6 +377,7 @@
 <tr><td><code>io.open</code></td><td>Use aiofiles.open()</td></tr>
 <tr><td><code>json.dump</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>json.load</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>mailbox.Maildir.add</code></td><td>Offload the mailbox write</td></tr>
 <tr><td><code>os.access</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>os.chdir</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>os.chmod</code></td><td>Use run_in_executor</td></tr>
@@ -466,9 +473,11 @@
 <tr><td><code>shutil.which</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>ssl.SSLContext.load_cert_chain</code></td><td>Load certificates before starting the event loop or offload the file access</td></tr>
 <tr><td><code>ssl.SSLContext.load_verify_locations</code></td><td>Load CA files before starting the event loop or offload the file access</td></tr>
+<tr><td><code>ssl.create_default_context</code></td><td>Create the TLS context before starting the event loop or offload certificate loading</td></tr>
 <tr><td><code>tempfile.NamedTemporaryFile</code></td><td>Offload file creation and access</td></tr>
 <tr><td><code>tempfile.TemporaryDirectory</code></td><td>Offload file creation and access</td></tr>
 <tr><td><code>tempfile.TemporaryFile</code></td><td>Offload file creation and access</td></tr>
+<tr><td><code>tempfile._TemporaryFileWrapper.close</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>tempfile._TemporaryFileWrapper.flush</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>tempfile._TemporaryFileWrapper.write</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>tempfile.mkdtemp</code></td><td>Offload file creation and access</td></tr>
@@ -477,6 +486,7 @@
 <tr><td><code>yaml.load</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>yaml.safe_dump</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>yaml.safe_load</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>zipfile.ZipFile</code></td><td>Offload opening the archive</td></tr>
 <tr><td><code>zipfile.ZipFile.extract</code></td><td>Offload archive extraction</td></tr>
 <tr><td><code>zipfile.ZipFile.extractall</code></td><td>Offload archive extraction</td></tr>
 </tbody>
@@ -489,6 +499,7 @@
 <tr><th>Public name</th><th>Suggested fix</th></tr>
 </thead>
 <tbody>
+<tr><td><code>dagster_shared.ipc.open_ipc_subprocess</code></td><td>Start the subprocess outside the event loop</td></tr>
 <tr><td><code>os.popen</code></td><td>Use asyncio.create_subprocess_shell()</td></tr>
 <tr><td><code>os.system</code></td><td>Use asyncio.create_subprocess_shell()</td></tr>
 <tr><td><code>os.wait</code></td><td>Wait for the child process asynchronously</td></tr>
@@ -598,6 +609,7 @@
 <tr><td><code>concurrent.futures.Future.result</code></td><td>Use await asyncio.wrap_future(future)</td></tr>
 <tr><td><code>concurrent.futures.as_completed</code></td><td>Await wrapped futures with asyncio.wait</td></tr>
 <tr><td><code>concurrent.futures.wait</code></td><td>Await wrapped futures with asyncio.wait</td></tr>
+<tr><td><code>grp.getgrnam</code></td><td>Offload the group lookup</td></tr>
 <tr><td><code>oscrypto.asymmetric.generate_pair</code></td><td>Offload key generation</td></tr>
 <tr><td><code>pwd.getpwnam</code></td><td>Offload the user account lookup</td></tr>
 <tr><td><code>queue.LifoQueue.get</code></td><td>Use asyncio.Queue for async coordination</td></tr>
