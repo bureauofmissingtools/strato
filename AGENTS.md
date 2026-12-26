@@ -33,6 +33,10 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 
 # Strato Agent Notes
 
+## Product direction
+- Start with [VISION.md](VISION.md) for all Strato work. Protect both core strengths, **speed** and **static, transitive blocking analysis** across asyncio call chains.
+- Long term, help small teams make software faster, slash compute costs and keep those gains with continuous monitoring before and after release and automated patching.
+
 ## Linear roadmap
 - Track planned, active and completed work under the [Strato initiative](https://linear.app/missing-tools/initiative/strato-31dbe28410f4) in the `missing-tools` Linear workspace (team `BUE`). Create missing projects and issues there.
 
@@ -44,7 +48,6 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 - Some fixtures include local `pyproject.toml` with `[tool.strato.executor-wrappers]`; keep fixture config paths relative to the fixture root.
 
 ## Design Constraints
-- Core value is transitive call-graph analysis, not direct pattern matching alone.
 - Precision policy: unresolved/unknown calls should be skipped rather than flagged; avoid false positives.
 - Blocking propagation is specified as SCC/Tarjan-based, not iterative fixpoint.
 - Output-affecting data and diagnostics must be deterministic; prefer sorted collections/order (`BTreeMap`-style behavior) where output order can change.

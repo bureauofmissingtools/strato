@@ -1,6 +1,6 @@
 # Strato
 
-Strato finds **blocking calls hidden behind synchronous helpers in async Python**. It follows resolved calls across your project and shows how the event loop reaches blocking work.
+Strato is a **fast static analyzer for blocking calls in async Python**. It follows calls through chains of synchronous helpers across files, so you can see how an asyncio task reaches blocking work without running your app.
 
 ```python
 import time
@@ -13,6 +13,8 @@ def helper():
 ```
 
 Strato reports `STRATO002` at line 7 and traces `handler -> helper -> time.sleep`. For a delay, use `await asyncio.sleep(1)` in the coroutine. For a synchronous I/O helper you need to keep, pass the function to `await asyncio.to_thread(helper)` on Python 3.9+.
+
+In our [500-file Linux benchmark](https://github.com/bureauofmissingtools/strato/blob/main/benchmark/performance-2026-12-25.md), median check time was **925 ms fresh**, **206 ms unchanged** and **271 ms after a one-file edit**.
 
 **Early alpha, asyncio first.** A clean run can miss dynamic dispatch, even in strict mode. [Inspect a coverage gap](https://missingtools.dev/strato/known-limitations-scope-boundaries.html) or [report a problem](https://github.com/bureauofmissingtools/strato/issues/new?template=analysis.yml).
 
@@ -63,6 +65,8 @@ jobs:
 ```
 
 ## Documentation
+
+[Product vision](https://github.com/bureauofmissingtools/strato/blob/main/VISION.md) explains how we want to help small teams make their applications faster, cut compute costs and keep those gains across releases.
 
 [Read the manual](https://missingtools.dev/strato/) or jump directly to a guide.
 

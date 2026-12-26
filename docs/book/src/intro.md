@@ -1,6 +1,6 @@
 # Strato
 
-Strato is a static analyzer that finds blocking calls in async Python. It traces calls through synchronous helpers across files without running your app. You can pinpoint the line where one slow request stalls other tasks on the same `asyncio` event loop.
+Strato is a [fast static analyzer](./validation.md#performance-regression-checks) for blocking calls in async Python. It traces calls through chains of synchronous helpers across files without running your app. You can see where one slow request could stall other tasks on the same `asyncio` event loop.
 
 ```python
 {{#include ../../../tests/fixtures/a02_transitive_blocking/main.py}}
