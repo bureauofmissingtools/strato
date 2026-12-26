@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-24e48ec6.js";
+            window.path_to_searchindex_js = "searchindex-899bf54c.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -201,9 +201,12 @@ sort edges and remove duplicates
 <h3 id="callee-resolution"><a class="header" href="#callee-resolution">Callee resolution</a></h3>
 <p>The adapter follows resolved definitions, re-exports and inherited members, including inherited initializers. A single reaching assignment can identify a lambda or <code>functools.partial</code>. Inline callback forwarding uses the invoked parameter and its call site, so logging before invocation does not break the chain. For a local function whose entire body returns its single positional parameter, the adapter can follow a named synchronous callback passed through it. Returning the callback alone does not execute it. A <a href="./validation.html#reviewed-asyncio-examples">mutable container lookup</a> can still lose the target.</p>
 <p>Consistent local arguments can supply a missing receiver type. Conflicting bindings are left unresolved.</p>
+<p>For example, a repository might call <code>fn(self.connection)</code> directly on one branch and submit work to an executor on another. On the direct branch, a proven SQLite connection can identify cursor operations in <code>fn</code>. The adapter also follows an unambiguous constructor argument stored on the repository back to its owner’s setup method. Competing field writes, a custom connection factory or conflicting owners can prevent resolution. The evidence applies to that invocation alone. A callback’s name does not determine which thread runs it.</p>
+<p>Strato follows simple path joins with a concrete <code>pathlib.Path</code> and a known string component. It also recognizes a returned wrapper inside <code>typing.cast</code> and a synchronous wrapper that schedules a coroutine which awaits the original function. Registering a callback alone supplies no execution edge.</p>
 <h2 id="semantic-resolution-with-ruff-and-ty"><a class="header" href="#semantic-resolution-with-ruff-and-ty">Semantic resolution with Ruff and ty</a></h2>
 <h3 id="facts-consumed-by-graph-construction"><a class="header" href="#facts-consumed-by-graph-construction">Facts consumed by graph construction</a></h3>
 <p><code>strato_ty_adapter</code> exposes local definition identities, external aliases and unknown targets. It retains operation kinds and resolved annotation facts for declarations in both source and stub files. See <a href="./analysis-pipeline.html#semantic-resolution">semantic resolution</a>.</p>
+<p>Rust consumers of <code>AdapterCallSemantic.invoked</code> and <code>SemanticCall.invoked</code> now receive <code>CallbackInvocation</code> records. Replace tuple destructuring with the <code>selector</code> and <code>site</code> fields. Preserve <code>bindings</code> and <code>forwarded</code> when converting records so the call graph can distinguish callback arguments from values captured in the surrounding function.</p>
 <h3 id="queries-used-by-the-adapter"><a class="header" href="#queries-used-by-the-adapter">Queries used by the adapter</a></h3>
 <p>The adapter uses ty name and attribute definitions, the semantic model’s type and reaching-definition queries, static descriptor slots, member lookup and operator definitions. Public import aliases complement implementation names.</p>
 <h3 id="what-strato-does-not-consume-from-ty"><a class="header" href="#what-strato-does-not-consume-from-ty">What Strato does not consume from ty</a></h3>

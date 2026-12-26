@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-24e48ec6.js";
+            window.path_to_searchindex_js = "searchindex-899bf54c.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -1203,7 +1203,10 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <p>See <a href="#run-in-ci">policy and baselines</a>, <a href="#json-and-sarif">machine-readable reports</a> and <a href="#performance-regression-checks">performance regression checks</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="blocking-functions"><a class="header" href="#blocking-functions">Blocking functions</a></h1>
-<p>The 349 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="#library-overrides">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="#find-and-fix-a-blocking-call">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
+<p>The 366 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="#library-overrides">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="#find-and-fix-a-blocking-call">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
+<p>JSON and YAML stream operations require evidence of a file-backed stream. Strato can follow a file opened in binary mode through a helper to a generic read. A cast to a buffered reader alone cannot prove that an in-memory stream supports <code>peek</code>.</p>
+<p>A synchronous <code>with</code> can acquire a primitive lock. Strato reports implicit acquisition when it can trace the lock or its owner to a shared module-level object. Other sharing patterns can be missed. Iterating <code>concurrent.futures.as_completed</code> may wait. Reading the result of a future yielded by that iterator does not wait for completion again.</p>
+<p>For SQLite, Strato can follow a concrete connection through a direct callback or a setup helper on a known owner. It exempts fixed in-memory version probes and recognized in-memory <code>query_only</code> setup. Other SQL can still perform I/O or expensive work on a memory connection.</p>
 <p>The rules identify APIs that can block. Strato exempts recognized polling forms such as <code>q.get(block=False)</code>, <code>event.wait(0)</code>, <code>lock.acquire(blocking=False)</code> and <code>future.result(timeout=0)</code>. A literal zero in an unrelated parameter, such as the item in <code>q.put(0)</code>, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A <code>typing.BinaryIO</code> or <code>typing.TextIO</code> annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.</p>
 <p>An <code>smtplib</code> client can resolve the local hostname even when constructed without a remote host. An empty remote host and a supplied non-None <code>local_hostname</code> avoid both the connection and the lookup.</p>
 <p>Strato also skips <code>socket.getaddrinfo</code> with <code>socket.AI_NUMERICHOST</code> and a literal integer port because it needs no DNS or service-name lookup.</p>
@@ -1282,6 +1285,7 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tr><td><code>redis.Redis.hset</code></td><td>Use redis.asyncio.Redis and await the command</td></tr>
 <tr><td><code>redis.Redis.incr</code></td><td>Use redis.asyncio.Redis and await the command</td></tr>
 <tr><td><code>redis.Redis.keys</code></td><td>Use redis.asyncio.Redis and await the command</td></tr>
+<tr><td><code>redis.Redis.llen</code></td><td>Use redis.asyncio.Redis and await the command</td></tr>
 <tr><td><code>redis.Redis.lpush</code></td><td>Use redis.asyncio.Redis and await the command</td></tr>
 <tr><td><code>redis.Redis.mget</code></td><td>Use redis.asyncio.Redis and await the command</td></tr>
 <tr><td><code>redis.Redis.mset</code></td><td>Use redis.asyncio.Redis and await the command</td></tr>
@@ -1339,6 +1343,7 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tr><td><code>socket.socket.sendfile</code></td><td>Use asyncio streams</td></tr>
 <tr><td><code>socket.socket.sendmsg</code></td><td>Use asyncio streams</td></tr>
 <tr><td><code>socket.socket.sendto</code></td><td>Use asyncio streams</td></tr>
+<tr><td><code>urllib.request.OpenerDirector.open</code></td><td>Use aiohttp or httpx.AsyncClient</td></tr>
 <tr><td><code>urllib.request.urlopen</code></td><td>Use aiohttp</td></tr>
 <tr><td><code>urllib.request.urlretrieve</code></td><td>Use aiohttp</td></tr>
 <tr><td><code>websocket.WebSocket.close</code></td><td>Use an async WebSocket client or offload the entire connection lifecycle</td></tr>
@@ -1356,6 +1361,7 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tr><td><code>builtins.open</code></td><td>Use aiofiles.open()</td></tr>
 <tr><td><code>glob.glob</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>glob.iglob</code></td><td>Use run_in_executor</td></tr>
+<tr><td><code>importlib.machinery.SourceFileLoader.exec_module</code></td><td>Load the module before starting the event loop or offload the import</td></tr>
 <tr><td><code>io.BufferedRandom.flush</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedRandom.read</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedRandom.readinto</code></td><td>Offload the file operation</td></tr>
@@ -1363,6 +1369,8 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tr><td><code>io.BufferedRandom.readlines</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedRandom.write</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedRandom.writelines</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>io.BufferedReader.close</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>io.BufferedReader.peek</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedReader.read</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedReader.readinto</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedReader.readline</code></td><td>Offload the file operation</td></tr>
@@ -1385,6 +1393,8 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tr><td><code>io.TextIOWrapper.write</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.TextIOWrapper.writelines</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.open</code></td><td>Use aiofiles.open()</td></tr>
+<tr><td><code>json.dump</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>json.load</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>os.access</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>os.chdir</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>os.chmod</code></td><td>Use run_in_executor</td></tr>
@@ -1477,13 +1487,20 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tr><td><code>shutil.move</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>shutil.rmtree</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>shutil.unpack_archive</code></td><td>Use run_in_executor</td></tr>
+<tr><td><code>shutil.which</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>ssl.SSLContext.load_cert_chain</code></td><td>Load certificates before starting the event loop or offload the file access</td></tr>
 <tr><td><code>ssl.SSLContext.load_verify_locations</code></td><td>Load CA files before starting the event loop or offload the file access</td></tr>
 <tr><td><code>tempfile.NamedTemporaryFile</code></td><td>Offload file creation and access</td></tr>
 <tr><td><code>tempfile.TemporaryDirectory</code></td><td>Offload file creation and access</td></tr>
 <tr><td><code>tempfile.TemporaryFile</code></td><td>Offload file creation and access</td></tr>
+<tr><td><code>tempfile._TemporaryFileWrapper.flush</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>tempfile._TemporaryFileWrapper.write</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>tempfile.mkdtemp</code></td><td>Offload file creation and access</td></tr>
 <tr><td><code>tempfile.mkstemp</code></td><td>Offload file creation and access</td></tr>
+<tr><td><code>yaml.dump</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>yaml.load</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>yaml.safe_dump</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>yaml.safe_load</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>zipfile.ZipFile.extract</code></td><td>Offload archive extraction</td></tr>
 <tr><td><code>zipfile.ZipFile.extractall</code></td><td>Offload archive extraction</td></tr>
 </tbody>
@@ -1603,7 +1620,10 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tbody>
 <tr><td><code>concurrent.futures.Future.exception</code></td><td>Use await asyncio.wrap_future(future)</td></tr>
 <tr><td><code>concurrent.futures.Future.result</code></td><td>Use await asyncio.wrap_future(future)</td></tr>
+<tr><td><code>concurrent.futures.as_completed</code></td><td>Await wrapped futures with asyncio.wait</td></tr>
 <tr><td><code>concurrent.futures.wait</code></td><td>Await wrapped futures with asyncio.wait</td></tr>
+<tr><td><code>oscrypto.asymmetric.generate_pair</code></td><td>Offload key generation</td></tr>
+<tr><td><code>pwd.getpwnam</code></td><td>Offload the user account lookup</td></tr>
 <tr><td><code>queue.LifoQueue.get</code></td><td>Use asyncio.Queue for async coordination</td></tr>
 <tr><td><code>queue.LifoQueue.join</code></td><td>Use asyncio.Queue for async coordination</td></tr>
 <tr><td><code>queue.LifoQueue.put</code></td><td>Use asyncio.Queue for async coordination</td></tr>
@@ -2099,9 +2119,12 @@ sort edges and remove duplicates
 <h3 id="callee-resolution"><a class="header" href="#callee-resolution">Callee resolution</a></h3>
 <p>The adapter follows resolved definitions, re-exports and inherited members, including inherited initializers. A single reaching assignment can identify a lambda or <code>functools.partial</code>. Inline callback forwarding uses the invoked parameter and its call site, so logging before invocation does not break the chain. For a local function whose entire body returns its single positional parameter, the adapter can follow a named synchronous callback passed through it. Returning the callback alone does not execute it. A <a href="#reviewed-asyncio-examples">mutable container lookup</a> can still lose the target.</p>
 <p>Consistent local arguments can supply a missing receiver type. Conflicting bindings are left unresolved.</p>
+<p>For example, a repository might call <code>fn(self.connection)</code> directly on one branch and submit work to an executor on another. On the direct branch, a proven SQLite connection can identify cursor operations in <code>fn</code>. The adapter also follows an unambiguous constructor argument stored on the repository back to its owner’s setup method. Competing field writes, a custom connection factory or conflicting owners can prevent resolution. The evidence applies to that invocation alone. A callback’s name does not determine which thread runs it.</p>
+<p>Strato follows simple path joins with a concrete <code>pathlib.Path</code> and a known string component. It also recognizes a returned wrapper inside <code>typing.cast</code> and a synchronous wrapper that schedules a coroutine which awaits the original function. Registering a callback alone supplies no execution edge.</p>
 <h2 id="semantic-resolution-with-ruff-and-ty"><a class="header" href="#semantic-resolution-with-ruff-and-ty">Semantic resolution with Ruff and ty</a></h2>
 <h3 id="facts-consumed-by-graph-construction"><a class="header" href="#facts-consumed-by-graph-construction">Facts consumed by graph construction</a></h3>
 <p><code>strato_ty_adapter</code> exposes local definition identities, external aliases and unknown targets. It retains operation kinds and resolved annotation facts for declarations in both source and stub files. See <a href="#semantic-resolution">semantic resolution</a>.</p>
+<p>Rust consumers of <code>AdapterCallSemantic.invoked</code> and <code>SemanticCall.invoked</code> now receive <code>CallbackInvocation</code> records. Replace tuple destructuring with the <code>selector</code> and <code>site</code> fields. Preserve <code>bindings</code> and <code>forwarded</code> when converting records so the call graph can distinguish callback arguments from values captured in the surrounding function.</p>
 <h3 id="queries-used-by-the-adapter"><a class="header" href="#queries-used-by-the-adapter">Queries used by the adapter</a></h3>
 <p>The adapter uses ty name and attribute definitions, the semantic model’s type and reaching-definition queries, static descriptor slots, member lookup and operator definitions. Public import aliases complement implementation names.</p>
 <h3 id="what-strato-does-not-consume-from-ty"><a class="header" href="#what-strato-does-not-consume-from-ty">What Strato does not consume from ty</a></h3>
