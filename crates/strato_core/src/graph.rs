@@ -3,7 +3,7 @@
 mod caches;
 mod imports;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, hash_map::Entry};
 
 use crate::types::SourceLocation;
 
@@ -136,6 +136,11 @@ pub struct CallGraph {
 }
 
 impl CallGraph {
+    pub(crate) fn reserve_declarations(&mut self, count: usize) {
+        self.nodes.reserve(count);
+        self.node_by_identity.reserve(count);
+    }
+
     /// Returns all nodes in stable id order.
     #[must_use]
     pub fn nodes(&self) -> &[CallGraphNode] {
@@ -193,20 +198,21 @@ impl CallGraph {
         location: Option<SourceLocation>,
         blocking_status: BlockingStatus,
     ) -> NodeId {
-        if let Some(id) = self.node_by_identity.get(&identity) {
-            return *id;
-        }
+        let entry = match self.node_by_identity.entry(identity) {
+            Entry::Occupied(entry) => return *entry.get(),
+            Entry::Vacant(entry) => entry,
+        };
         let id = NodeId(self.nodes.len());
         self.nodes.push(CallGraphNode {
             id,
-            identity: identity.clone(),
+            identity: entry.key().clone(),
             qualified_name,
             kind,
             is_async,
             location,
             blocking_status,
         });
-        self.node_by_identity.insert(identity, id);
+        entry.insert(id);
 
         id
     }

@@ -12,7 +12,9 @@ use ruff_db::files::{File, system_path_to_file};
 use ruff_db::system::{OsSystem, SystemPathBuf};
 use ruff_ranged_value::RangedValue;
 use ty_project::metadata::{
-    Options, options::EnvironmentOptions, python_version::SupportedPythonVersion,
+    Options,
+    options::{EnvironmentOptions, SrcOptions},
+    python_version::SupportedPythonVersion,
     value::RelativePathBuf,
 };
 use ty_project::{ProjectDatabase, ProjectMetadata};
@@ -24,6 +26,7 @@ use crate::targets::{FileId, FileInfo};
 #[derive(Clone, Debug)]
 pub struct StratoProject {
     root: PathBuf,
+    inference_only: bool,
     settings: (Vec<Utf8PathBuf>, Vec<Utf8PathBuf>),
     db: ProjectDatabase,
     files: Arc<Vec<ProjectFile>>,
@@ -134,25 +137,27 @@ impl StratoProject {
             && project.root == root
             && project.python_version == python_version
             && project.settings == fresh.settings
+            && project.inference_only == fresh.inference_only
             && project
                 .memo
                 .as_ref()
                 .is_some_and(|m| Arc::strong_count(m) == 1)
             && project.files.len() == sources.len()
-            && project
-                .db
-                .project()
-                .script_files(&project.db)
-                .iter()
-                .next()
-                .is_none()
-            && fresh
-                .db
-                .project()
-                .script_files(&fresh.db)
-                .iter()
-                .next()
-                .is_none()
+            && (project.inference_only
+                || (project
+                    .db
+                    .project()
+                    .script_files(&project.db)
+                    .iter()
+                    .next()
+                    .is_none()
+                    && fresh
+                        .db
+                        .project()
+                        .script_files(&fresh.db)
+                        .iter()
+                        .next()
+                        .is_none()))
             && project.refresh(sources)
         {
             return Ok(project);
@@ -165,7 +170,6 @@ impl StratoProject {
     #[must_use]
     pub fn external_inputs_valid(&self) -> bool {
         use ruff_db::Db as _;
-        use ty_project::Db as _;
         let Some(system) = self
             .db
             .system()
@@ -175,34 +179,22 @@ impl StratoProject {
             return false;
         };
         // An ignore-file change could expose a previously unindexed script.
-        system
-            .sources
-            .values()
-            .all(|text| !text.contains("/// script"))
-            && self
-                .db
-                .project()
-                .script_files(&self.db)
-                .iter()
-                .next()
-                .is_none()
+        self.inference_only
             && system
                 .observations
                 .as_ref()
                 .is_some_and(|log| log.valid(&system.os))
-            && self
-                .all_scripts_accounted_for(&system.sources)
-                .unwrap_or(false)
+            && Self::all_scripts_accounted_for(&self.root, &system.sources).unwrap_or(false)
     }
 
     // Prove a fresh ty index would still contain no PEP 723 scripts. A
     // changed or omitted Python file (e.g. an ignored .pyw) forces the full
     // index comparison in resume. Only skip ty default excluded directories.
     fn all_scripts_accounted_for(
-        &self,
+        root: &Path,
         sources: &BTreeMap<Utf8PathBuf, Arc<String>>,
     ) -> std::io::Result<bool> {
-        let mut dirs = vec![self.root.clone()];
+        let mut dirs = vec![root.to_path_buf()];
         while let Some(dir) = dirs.pop() {
             for entry in std::fs::read_dir(dir)? {
                 let entry = entry?;
@@ -298,7 +290,18 @@ impl StratoProject {
         let version = python_version
             .parse::<SupportedPythonVersion>()
             .map_err(|error| FacadeError::ProjectSetup(error.to_string()))?;
+        // Strato registers every file below and queries inference directly.
+        // Avoid collecting ty lint diagnostics which we never present. ty also
+        // uses the check index for PEP 723 environments, so preserve its full
+        // index whenever there could be scripts outside this snapshot.
+        let inference_only = !sources.is_empty()
+            && sources.values().all(|text| !text.contains("/// script"))
+            && Self::all_scripts_accounted_for(root, &sources).unwrap_or(false);
         metadata.set_override_options(Options {
+            src: inference_only.then(|| SrcOptions {
+                include: Some(RangedValue::cli(vec![])),
+                ..SrcOptions::default()
+            }),
             environment: Some(EnvironmentOptions {
                 root: if source_roots.is_empty() {
                     None
@@ -345,6 +348,7 @@ impl StratoProject {
         let raw_files = files.iter().map(|file| file.raw).collect();
         Ok(Self {
             root: root.to_owned(),
+            inference_only,
             settings: (source_roots.to_vec(), stub_paths.to_vec()),
             db,
             files: files.into(),
@@ -470,4 +474,71 @@ fn collect_python_files_impl(path: &Path, files: &mut Vec<PathBuf>) -> FacadeRes
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, BTreeMap, Path, StratoProject, Utf8PathBuf};
+    use std::fs;
+    use ty_project::Db as _;
+    use ty_python_core::Db as _;
+
+    const SCRIPT: &str = "# /// script\n# requires-python = '>=3.11'\n# ///\nprint(1)\n";
+
+    fn resume(root: &Path, previous: Option<StratoProject>, text: &str) -> StratoProject {
+        let path = Utf8PathBuf::from_path_buf(root.join("app.py")).unwrap();
+        fs::write(&path, text).unwrap();
+        let sources = BTreeMap::from([(path, Arc::new(text.to_owned()))]);
+        StratoProject::resume(previous, root, &sources, &[], &[], "3.12").unwrap()
+    }
+
+    fn script_count(project: &StratoProject) -> usize {
+        let db = project.db();
+        db.project().script_files(db).iter().count()
+    }
+
+    #[test]
+    fn entering_and_leaving_a_script_rebuilds_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let plain = resume(&root, None, "print(1)\n");
+        assert!(plain.inference_only);
+        assert!(!plain.db().should_check_file(plain.files[0].raw));
+        let memo = Arc::downgrade(plain.memo.as_ref().unwrap());
+        let edited = resume(&root, Some(plain), "print(2)\n");
+        assert!(memo.upgrade().is_some());
+
+        let script = resume(&root, Some(edited), SCRIPT);
+        assert!(memo.upgrade().is_none());
+        assert!(!script.inference_only);
+        assert_eq!(script_count(&script), 1);
+        assert!(!script.external_inputs_valid());
+
+        let plain = resume(&root, Some(script), "print(1)\n");
+        assert!(plain.inference_only);
+        assert_eq!(script_count(&plain), 0);
+    }
+
+    #[test]
+    fn an_unselected_python_file_restores_the_full_script_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let app = "print(1)\n";
+        let plain = resume(&root, None, app);
+        let other = root.join("other.pyw");
+        fs::write(&other, app).unwrap();
+        assert!(!plain.external_inputs_valid());
+
+        // Both script sets are empty, but the index modes differ.
+        let full = resume(&root, Some(plain), app);
+        assert!(!full.inference_only);
+        assert_eq!(script_count(&full), 0);
+        fs::write(&other, SCRIPT).unwrap();
+        let script = resume(&root, Some(full), app);
+        assert_eq!(script_count(&script), 1);
+        fs::remove_file(other).unwrap();
+        let restored = resume(&root, Some(script), app);
+        assert!(restored.inference_only);
+        assert_eq!(script_count(&restored), 0);
+    }
 }

@@ -15,6 +15,7 @@ mod operations;
 mod references;
 mod sockets;
 mod syntax;
+mod warmup;
 use syntax::SyntaxCollector;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -445,7 +446,12 @@ impl StratoTyFacade {
         // Public library names govern database overrides (io.open and
         // builtins.open may be configured independently). For project exports
         // keep the target that ty resolved through the forwarding module.
-        if let Some(public) = imported_symbol(model, expr, false) {
+        let imported = imported_origin(model, expr, expr.is_attribute_expr());
+        if let Some(Imported {
+            name: public,
+            instance: false,
+        }) = imported
+        {
             if let Some((module, symbol)) = public.rsplit_once('.')
                 && let Some(file) = model
                     .resolve_module(Some(module), 0)
@@ -462,7 +468,8 @@ impl StratoTyFacade {
             return external(public);
         }
         if expr.is_attribute_expr()
-            && let Some(alias) = imported_symbol(model, expr, true)
+            && let Some(alias) = imported
+                .map(|origin| origin.name)
                 .or_else(|| crate::instance::instance_alias(model, expr, &self.self_returning))
         {
             if let ResolvedTarget::ExternalQualifiedNames(names) = &mut resolved {
@@ -494,11 +501,9 @@ impl StratoTyFacade {
         if !self.project.contains_raw_file(def.file(db)) {
             return ResolvedTarget::Unknown;
         }
-        if let Some(TypeDefinition::Function(method)) =
-            ty_python_semantic::types::list_members::all_members(db, &env, ty)
-                .into_iter()
-                .find(|member| member.name.as_str() == name)
-                .and_then(|member| member.ty.definition(db, &env))
+        if let Some(TypeDefinition::Function(method)) = member_types(db, model.program(), ty)
+            .get(name)
+            .and_then(|member| member.definition(db, &env))
         {
             return self.definition_target(method);
         }
@@ -544,10 +549,15 @@ impl StratoTyFacade {
         let db = self.project.db();
         match definition.kind(db) {
             DefinitionKind::Function(_) => {
-                self.qualified_target(definition, &self.definition_name(definition))
+                let file = definition.file(db);
+                named_target(
+                    db,
+                    definition,
+                    self.project.contains_raw_file(file) && !file.is_stub(db),
+                )
             }
             DefinitionKind::Class(_) if !self.project.contains_raw_file(definition.file(db)) => {
-                self.qualified_target(definition, &qualified_name(db, definition))
+                named_target(db, definition, false)
             }
             DefinitionKind::Class(class) => {
                 let file = definition.file(db);
@@ -572,6 +582,48 @@ impl StratoTyFacade {
                 external(format!("{module}.{name}"))
             })
         }
+    }
+}
+
+// ty's public member enumeration resolves the entire MRO. Share that work
+// across constructor hooks, attributes and implicit protocol lookups. Keep
+// project membership and target classification outside the tracked query:
+// they can change during enrollment even within one Salsa revision.
+#[salsa::tracked(returns(ref), no_eq)]
+fn member_types<'db>(
+    db: &'db dyn ty_python_semantic::Db,
+    program: ty_python_semantic::Program<'db>,
+    receiver: Type<'db>,
+) -> std::collections::HashMap<ast::name::Name, Type<'db>> {
+    let env = ty_python_semantic::types::ProgramEnvironment::from_program(program);
+    ty_python_semantic::types::list_members::all_members(db, &env, receiver)
+        .into_iter()
+        .map(|member| (member.name, member.ty))
+        .collect()
+}
+
+// A reused callee has the same scope chain, module and source location at
+// every call site. Keep the enrollment check in the caller so external file
+// tracking still runs, even on a cache hit.
+#[salsa::tracked(returns(clone), no_eq)]
+fn named_target<'db>(
+    db: &'db dyn ty_python_semantic::Db,
+    def: Definition<'db>,
+    local_function: bool,
+) -> ResolvedTarget {
+    let name = qualified_name(db, def);
+    if local_function && let DefinitionKind::Function(function) = def.kind(db) {
+        let file = def.file(db);
+        let parsed = parsed_module(db, db.program_file(file).python_file(db)).load(db);
+        let start = u32::from(function.node(&parsed).name.start());
+        ResolvedTarget::new(DefinitionKey::new(format!(
+            "{}:{name}@{start}",
+            file.path(db)
+        )))
+    } else {
+        module_name(db, def.program_file(db)).map_or(ResolvedTarget::Unknown, |module| {
+            external(format!("{module}.{name}"))
+        })
     }
 }
 
@@ -628,57 +680,85 @@ pub(crate) fn imported_symbol(
     expr: &Expr,
     allow_instance: bool,
 ) -> Option<String> {
+    imported_origin(model, expr, allow_instance).map(|origin| origin.name)
+}
+
+// Recover the import and whether it crossed a constructor in a single walk.
+// Direct imports take priority, while constructed receivers add an alias to
+// ty's result. A second constructor must still invalidate the chain.
+struct Imported {
+    name: String,
+    instance: bool,
+}
+
+fn imported_origin(
+    model: &SemanticModel<'_>,
+    expr: &Expr,
+    allow_instance: bool,
+) -> Option<Imported> {
     let db = model.db();
-    match expr {
-        Expr::Call(constructor) if allow_instance => {
-            imported_symbol(model, &constructor.func, false)
-        }
+    let constructor = |call: &ast::ExprCall| {
+        Some(Imported {
+            name: imported_symbol(model, &call.func, false)?,
+            instance: true,
+        })
+    };
+    let name = match expr {
+        Expr::Call(call) if allow_instance => return constructor(call),
         Expr::Attribute(attr) => {
-            let prefix = if let Some(Type::ModuleLiteral(module)) = attr.value.inferred_type(model)
-            {
-                let module = module.module(db);
-                module.name(db).to_string()
-            } else {
-                imported_symbol(model, &attr.value, allow_instance)?
-            };
-            Some(format!("{prefix}.{}", attr.attr))
+            let mut prefix =
+                if let Some(Type::ModuleLiteral(module)) = attr.value.inferred_type(model) {
+                    Imported {
+                        name: module.module(db).name(db).to_string(),
+                        instance: false,
+                    }
+                } else {
+                    imported_origin(model, &attr.value, allow_instance)?
+                };
+            prefix.name.push('.');
+            prefix.name.push_str(attr.attr.as_str());
+            return Some(prefix);
         }
         Expr::Name(name) => {
             let reaching = model.reaching_definitions(name)?;
             let [def] = reaching.definitions() else {
                 return None;
             };
-            let parsed = parsed_module(db, def.python_file(db)).load(db);
+            let parsed = || parsed_module(db, def.python_file(db)).load(db);
             match def.kind(db) {
                 DefinitionKind::Assignment(assignment)
                     if allow_instance && def.file(db) == model.file() =>
                 {
-                    let Expr::Call(constructor) = assignment.value(&parsed) else {
-                        return None;
-                    };
-                    imported_symbol(model, &constructor.func, false)
+                    return constructor(assignment.value(&parsed()).as_call_expr()?);
                 }
                 DefinitionKind::Import(import) => {
+                    let parsed = parsed();
                     let alias = import.alias(&parsed);
-                    Some(if alias.asname.is_some() {
+                    if alias.asname.is_some() {
                         alias.name.to_string()
                     } else {
                         name.id.to_string()
-                    })
+                    }
                 }
-                DefinitionKind::ImportFrom(import) if import.import(&parsed).level == 0 => {
-                    Some(format!(
-                        "{}.{}",
-                        import.import(&parsed).module.as_ref()?,
-                        import.alias(&parsed).name
-                    ))
+                DefinitionKind::ImportFrom(import) => {
+                    let parsed = parsed();
+                    let from = import.import(&parsed);
+                    if from.level != 0 {
+                        return None;
+                    }
+                    format!("{}.{}", from.module.as_ref()?, import.alias(&parsed).name)
                 }
-                _ => None,
+                _ => return None,
             }
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(Imported {
+        name,
+        instance: false,
+    })
 }
+
 fn recover<T>(query: impl FnOnce() -> T) -> FacadeResult<T> {
     catch_unwind(AssertUnwindSafe(query)).map_err(|payload| {
         let message = payload.downcast_ref::<&str>().map_or_else(

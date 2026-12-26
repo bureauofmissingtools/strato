@@ -10,7 +10,7 @@ use ruff_text_size::{Ranged, TextRange};
 use ty_python_core::definition::DefinitionKind;
 use ty_python_semantic::{
     HasType, SemanticModel,
-    types::{Type, TypeDefinition, list_members::all_members},
+    types::{Type, TypeDefinition},
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -120,10 +120,9 @@ impl<'db> SemanticCollector<'_, 'db> {
         if !self.facade.project.contains_raw_file(class.file(db)) {
             return;
         }
-        let Some(TypeDefinition::Function(def)) = all_members(db, &env, ty)
-            .into_iter()
-            .find(|member| member.name.as_str() == "__iter__")
-            .and_then(|member| member.ty.definition(db, &env))
+        let Some(TypeDefinition::Function(def)) = super::member_types(db, self.model.program(), ty)
+            .get("__iter__")
+            .and_then(|member| member.definition(db, &env))
         else {
             return;
         };

@@ -129,6 +129,17 @@ impl StratoTyFacade {
     /// Collect project coverage before adding dependencies. Dispatch mutates
     /// calls and consumes class tables, so retain only pre-dispatch facts.
     pub fn begin_enrollment(&self, roots: &[Utf8PathBuf]) -> (ProjectSemantics, Enrollment) {
+        self.begin_enrollment_with(roots, |_, _| {})
+    }
+
+    /// Offer cold per-file results to a prefetcher while other project
+    /// modules are still resolving. These calls precede receiver dispatch.
+    /// The callback cannot affect authoritative project membership.
+    pub fn begin_enrollment_with(
+        &self,
+        roots: &[Utf8PathBuf],
+        prefetch: impl Fn(&Self, &[AdapterCallSemantic]) + Sync,
+    ) -> (ProjectSemantics, Enrollment) {
         let mut enrollment = Enrollment {
             facade: self.clone(),
             collected: HashMap::new(),
@@ -151,8 +162,14 @@ impl StratoTyFacade {
         if roots.is_empty() && self.project.memo.is_none() {
             return (self.project_semantics(), enrollment);
         }
-        let raw = self.map_files(|facade, file| {
+        let raw = self.map_first_party(enrollment.cold, |facade, file| {
             let result = facade.collect_tracked(file.id(), &[], false, false);
+            if enrollment.cold
+                && !roots.is_empty()
+                && let Ok(row) = &result
+            {
+                prefetch(facade, &row.facts.calls);
+            }
             (file.clone(), result)
         });
         let has_candidates = raw.iter().any(|(_, result)| {
@@ -305,12 +322,15 @@ impl Enrollment {
         let raw = *self.prefix.last().expect("just admitted");
         let row = match self.prepared.remove(&raw) {
             Some((members, row)) if members == self.prefix => row,
-            _ => self.facade.collect_tracked(
-                id,
-                &self.prefix,
-                source.len() >= 8192 && errors.is_empty(),
-                false,
-            )?,
+            _ => {
+                self.prepared.clear();
+                self.facade.collect_tracked(
+                    id,
+                    &self.prefix,
+                    source.len() >= 8192 && errors.is_empty(),
+                    false,
+                )?
+            }
         };
         let row = self.collected.entry(id.index()).or_insert(row);
         Ok(Dependency {

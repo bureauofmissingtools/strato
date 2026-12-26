@@ -369,7 +369,8 @@ fn newly_discovered_dependency_precedes_queued_files_at_the_budget_limit() {
         writeln!(source, "    sdk.task{index:02}.run()").unwrap();
     }
     let dir = project(&source);
-    let sdk = install(&dir).join("sdk");
+    let site = install(&dir);
+    let sdk = site.join("sdk");
     fs::write(sdk.join("__init__.py"), "").unwrap();
     fs::write(
         sdk.join("first.py"),
@@ -384,6 +385,21 @@ fn newly_discovered_dependency_precedes_queued_files_at_the_budget_limit() {
     for index in 0..47 {
         fs::write(sdk.join(format!("task{index:02}.py")), "def run(): pass\n").unwrap();
     }
+    // The last queued module can be prefetched before first.py discovers
+    // early.py. Its child must not leak warnings, coverage or findings.
+    let late = site.join("late_sdk");
+    fs::create_dir(&late).unwrap();
+    fs::write(
+        late.join("__init__.py"),
+        "import time\ndef wait(): time.sleep(2)\n",
+    )
+    .unwrap();
+    fs::write(late.join("_strato.toml"), "schema=99").unwrap();
+    fs::write(
+        sdk.join("task46.py"),
+        "import late_sdk\ndef run(): late_sdk.wait()\n",
+    )
+    .unwrap();
     let output = scan(&dir);
     assert_eq!(output.coverage.dependency_files.len(), 48);
     assert!(output.coverage.dependency_files.contains("sdk/early.py"));
@@ -393,4 +409,42 @@ fn newly_discovered_dependency_precedes_queued_files_at_the_budget_limit() {
         "Dependency analysis budget reached"
     );
     assert_eq!(output.report.diagnostics.len(), 1);
+    assert!(
+        !output
+            .coverage
+            .dependency_files
+            .contains("late_sdk/__init__.py")
+    );
+
+    // The same live session must admit the child after the calling edit
+    // frees capacity, then stop reporting it when the edit is reverted.
+    let mut session = strato_core::AnalysisSession::default();
+    let mut inspect = || {
+        strato_core::impact::check_in_session(
+            Some(&mut session),
+            &[dir.path()],
+            &AnalysisOptions::defaults(),
+            |_| std::collections::BTreeSet::new(),
+        )
+        .unwrap()
+        .0
+    };
+    assert_eq!(inspect(), output);
+    let app = dir.path().join("app.py");
+    fs::write(&app, source.replace("    sdk.first.run()\n", "")).unwrap();
+    let edited = inspect();
+    assert!(
+        edited
+            .coverage
+            .dependency_files
+            .contains("late_sdk/__init__.py")
+    );
+    assert_eq!(edited.report.warnings.len(), 1);
+    assert_eq!(edited.report.diagnostics.len(), 1);
+    assert_eq!(
+        edited,
+        analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap()
+    );
+    fs::write(app, source).unwrap();
+    assert_eq!(inspect(), output);
 }

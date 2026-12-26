@@ -1,6 +1,6 @@
 //! Phase 4 callable graph construction over Strato-owned facts.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -27,15 +27,14 @@ pub fn build_call_graph(
         blocking_database,
         executor_wrappers: executor_wrappers.clone(),
         stubs: BTreeMap::new(),
+        external_nodes: HashMap::new(),
     };
     let effects = classify_annotations(syntax_by_path, semantic_facts);
     builder.register_stubs(syntax_by_path, semantic_facts, &effects);
     builder.register_callable_nodes(syntax_by_path, semantic_facts, &effects);
     builder.executor_wrappers.extend(effects.executor_wrappers);
     for (path, calls) in &semantic_facts.calls_by_path {
-        for call in calls {
-            builder.add_semantic_edge(path, call);
-        }
+        builder.add_file_edges(path, calls);
     }
     builder.graph.finish_edges();
     crate::context::index_loop_entries(&mut builder.graph, syntax_by_path, semantic_facts);
@@ -58,9 +57,12 @@ struct GraphBuilder<'a> {
     blocking_database: &'a BlockingDatabase,
     executor_wrappers: BTreeMap<String, ExecutorWrapperConfig>,
     stubs: BTreeMap<String, Stub>,
+    // Only alias resolution is shared. Call-site guards, callback forwarding
+    // and nonblocking exceptions still depend on the particular invocation.
+    external_nodes: HashMap<&'a BTreeSet<String>, Option<NodeId>>,
 }
 
-impl GraphBuilder<'_> {
+impl<'a> GraphBuilder<'a> {
     fn register_stubs(
         &mut self,
         syntax_by_path: &BTreeMap<Utf8PathBuf, FileSyntax>,
@@ -118,6 +120,10 @@ impl GraphBuilder<'_> {
             })
             .collect::<Vec<_>>();
         functions.sort_by_key(|(path, f)| (&f.qualified_name, *path, f.location));
+        self.graph.reserve_declarations(functions.len());
+        let has_config = !self.blocking_database.configured_entries.is_empty()
+            || !self.blocking_database.blocking_modules.is_empty();
+        let need_public_name = has_config || !self.stubs.is_empty();
         for (path, function) in functions {
             let identity = definition_key(path, function);
             let kind = effects
@@ -125,13 +131,13 @@ impl GraphBuilder<'_> {
                 .get(&identity)
                 .copied()
                 .unwrap_or_else(|| callable_kind(function));
-            let public = facts
-                .module_names
-                .get(path)
+            let public = need_public_name
+                .then(|| facts.module_names.get(path))
+                .flatten()
                 .map(|module| public_name(module, &function.qualified_name, Some(kind)));
             let configured = public
                 .as_ref()
-                .filter(|_| function.qualified_name != "<module>")
+                .filter(|_| has_config && function.qualified_name != "<module>")
                 .filter(|name| self.blocking_database.matches_configured_target(name));
             let stub = public.as_ref().and_then(|name| self.stubs.get_mut(name));
             let annotation = annotated_status(
@@ -181,16 +187,35 @@ impl GraphBuilder<'_> {
         }
     }
 
-    fn add_semantic_edge(&mut self, path: &Utf8Path, call: &SemanticCall) {
-        if call.kind == SemanticCallKind::Annotation {
-            return;
+    fn add_file_edges(&mut self, path: &Utf8Path, calls: &'a [SemanticCall]) {
+        // Calls are in source order and usually share one caller for a run
+        // of sites. Keep a single scratch key for changes of scope.
+        let mut key = format!("{path}:");
+        let prefix = key.len();
+        let mut caller = None;
+        for call in calls {
+            if call.kind == SemanticCallKind::Annotation
+                || (matches!(call.target, SemanticTarget::Unknown)
+                    && !call.is_to_thread
+                    && !call.is_event_loop_run_in_executor)
+            {
+                continue;
+            }
+            let Some(owner) = call.enclosing_qualified_name.as_deref() else {
+                continue;
+            };
+            if caller.is_none() || &key[prefix..] != owner {
+                key.truncate(prefix);
+                key.push_str(owner);
+                caller = self.graph.node_id(&key);
+            }
+            if let Some(from) = caller {
+                self.add_semantic_edge(from, call);
+            }
         }
-        let Some(enclosing_name) = call.enclosing_qualified_name.as_deref() else {
-            return;
-        };
-        let Some(from) = self.graph.node_id(&format!("{path}:{enclosing_name}")) else {
-            return;
-        };
+    }
+
+    fn add_semantic_edge(&mut self, from: NodeId, call: &'a SemanticCall) {
         let wrapper = self.executor_wrapper(call);
         if let Some((name, param)) = &wrapper
             && let Some((_, target)) = call.arguments.iter().find(|(key, _)| key == param)
@@ -276,10 +301,11 @@ impl GraphBuilder<'_> {
         mut conditions: crate::rules::Conditions,
     ) {
         let name = self.graph.database_name(to);
-        if let Some(rule) = self
-            .blocking_database
-            .canonical_name(name)
-            .and_then(|n| self.blocking_database.rules.get(n))
+        if !self.blocking_database.rules.is_empty()
+            && let Some(rule) = self
+                .blocking_database
+                .canonical_name(name)
+                .and_then(|n| self.blocking_database.rules.get(n))
             && self
                 .stubs
                 .get(name)
@@ -384,10 +410,17 @@ impl GraphBuilder<'_> {
         }
     }
 
-    fn node_for_target(&mut self, target: &SemanticTarget) -> Option<NodeId> {
+    fn node_for_target(&mut self, target: &'a SemanticTarget) -> Option<NodeId> {
         match target {
             SemanticTarget::FirstPartyDefinition(definition) => self.graph.node_id(definition),
-            SemanticTarget::ExternalQualifiedNames(names) => self.external_node_for_aliases(names),
+            SemanticTarget::ExternalQualifiedNames(names) => {
+                if let Some(id) = self.external_nodes.get(names) {
+                    return *id;
+                }
+                let id = self.external_node_for_aliases(names);
+                self.external_nodes.insert(names, id);
+                id
+            }
             SemanticTarget::Unknown => None,
         }
     }

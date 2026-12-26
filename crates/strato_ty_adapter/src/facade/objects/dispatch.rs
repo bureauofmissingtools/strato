@@ -358,7 +358,9 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
     let mut flow = Flow::default();
     let mut direct = Vec::new();
     for (i, file) in files.iter_mut().enumerate() {
-        classes.append(&mut file.dispatch.classes);
+        // Appending two B-trees walks the accumulated map on every file.
+        // Insert just this file's entries, preserving last-definition wins.
+        classes.extend(std::mem::take(&mut file.dispatch.classes));
         for (j, site) in file.dispatch.sites.iter().enumerate() {
             let Some(caller) = caller(file, &file.calls[site.index]) else {
                 continue;
@@ -391,11 +393,19 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
             }
         }
     }
+    // With no parameter-dependent sites, evidence propagation cannot add
+    // any specializations or reconcile any further unresolved calls.
+    if flow.uses.is_empty() {
+        return;
+    }
     for (i, file) in files.iter().enumerate() {
         for (j, call) in file.calls.iter().enumerate() {
-            if (!call.bindings.is_empty() || !call.forwarded.is_empty())
-                && let Some(caller) = caller(file, call)
+            if (call.bindings.is_empty() && call.forwarded.is_empty())
+                || call.target.definition().is_none()
             {
+                continue;
+            }
+            if let Some(caller) = caller(file, call) {
                 flow.edge(&caller, (i, j), call);
             }
         }
@@ -445,7 +455,10 @@ fn reconcile_coverage(
     for (i, file) in files.iter().enumerate() {
         for (j, call) in file.calls.iter().enumerate() {
             if let Some(target) = call.target.definition()
-                && flow.uses.contains_key(target.as_str())
+                && flow
+                    .uses
+                    .get(target.as_str())
+                    .is_some_and(|uses| !uses.sites.is_empty())
             {
                 inputs.entry(target.as_str()).or_default().push((i, j));
             }

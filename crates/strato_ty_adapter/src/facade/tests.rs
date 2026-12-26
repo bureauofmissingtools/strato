@@ -265,3 +265,37 @@ fn balanced_queue_preserves_order_and_returns_every_result_once() {
         assert_eq!(values, (0..41).collect::<Vec<_>>());
     }
 }
+
+#[test]
+fn imported_alias_allows_only_one_constructor_in_a_chain() {
+    let (_tempdir, facade, file) = facade_with_source(
+        r"
+from missing_client import Client as C
+client = C()
+C.send
+C().send
+client.send
+client.factory().send
+",
+    );
+    let parsed = facade.parsed_module(file).unwrap().unwrap();
+    facade
+        .with_model(file, |_, model| {
+            let symbol = |index: usize, allow_instance| {
+                imported_symbol(model, expr_stmt(&parsed.suite()[index]), allow_instance)
+            };
+            assert_eq!(
+                symbol(2, false).as_deref(),
+                Some("missing_client.Client.send")
+            );
+            for index in [3, 4] {
+                assert_eq!(symbol(index, false), None);
+                assert_eq!(
+                    symbol(index, true).as_deref(),
+                    Some("missing_client.Client.send")
+                );
+            }
+            assert_eq!(symbol(5, true), None);
+        })
+        .unwrap();
+}

@@ -407,7 +407,7 @@ fn prepare_project<'scope>(
         &site_packages,
     )?;
     let roots = site_packages.as_deref().unwrap_or_default();
-    let (initial, enrollment) = parsed.facade.begin_enrollment(roots);
+    let (initial, enrollment) = dependencies::begin(&parsed, &manifest, roots);
     let mut semantics = semantics::normalize(&parsed, initial);
     let filter = if options.comparison {
         policy::Filter::default()

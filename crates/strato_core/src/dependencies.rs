@@ -11,8 +11,15 @@ use crate::{
     },
 };
 use camino::{Utf8Path, Utf8PathBuf};
-use std::collections::{BTreeMap, BTreeSet};
-use strato_ty_adapter::facade::{Enrollment, ProjectSemantics};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Condvar, Mutex, OnceLock},
+    thread,
+};
+use strato_ty_adapter::{
+    facade::{Enrollment, ProjectSemantics, StratoTyFacade},
+    targets::AdapterCallSemantic,
+};
 
 const MAX_FILES: usize = 48;
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
@@ -246,7 +253,7 @@ impl Dependencies {
 }
 
 fn prepare_batch(
-    enrollment: &mut Enrollment,
+    frontier: &mut Frontier,
     path: Utf8PathBuf,
     pending: &BTreeSet<Utf8PathBuf>,
     visited: &BTreeSet<Utf8PathBuf>,
@@ -254,29 +261,221 @@ fn prepare_batch(
     remaining: usize,
     mut bytes: u64,
 ) {
-    if !pending.is_empty() && enrollment.needs_batch() {
-        let mut batch = vec![path];
-        for next in pending {
-            if batch.len() >= remaining.min(8) {
-                break;
+    let enrollment = &mut frontier.enrollment;
+    if let Some(pool) = &frontier.prefetch {
+        pool.queue.work.lock().unwrap().pending.remove(&path);
+    }
+    if !enrollment.needs_batch() || remaining < 2 {
+        return;
+    }
+    // Predict the next ordered prefix using only already resolved files.
+    // Actual admission revalidates every path, membership and budget.
+    let mut batch = vec![path];
+    let mut candidates = pending.clone();
+    let mut seen = BTreeSet::from([batch[0].clone()]);
+    while batch.len() < remaining.min(12) {
+        if let Some(pool) = &frontier.prefetch
+            && let Some(children) = pool
+                .queue
+                .work
+                .lock()
+                .unwrap()
+                .children
+                .get(batch.last().unwrap())
+        {
+            candidates.extend(children.iter().filter(|p| !seen.contains(*p)).cloned());
+        }
+        let Some(next) = candidates.pop_first() else {
+            break;
+        };
+        if !seen.insert(next.clone())
+            || visited.contains(&next)
+            || parsed.syntax_by_path.contains_key(&next)
+            || !matches!(next.extension(), Some("py" | "pyi"))
+            || !next.canonicalize_utf8().is_ok_and(|p| p == next)
+        {
+            continue;
+        }
+        if let Ok(info) = next.metadata()
+            && info.is_file()
+            && info.len() <= bytes
+        {
+            bytes -= info.len();
+            batch.push(next);
+        }
+    }
+    enrollment.prepare(&batch);
+}
+
+pub(crate) struct Frontier {
+    enrollment: Enrollment,
+    prefetch: Option<Prefetch>,
+}
+
+// As project rows complete, overlap independent ty inference in their
+// dependencies with the rest of first-party analysis. Never transfer a
+// speculative row or its diagnostics into the admission loop. A scheduled
+// path only populates membership-independent ty queries. The authoritative
+// visitor will read those queries under the actual Salsa collection key.
+struct Prefetch {
+    queue: Arc<Queue>,
+    workers: Vec<thread::JoinHandle<()>>,
+}
+
+struct Queue {
+    work: Mutex<Work>,
+    ready: Condvar,
+    roots: Vec<Utf8PathBuf>,
+    manifest: FileManifest,
+}
+
+struct Work {
+    scheduled: BTreeSet<Utf8PathBuf>,
+    children: BTreeMap<Utf8PathBuf, BTreeSet<Utf8PathBuf>>,
+    pending: BTreeSet<Utf8PathBuf>,
+    helpers: Vec<(Utf8PathBuf, usize, usize)>,
+    bytes: u64,
+    stop: bool,
+}
+
+impl Queue {
+    fn submit(&self, path: Utf8PathBuf) {
+        if !matches!(path.extension(), Some("py" | "pyi")) {
+            return;
+        }
+        let mut work = self.work.lock().unwrap();
+        if work.stop
+            || work.scheduled.len() >= MAX_FILES
+            || work.scheduled.contains(&path)
+            || self
+                .manifest
+                .files
+                .binary_search_by(|entry| entry.path.cmp(&path))
+                .is_ok()
+            || !path.canonicalize_utf8().is_ok_and(|p| p == path)
+        {
+            return;
+        }
+        if let Ok(info) = path.metadata()
+            && info.is_file()
+            && info.len() <= work.bytes
+        {
+            work.bytes -= info.len();
+            work.scheduled.insert(path.clone());
+            let parts = usize::try_from((info.len() / (18 * 1024)).min(4)).unwrap();
+            work.helpers
+                .extend((0..parts).map(|part| (path.clone(), part, parts)));
+            work.pending.insert(path);
+            self.ready.notify_all();
+        }
+    }
+
+    fn next(&self) -> Option<(Utf8PathBuf, usize, usize)> {
+        let mut work = self.work.lock().unwrap();
+        while !work.stop {
+            if let Some(path) = work.pending.pop_first() {
+                return Some((path, 0, 0));
             }
-            if visited.contains(next)
-                || parsed.syntax_by_path.contains_key(next)
-                || !matches!(next.extension(), Some("py" | "pyi"))
-                || !next.canonicalize_utf8().is_ok_and(|p| p == *next)
-            {
+            if let Some(task) = work.helpers.pop() {
+                return Some(task);
+            }
+            work = self.ready.wait(work).unwrap();
+        }
+        None
+    }
+
+    fn run(&self, facade: &StratoTyFacade) {
+        while let Some((path, part, parts)) = self.next() {
+            let mut snapshot = facade.clone();
+            let Ok((id, _)) = snapshot.include_dependency(&path) else {
+                continue;
+            };
+            if parts > 0 {
+                snapshot.prefetch_scopes(id, part, parts);
                 continue;
             }
-            if let Ok(info) = next.metadata()
-                && info.is_file()
-                && info.len() <= bytes
-            {
-                bytes -= info.len();
-                batch.push(next.clone());
+            if let Ok(row) = snapshot.semantic_facts_in_file(id) {
+                let children: BTreeSet<_> = row
+                    .calls
+                    .iter()
+                    .filter_map(|call| dependency_candidate(call, &self.roots, &self.manifest))
+                    .collect();
+                for child in &children {
+                    self.submit(child.clone());
+                }
+                self.work.lock().unwrap().children.insert(path, children);
             }
         }
-        enrollment.prepare(&batch);
     }
+}
+
+impl Prefetch {
+    fn start(facade: &StratoTyFacade, roots: &[Utf8PathBuf], manifest: &FileManifest) -> Self {
+        let queue = Arc::new(Queue {
+            work: Mutex::new(Work {
+                scheduled: BTreeSet::new(),
+                children: BTreeMap::new(),
+                pending: BTreeSet::new(),
+                helpers: Vec::new(),
+                bytes: MAX_BYTES,
+                stop: false,
+            }),
+            ready: Condvar::new(),
+            roots: roots.to_vec(),
+            manifest: manifest.clone(),
+        });
+        let threads = thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(12);
+        let workers = (1..threads)
+            .filter_map(|_| {
+                let worker = Arc::clone(&queue);
+                let db = facade.clone();
+                thread::Builder::new()
+                    .stack_size(16 * 1024 * 1024)
+                    .spawn(move || worker.run(&db))
+                    .ok()
+            })
+            .collect();
+        Self { queue, workers }
+    }
+}
+
+impl Drop for Prefetch {
+    fn drop(&mut self) {
+        self.queue.work.lock().unwrap().stop = true;
+        self.queue.ready.notify_all();
+        for handle in self.workers.drain(..) {
+            let _ = handle.join();
+        }
+    }
+}
+
+pub(crate) fn begin(
+    parsed: &ParsedProject,
+    manifest: &FileManifest,
+    roots: &[Utf8PathBuf],
+) -> (ProjectSemantics, Frontier) {
+    let pool = OnceLock::new();
+    let (rows, enrollment) =
+        parsed
+            .facade
+            .begin_enrollment_with(roots, |facade, calls: &[AdapterCallSemantic]| {
+                for path in calls
+                    .iter()
+                    .filter_map(|call| dependency_candidate(call, roots, manifest))
+                {
+                    let prefetch = pool.get_or_init(|| Prefetch::start(facade, roots, manifest));
+                    prefetch.queue.submit(path);
+                }
+            });
+    (
+        rows,
+        Frontier {
+            enrollment,
+            prefetch: pool.into_inner(),
+        },
+    )
 }
 
 pub(crate) fn load(
@@ -284,7 +483,7 @@ pub(crate) fn load(
     manifest: &mut FileManifest,
     facts: &mut SemanticFacts,
     roots: &[Utf8PathBuf],
-    mut enrollment: Enrollment,
+    mut frontier: Frontier,
     warnings: &mut Vec<AnalysisWarning>,
 ) -> Dependencies {
     let mut deps = Dependencies::default();
@@ -330,7 +529,7 @@ pub(crate) fn load(
             continue;
         };
         prepare_batch(
-            &mut enrollment,
+            &mut frontier,
             path.clone(),
             &pending,
             &visited,
@@ -339,7 +538,7 @@ pub(crate) fn load(
             budget - size,
         );
         budget -= size;
-        let data = match enrollment.include(&path) {
+        let data = match frontier.enrollment.include(&path) {
             Ok(data) => data,
             Err(err) => {
                 deps.inputs.retry = true;
@@ -372,6 +571,7 @@ pub(crate) fn load(
         });
         parsed.syntax_by_path.insert(path, syntax);
     }
+    drop(frontier.prefetch);
     if !deps.files.is_empty() {
         finalize(
             &deps,
@@ -379,7 +579,7 @@ pub(crate) fn load(
             facts,
             manifest,
             warnings,
-            enrollment.finish(),
+            frontier.enrollment.finish(),
         );
     }
     deps

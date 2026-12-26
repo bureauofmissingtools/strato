@@ -492,6 +492,55 @@ fn graph_builder_distinguishes_decorator_calls_from_attribute_reads() {
 }
 
 #[test]
+fn alias_reuse_keeps_site_guards_and_the_caller_in_each_file() {
+    let app = Utf8PathBuf::from("/workspace/app.py");
+    let worker = Utf8PathBuf::from("/workspace/worker.py");
+    let handlers = vec![function("handler", "handler", true, &[], 1)];
+    let mut files = syntax(&app, handlers.clone());
+    files.extend(syntax(&worker, handlers));
+    let invoke = |start| {
+        call(
+            "handler@1",
+            SemanticCallKind::MethodCall,
+            "sock.recv()",
+            externals(&["_socket.socket.recv", "socket.socket.recv"]),
+            false,
+            start,
+        )
+    };
+    let mut poll = invoke(4);
+    poll.nonblocking_socket = true;
+    let mut guarded = invoke(5);
+    guarded.conditions.push(("ready".into(), true));
+    let facts = SemanticFacts {
+        calls_by_path: BTreeMap::from([
+            (app.clone(), vec![invoke(3), poll, guarded]),
+            (worker.clone(), vec![invoke(3)]),
+        ]),
+        ..SemanticFacts::default()
+    };
+    let db =
+        strato_core::database::effective_database(&strato_core::types::BlockingConfig::default());
+    let graph = build_call_graph(&files, &facts, &db, &BTreeMap::new());
+    let a = graph.node_id(&format!("{app}:handler@1")).unwrap();
+    let b = graph.node_id(&format!("{worker}:handler@1")).unwrap();
+    let recv = graph.node_id("socket.socket.recv").unwrap();
+    let sites: Vec<_> = graph
+        .edges()
+        .iter()
+        .map(|e| (e.from, e.to, e.location, e.conditions.clone()))
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            (a, recv, loc(3), vec![]),
+            (a, recv, loc(5), vec![("ready".into(), true)]),
+            (b, recv, loc(3), vec![]),
+        ]
+    );
+}
+
+#[test]
 fn graph_builder_is_deterministic_across_repeated_builds() {
     let path = Utf8PathBuf::from("/workspace/app.py");
     let syntax_by_path = syntax(
