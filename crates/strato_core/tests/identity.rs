@@ -342,3 +342,21 @@ fn unresolved_imports_remain_visible_even_when_an_api_is_modeled() {
     assert_eq!(configured.warnings, baseline.warnings);
     assert_eq!(configured.diagnostics.len(), 1);
 }
+
+#[test]
+fn inherited_cached_property_executes_but_an_ordinary_method_reference_does_not() {
+    let report = analyze(&[(
+        "main.py",
+        r"import time
+from functools import cached_property as cached
+class Base:
+    @cached
+    def content(self): time.sleep(1)
+    def method(self): time.sleep(2)
+class Child(Base): pass
+async def read(child: Child): return child.method, child.content
+",
+    )]);
+    assert_eq!(report.diagnostics.len(), 1, "{report:#?}");
+    assert_eq!(report.diagnostics[0].chain[1].function, "Base.content");
+}

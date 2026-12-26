@@ -11,6 +11,7 @@ pub(crate) use enrollment::FactMemo;
 pub use enrollment::{Dependency, Enrollment, ProjectSemantics};
 mod execution;
 mod imports;
+mod members;
 pub(crate) mod objects;
 mod operations;
 mod references;
@@ -517,10 +518,7 @@ impl StratoTyFacade {
         if !self.project.contains_raw_file(def.file(db)) {
             return ResolvedTarget::Unknown;
         }
-        if let Some(TypeDefinition::Function(method)) = member_types(db, model.program(), ty)
-            .get(name)
-            .and_then(|member| member.definition(db, &env))
-        {
+        if let Some(method) = members::method(model, ty, def, name) {
             return self.definition_target(method);
         }
         // Descriptor access exposes the return type. Inspect only the exact
@@ -1190,14 +1188,25 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                         };
                     }
                 } else if attr.ctx == ast::ExprContext::Load {
-                    let target = self
-                        .facade
-                        .target_for_definitions(definitions_for_attribute(self.model, attr));
-                    let index = self.calls.len();
-                    self.emit_member(&attr.value, attr.attr.as_str(), attr.attr.range(), target);
-                    if let Some(fact) = self.calls.get_mut(index) {
-                        fact.kind = AdapterCallKind::AttributeRead;
-                        fact.expression = snippet(self.source, attr.range());
+                    // Only a decorated function can produce a property edge
+                    // here (e.g. cached_property). An ordinary field read
+                    // needs neither a constructor nor a full member table.
+                    // Keep member_site below for concrete receiver overrides.
+                    let defs = definitions_for_attribute(self.model, attr);
+                    let decorated = defs.iter().any(|definition| {
+                        let ResolvedDefinition::Definition(def) = definition else {
+                            return false;
+                        };
+                        matches!(def.kind(self.model.db()), DefinitionKind::Function(f) if f.has_decorators())
+                    });
+                    if decorated {
+                        let target = self.facade.target_for_definitions(defs);
+                        if !target.is_unknown() {
+                            let expression = snippet(self.source, attr.range());
+                            let fact = self.push(attr.attr.range(), target);
+                            fact.kind = AdapterCallKind::AttributeRead;
+                            fact.expression = expression;
+                        }
                     }
                 }
                 if attr.ctx == ast::ExprContext::Load {
