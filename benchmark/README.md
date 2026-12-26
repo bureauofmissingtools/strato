@@ -1,5 +1,7 @@
 # Strato performance benchmarks
 
+See the [December 26 Linux results](performance-2026-12-26.md) for the release comparison, async-doctor measurements and profile-guided build.
+
 The [Performance workflow](../.github/workflows/performance.yml) checks **35 workloads**
 on pull requests and pushes to main. Each round times five separate invocations
 of `strato check . --output json`. The runner never installs, imports or runs
@@ -226,3 +228,35 @@ On this host the mixed project's unchanged median was 25 ms faster with caching,
 while the edited median was 6 ms slower. Both differences are smaller than the
 variation within each set of samples. The [follow-up profile](profile-stack-500.md)
 shows where Strato spent the remaining time.
+
+## Profile-guided Linux build
+
+To measure how Rust profile-guided optimization (PGO) affects analysis, run the
+following from the repository root on a Linux host. This builds twice and
+requires several GiB of free space. The first binary scans the ten workloads
+listed in [train.py](train.py), each before and after the standard edit.
+The script checks each report and never runs the input projects. Omit
+`--fetch` if all pinned archives are already available.
+
+```bash
+set -eu
+rustup component add llvm-tools
+host=$(rustc -vV | sed -n 's/host: //p')
+profdata="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-profdata"
+work=$(mktemp -d)
+mkdir "$work/raw"
+CARGO_TARGET_DIR="$work/instrumented" RUSTFLAGS="-Cprofile-generate=$work/raw" \
+    cargo build --locked --release --target "$host" -p strato_cli
+python3 benchmark/train.py "$work/instrumented/$host/release/strato" --fetch
+"$profdata" merge -o "$work/strato.profdata" "$work/raw"
+CARGO_TARGET_DIR="$work/optimized" RUSTFLAGS="-Cprofile-use=$work/strato.profdata" \
+    cargo build --locked --release --target "$host" -p strato_cli
+binary="$work/optimized/$host/release/strato"
+python3 tests/accuracy/check.py "$binary" --fetch
+printf 'Profile-guided CLI at %s\n' "$binary"
+```
+
+Pass that binary to the regular benchmark with `--binary "$binary"`. Keep it
+separate from the normal release build. Report the 25 workloads excluded from
+training separately to check whether improvements carry over. Copy the binary
+you want to keep before removing the temporary build directory printed above.
