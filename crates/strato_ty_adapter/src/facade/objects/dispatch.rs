@@ -2,6 +2,7 @@
 //! The index discovers candidate targets. Traversal still checks the receiver
 //! on each individual route, including when simulating a migration.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 mod resources;
 
 use super::{Arguments, Object, SemanticCollector, Source, classes};
@@ -19,8 +20,10 @@ use ty_python_core::definition::DefinitionKind;
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Dispatch {
-    classes: BTreeMap<String, Class>,
-    sites: Vec<Site>,
+    classes: BTreeMap<String, Arc<Class>>,
+    // Only the collector appends sites. Receiver resolution mutates calls,
+    // so its working copies can share this index with the tracked file.
+    sites: Arc<Vec<Site>>,
     sqlite_apis: bool,
     resources: resources::Resources,
 }
@@ -158,7 +161,7 @@ impl SemanticCollector<'_, '_> {
         }
         let key = classes::class_key(self.model.file_path().as_ref(), class);
         self.index_resources(class, &entry);
-        self.dispatch.classes.insert(key, entry);
+        self.dispatch.classes.insert(key, Arc::new(entry));
     }
 
     pub(in crate::facade) fn member_site(
@@ -215,7 +218,7 @@ impl SemanticCollector<'_, '_> {
                 .collect::<Option<_>>()?;
             Some((call.arguments.args.len(), names))
         });
-        self.dispatch.sites.push(Site {
+        Arc::make_mut(&mut self.dispatch.sites).push(Site {
             index,
             conditions: self.calls[index].conditions.len(),
             receiver,
@@ -229,7 +232,7 @@ impl SemanticCollector<'_, '_> {
 }
 
 fn lookup<'a>(
-    classes: &'a BTreeMap<String, Class>,
+    classes: &'a BTreeMap<String, Arc<Class>>,
     mut class: &'a str,
     name: &str,
 ) -> Option<&'a Member> {
@@ -463,7 +466,7 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
 // receiver with the correct invocation mode. A forwarded unknown stays a gap.
 fn reconcile_coverage(
     files: &mut [&mut AdapterFileSemantics],
-    classes: &BTreeMap<String, Class>,
+    classes: &BTreeMap<String, Arc<Class>>,
     flow: &Flow,
 ) {
     let mut inputs = BTreeMap::<&str, Vec<Index>>::new();

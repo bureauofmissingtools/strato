@@ -287,6 +287,10 @@ impl StratoTyFacade {
             };
             collector.visit_body(parsed.suite());
             collector.finish();
+            // Only the working copy can grow during receiver dispatch.
+            if self.project.memo.is_some() {
+                collector.calls.shrink_to_fit();
+            }
             AdapterFileSemantics {
                 file,
                 module_name: module_name(db, program),

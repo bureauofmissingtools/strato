@@ -345,6 +345,14 @@ impl StratoProject {
             });
         }
 
+        // Only the registered snapshot files can be edited in place. Settings
+        // and later imports are immutable for this database: resume rebuilds
+        // it if the environment, script membership or observations change.
+        // Freeze *after* registration so File::sync still invalidates every
+        // query that depends on a project file.
+        if incremental && inference_only {
+            db.freeze();
+        }
         let raw_files = files.iter().map(|file| file.raw).collect();
         Ok(Self {
             root: root.to_owned(),

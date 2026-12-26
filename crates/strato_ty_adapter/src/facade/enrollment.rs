@@ -416,4 +416,40 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &edited));
         assert_eq!(edited.facts.calls, []);
     }
+
+    #[test]
+    fn cached_caller_tracks_edits_to_local_and_external_imports() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let caller = Utf8PathBuf::from_path_buf(root.join("app.py")).unwrap();
+        let helper = Utf8PathBuf::from_path_buf(root.join("helper.py")).unwrap();
+        let external = root.join("external.py");
+        let source = Arc::new("from helper import run\nasync def main(): run(1)\n".to_owned());
+        fs::write(&caller, source.as_str()).unwrap();
+
+        let scan = |previous, body: &str| {
+            fs::write(&helper, body).unwrap();
+            let sources = BTreeMap::from([
+                (caller.clone(), Arc::clone(&source)),
+                (helper.clone(), Arc::new(body.to_owned())),
+            ]);
+            let project =
+                StratoProject::resume(previous, &root, &sources, &[], &[], "3.12").unwrap();
+            let facade = StratoTyFacade::new(project);
+            let (files, _) = facade.begin_enrollment(&[]);
+            let facts = files.into_iter().next().unwrap().1.unwrap();
+            (facade.project().clone(), facts.calls)
+        };
+
+        fs::write(&external, "from time import sleep as run\n").unwrap();
+        let (project, first) = scan(None, "def run(n): pass\n");
+        let reexport = "from external import run\n";
+        let (project, second) = scan(Some(project), reexport);
+        assert_ne!(first, second);
+        assert_eq!(second, scan(None, reexport).1);
+        fs::write(&external, "from builtins import print as run\n").unwrap();
+        let (_, third) = scan(Some(project), reexport);
+        assert_ne!(second, third);
+        assert_eq!(third, scan(None, reexport).1);
+    }
 }

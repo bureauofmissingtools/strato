@@ -13,6 +13,7 @@ use ruff_python_ast::{
 };
 use ruff_text_size::Ranged;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub(super) struct Resources {
@@ -282,7 +283,7 @@ impl SemanticCollector<'_, '_> {
 // its owner. Require every observed allocation to pass the same method
 // receiver. An unknown argument or another owner invalidates the link.
 fn owner<'a>(
-    classes: &'a BTreeMap<String, Class>,
+    classes: &'a BTreeMap<String, Arc<Class>>,
     files: &[&mut AdapterFileSemantics],
     h: &Helper,
 ) -> Option<&'a str> {
@@ -314,7 +315,10 @@ fn owner<'a>(
     selected
 }
 
-pub(super) fn resolve(files: &mut [&mut AdapterFileSemantics], classes: &BTreeMap<String, Class>) {
+pub(super) fn resolve(
+    files: &mut [&mut AdapterFileSemantics],
+    classes: &BTreeMap<String, Arc<Class>>,
+) {
     for i in 0..files.len() {
         for (start, h) in std::mem::take(&mut files[i].dispatch.resources.helpers) {
             let Some(class) = owner(classes, files, &h) else {
