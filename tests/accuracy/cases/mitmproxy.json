@@ -2,12 +2,46 @@
   {
     "module": "mitmproxy/addons/readfile.py",
     "entry": "ReadFile.load_flows_from_path",
-    "paths": [[63, 63, "builtins.open"]]
+    "paths": [
+      [63, 63, "builtins.open"],
+      [46, 54, "io.BufferedReader.read", ["ReadFile.load_flows", "mitmproxy.io.io.FlowReader.stream"], "mitmproxy/io/io.py"],
+      [46, 35, "_io.BufferedReader.peek", [
+        "ReadFile.load_flows",
+        "mitmproxy.io.io.FlowReader.stream",
+        "mitmproxy.io.io.FlowReader.peek"
+      ], "mitmproxy/io/io.py"],
+      [46, 169, "io.BufferedReader.read", [
+        "ReadFile.load_flows",
+        "mitmproxy.io.io.FlowReader.stream",
+        "mitmproxy.io.tnetstring.load"
+      ], "mitmproxy/io/tnetstring.py"],
+      [46, 177, "io.BufferedReader.read", [
+        "ReadFile.load_flows",
+        "mitmproxy.io.io.FlowReader.stream",
+        "mitmproxy.io.tnetstring.load"
+      ], "mitmproxy/io/tnetstring.py"],
+      [46, 181, "io.BufferedReader.read", [
+        "ReadFile.load_flows",
+        "mitmproxy.io.io.FlowReader.stream",
+        "mitmproxy.io.tnetstring.load"
+      ], "mitmproxy/io/tnetstring.py"],
+      [46, 182, "io.BufferedReader.read", [
+        "ReadFile.load_flows",
+        "mitmproxy.io.io.FlowReader.stream",
+        "mitmproxy.io.tnetstring.load"
+      ], "mitmproxy/io/tnetstring.py"]
+    ]
   },
   {
     "module": "mitmproxy/addons/script.py",
     "entry": "Script.watcher",
-    "paths": [[137, 137, "os.stat"]]
+    "paths": [
+      [137, 137, "os.stat"],
+      [145, 38, "importlib.machinery.SourceFileLoader.exec_module", [
+        "mitmproxy.addons.script.Script.loadscript",
+        "mitmproxy.addons.script.load_script"
+      ], "mitmproxy/addons/script.py"]
+    ]
   },
   {
     "module": "mitmproxy/proxy/server.py",

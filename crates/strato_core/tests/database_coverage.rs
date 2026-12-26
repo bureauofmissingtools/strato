@@ -74,6 +74,55 @@ fn chained_sqlite_query_preserves_both_operations() {
 }
 
 #[test]
+fn sqlite_control_statements_require_a_known_memory_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"import sqlite3 as db
+async def run(name, mode, sql, factory: type[db.Connection]):
+    uri = 'file:{}?mode=memory&cache=shared'.format(name)
+    conn = db.connect(uri, uri=True, check_same_thread=False)
+    conn.execute('PRAGMA query_only=1')
+    conn.execute(sql)
+    conn.execute('SELECT * FROM events').fetchone()
+    conn.execute('ATTACH DATABASE ? AS disk', ('large.db',))
+    conn.execute('PRAGMA journal_mode=WAL')
+    db.connect(':memory:').execute('select sqlite_version()').fetchone()
+    db.connect('data.db').execute('PRAGMA query_only=1')
+    db.connect(uri).execute('PRAGMA query_only=1')
+    db.connect('file:db?mode={}'.format(mode), uri=True).execute('PRAGMA query_only=1')
+    conn = db.connect(':memory:', factory=factory)
+    conn.execute('PRAGMA query_only=1')
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let lines = result
+        .report
+        .diagnostics
+        .iter()
+        .map(|hit| hit.terminal_location.line)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        [4, 6, 7, 7, 8, 9, 10, 11, 11, 12, 12, 13, 13, 14, 15]
+    );
+
+    std::fs::write(
+        dir.path().join("pyproject.toml"),
+        "[tool.strato.blocking]
+add=[{name='sqlite3.Connection.execute',help='review SQL',category='other'}]
+",
+    )
+    .unwrap();
+    let configured = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    assert!(
+        configured
+            .report
+            .diagnostics
+            .iter()
+            .any(|hit| hit.terminal_location.line == 5 && hit.help.contains("review SQL"))
+    );
+}
+
+#[test]
 fn file_operations_in_asyncio_and_aiohttp_distinguish_in_memory_data() {
     let dir = tempfile::tempdir().unwrap();
     let source = r"import os, ssl
@@ -113,6 +162,7 @@ fn every_documented_builtin_resolves_from_its_public_spelling() {
         writeln!(source, "import {module}").unwrap();
     }
     source.push_str("async def handler():\n");
+    source.push_str("    stream = open('document', 'w+')\n");
     let first = source.lines().count() + 1;
     // This checks symbol resolution only. No generated call is executed.
     for (name, entry) in &database.entries {
@@ -122,7 +172,13 @@ fn every_documented_builtin_resolves_from_its_public_spelling() {
         );
         let (owner, member) = name.rsplit_once('.').unwrap();
         let class = owner.rsplit('.').next().unwrap();
-        let invocation = if owner == "boto3.client" {
+        let invocation = if matches!(owner, "json" | "yaml") {
+            if member.ends_with("dump") {
+                format!("{name}({{}}, stream)")
+            } else {
+                format!("{name}(stream)")
+            }
+        } else if owner == "boto3.client" {
             format!("{owner}('s3').{member}()")
         } else if matches!(owner, "socket.socket" | "sqlalchemy.orm.scoped_session")
             || class.starts_with(char::is_uppercase)
@@ -131,7 +187,10 @@ fn every_documented_builtin_resolves_from_its_public_spelling() {
         } else {
             format!("{name}()")
         };
-        if matches!(member, "iterdir" | "walk" | "fwalk" | "rglob" | "glob") {
+        if matches!(
+            member,
+            "as_completed" | "iterdir" | "walk" | "fwalk" | "rglob" | "glob"
+        ) {
             writeln!(source, "    list({invocation})").unwrap();
         } else {
             writeln!(source, "    {invocation}").unwrap();
@@ -402,4 +461,39 @@ async def safe(other):
         .collect();
     lines.sort_unstable();
     assert_eq!(lines, [4, 5, 6, 7, 9, 10, 11, 13].map(|line| (14, line)));
+}
+
+#[test]
+fn concrete_blockers_do_not_capture_in_memory_or_unrelated_methods() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.py"), r"import io, tempfile, urllib.request, shutil, pwd, asyncio
+from importlib.machinery import SourceFileLoader
+from oscrypto.asymmetric import generate_pair
+
+async def worker(f: io.BufferedReader, loader: SourceFileLoader, client: urllib.request.OpenerDirector):
+    with tempfile.NamedTemporaryFile() as tmp:
+        tmp.write(b'hello')
+        tmp.flush()
+    f.peek(4)
+    loader.exec_module(None)
+    client.open('https://example.org')
+    pwd.getpwnam('user')
+    shutil.which('ls')
+    generate_pair('rsa')
+    f.close()
+
+async def safe(unknown):
+    io.BytesIO().write(b'hello')
+    io.BytesIO().close()
+    unknown.flush()
+    await asyncio.to_thread(shutil.which, 'ls')
+").unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let lines: Vec<_> = result
+        .report
+        .diagnostics
+        .iter()
+        .map(|d| d.primary_location.line)
+        .collect();
+    assert_eq!(lines, (6..=15).collect::<Vec<_>>());
 }

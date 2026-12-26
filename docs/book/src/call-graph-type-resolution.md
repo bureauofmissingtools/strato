@@ -37,11 +37,17 @@ The adapter follows resolved definitions, re-exports and inherited members, incl
 
 Consistent local arguments can supply a missing receiver type. Conflicting bindings are left unresolved.
 
+For example, a repository might call `fn(self.connection)` directly on one branch and submit work to an executor on another. On the direct branch, a proven SQLite connection can identify cursor operations in `fn`. The adapter also follows an unambiguous constructor argument stored on the repository back to its owner's setup method. Competing field writes, a custom connection factory or conflicting owners can prevent resolution. The evidence applies to that invocation alone. A callback's name does not determine which thread runs it.
+
+Strato follows simple path joins with a concrete `pathlib.Path` and a known string component. It also recognizes a returned wrapper inside `typing.cast` and a synchronous wrapper that schedules a coroutine which awaits the original function. Registering a callback alone supplies no execution edge.
+
 ## Semantic resolution with Ruff and ty
 
 ### Facts consumed by graph construction
 
 `strato_ty_adapter` exposes local definition identities, external aliases and unknown targets. It retains operation kinds and resolved annotation facts for declarations in both source and stub files. See [semantic resolution](./analysis-pipeline.md#semantic-resolution).
+
+Rust consumers of `AdapterCallSemantic.invoked` and `SemanticCall.invoked` now receive `CallbackInvocation` records. Replace tuple destructuring with the `selector` and `site` fields. Preserve `bindings` and `forwarded` when converting records so the call graph can distinguish callback arguments from values captured in the surrounding function.
 
 ### Queries used by the adapter
 

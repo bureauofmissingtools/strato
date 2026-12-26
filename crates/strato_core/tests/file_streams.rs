@@ -1,0 +1,164 @@
+//! Prove the file backing of a stream separately on every invocation.
+use strato_core::{AnalysisOptions, analyze_path_with_options};
+
+fn operations(source: &str) -> Vec<(usize, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let options = AnalysisOptions {
+        group_by_site: false,
+        ..AnalysisOptions::defaults()
+    };
+    let result = analyze_path_with_options(dir.path(), &options).unwrap();
+    let mut hits = result
+        .report
+        .diagnostics
+        .into_iter()
+        .map(|d| {
+            (
+                d.terminal_location.line,
+                d.chain.last().unwrap().function.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    hits.sort();
+    hits
+}
+
+#[test]
+fn parser_calls_need_a_file_in_the_correct_argument_position() {
+    let hits = operations(
+        r"import io, json, yaml
+async def parse(file, uncertain):
+    with open('input') as source:
+        json.load(source)
+        yaml.load(stream=source)
+        yaml.safe_load(source)
+        json.dump(source, io.StringIO())
+        yaml.dump(source)
+        yaml.safe_dump(source, stream=io.StringIO())
+    output = open('output', 'w')
+    json.dump({}, fp=output)
+    yaml.dump({}, output)
+    yaml.safe_dump({}, stream=output)
+    json.load(io.BytesIO())
+    yaml.safe_load('in memory')
+    json.load(file)
+    if uncertain: output = io.StringIO()
+    yaml.dump({}, output)
+",
+    );
+    assert_eq!(
+        hits,
+        [
+            (3, "builtins.open".to_owned()),
+            (4, "json.load".to_owned()),
+            (5, "yaml.load".to_owned()),
+            (6, "yaml.safe_load".to_owned()),
+            (10, "builtins.open".to_owned()),
+            (11, "json.dump".to_owned()),
+            (12, "yaml.dump".to_owned()),
+            (13, "yaml.safe_dump".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn stream_origin_follows_parameters_but_does_not_leak_to_other_callers() {
+    let hits = operations(
+        r"import io, json
+from typing import BinaryIO
+def decode(src: BinaryIO):
+    json.load(src)
+    src.read()
+def helper(handle):
+    decode(handle)
+async def disk():
+    with open('input', 'rb') as f:
+        helper(f)
+        f.read(0)
+async def memory(other: BinaryIO):
+    helper(io.BytesIO())
+    helper(other)
+",
+    );
+    assert_eq!(
+        hits,
+        [
+            (4, "json.load".to_owned()),
+            (5, "io.BufferedReader.read".to_owned()),
+            (9, "builtins.open".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn a_read_only_lookahead_preserves_file_origin_without_flagging_a_buffered_prefix() {
+    let hits = operations(
+        r"import io
+from typing import BinaryIO, cast
+class Reader:
+    def __init__(self, handle: BinaryIO):
+        self.handle = handle
+    def peek(self):
+        return cast(io.BufferedReader, self.handle).peek(5)
+    def consume(self):
+        if self.peek().startswith(b'HEAD:'):
+            self.handle.read(5)
+        return self.handle.read()
+async def run():
+    with open('data', 'rb') as data:
+        Reader(data).consume()
+    Reader(io.BytesIO()).consume()
+",
+    );
+    assert_eq!(
+        hits.iter().filter(|(line, _)| *line == 7).count(),
+        1,
+        "{hits:?}"
+    );
+    assert_eq!(
+        hits.iter().filter(|(line, _)| *line == 11).count(),
+        1,
+        "{hits:?}"
+    );
+    assert!(
+        hits.iter()
+            .any(|(line, name)| *line == 11 && name == "io.BufferedReader.read"),
+        "{hits:?}"
+    );
+    assert!(!hits.iter().any(|(line, _)| *line == 10), "{hits:?}");
+}
+
+#[test]
+fn a_mutating_lookahead_invalidates_the_file() {
+    let hits = operations(
+        r"import io
+from typing import BinaryIO
+class Reader:
+    handle: BinaryIO
+    def __init__(self, handle: BinaryIO):
+        self.handle = handle
+    def peek(self):
+        self.handle = io.BytesIO()
+        return True
+    def consume(self):
+        if self.peek():
+            return self.handle.read()
+async def run():
+    with open('data', 'rb') as data:
+        Reader(data).consume()
+",
+    );
+    assert_eq!(hits, [(14, "builtins.open".to_owned())]);
+}
+
+#[test]
+fn passing_a_parser_as_a_callback_does_not_prove_file_io() {
+    let hits = operations(
+        r"import json, io
+def apply(fn, value): return fn(value)
+async def memory(): return apply(json.load, io.StringIO())
+",
+    );
+    assert!(hits.is_empty(), "{hits:?}");
+}

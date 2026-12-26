@@ -37,7 +37,7 @@ pub(crate) fn poll_arguments(call: &ExprCall) -> Vec<CallableParam> {
     positional.chain(keywords).collect()
 }
 
-/// Filesystem iterators whose traversal starts when consumed. `CPython` 3.13
+/// Iterators whose traversal starts when consumed. `CPython` 3.13
 /// changed `Path.iterdir` to collect entries before returning the iterator.
 /// `glob.iglob` can synchronously advance its iterator during setup.
 pub(crate) fn lazy_iterator(
@@ -45,7 +45,12 @@ pub(crate) fn lazy_iterator(
     python_version: &str,
 ) -> bool {
     names.iter().any(|name| match name.as_str() {
-        "os.walk" | "os.fwalk" | "pathlib.Path.walk" | "pathlib.Path.glob"
+        "concurrent.futures.as_completed"
+        | "concurrent.futures._base.as_completed"
+        | "os.walk"
+        | "os.fwalk"
+        | "pathlib.Path.walk"
+        | "pathlib.Path.glob"
         | "pathlib.Path.rglob" => true,
         "pathlib.Path.iterdir" => !matches!(python_version, "3.13" | "3.14" | "3.15"),
         _ => false,

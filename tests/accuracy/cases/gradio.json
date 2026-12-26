@@ -18,6 +18,16 @@
   },
   {
     "module": "gradio/components/video.py",
+    "entry": "Video.combine_stream",
+    "paths": [
+      [525, 525, "tempfile.NamedTemporaryFile"],
+      [530, 268, "pathlib.Path.mkdir", ["gradio.processing_utils.save_bytes_to_cache"], "gradio/processing_utils.py"],
+      [530, 270, "pathlib.Path.write_bytes", ["gradio.processing_utils.save_bytes_to_cache"], "gradio/processing_utils.py"],
+      [530, 271, "pathlib.Path.resolve", ["gradio.processing_utils.save_bytes_to_cache"], "gradio/processing_utils.py"]
+    ]
+  },
+  {
+    "module": "gradio/components/video.py",
     "entry": "Video.async_convert_mp4_to_ts",
     "paths": []
   },

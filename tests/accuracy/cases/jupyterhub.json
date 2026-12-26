@@ -4,7 +4,8 @@
     "entry": "LocalAuthenticator.add_user",
     "paths": [
       [1173, 1233, "subprocess.Popen", ["jupyterhub.auth.LocalAuthenticator.add_system_user"], "jupyterhub/auth.py"],
-      [1173, 1234, "subprocess.Popen.wait", ["jupyterhub.auth.LocalAuthenticator.add_system_user"], "jupyterhub/auth.py"]
+      [1173, 1234, "subprocess.Popen.wait", ["jupyterhub.auth.LocalAuthenticator.add_system_user"], "jupyterhub/auth.py"],
+      [1170, 1199, "pwd.getpwnam", ["jupyterhub.auth.LocalAuthenticator.system_user_exists", "jupyterhub.auth.LocalAuthenticator._getpwnam"], "jupyterhub/auth.py"]
     ]
   },
   {
@@ -16,7 +17,8 @@
       [2026, 2026, "shutil.move"],
       [2027, 2027, "shutil.move"],
       [2028, 2028, "shutil.copy"],
-      [2036, 2036, "shutil.chown"]
+      [2036, 2036, "shutil.chown"],
+      [2014, 2014, "pwd.getpwnam"]
     ]
   },
   {"module": "jupyterhub/tests/test_utils.py", "entry": "test_tornado_coroutines", "paths": []}

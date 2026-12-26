@@ -20,6 +20,8 @@ use ty_python_semantic::SemanticModel;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Source {
     Exact(Vec<String>),
+    // open() selects an implementation by mode. We know the backing, not its class.
+    File { buffered_reader: bool },
     Parameter(String),
 }
 
@@ -95,6 +97,13 @@ impl Object {
             return;
         }
         match &self.source {
+            Source::File { buffered_reader } => {
+                out.known.push(predicates::evidence(name, "file"));
+                if *buffered_reader {
+                    out.known
+                        .push(predicates::evidence(name, "buffered reader"));
+                }
+            }
             Source::Exact(types) => {
                 out.known.push(predicates::concrete(name, types));
                 out.known
@@ -191,6 +200,9 @@ impl<'db> SemanticCollector<'_, 'db> {
         match origin {
             Expr::Name(name) => Some(Object::new(Source::Parameter(name.id.to_string()))),
             Expr::Call(call) => {
+                if let Some(buffered_reader) = self.file_open_mode(call) {
+                    return Some(Object::new(Source::File { buffered_reader }));
+                }
                 let types = classes::constructor(self.model, origin)?;
                 let mut result = Object::new(Source::Exact(types));
                 if depth < MAX_FIELDS

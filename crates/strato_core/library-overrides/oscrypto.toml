@@ -1,0 +1,7 @@
+module = "oscrypto"
+
+[[base.blocking]]
+owner = "oscrypto.asymmetric"
+members = ["generate_pair"]
+category = "other"
+help = "Offload key generation"

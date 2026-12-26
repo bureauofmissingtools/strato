@@ -1,6 +1,7 @@
 //! Record proven predicates on call edges. These are per invocation, so two
 //! callers supplying different values never change each other's graph.
 pub(super) mod classes;
+mod keywords;
 mod properties;
 pub(super) mod threads;
 
@@ -124,13 +125,37 @@ impl SemanticCollector<'_, '_> {
         };
         // Parameter paths already track straight-line copies into fields,
         // including scoped invalidation when the receiver is mutated.
-        Some((format!("{}{suffix}", self.parameter_path(name)?), expected))
+        let key = self.parameter_path(name).or_else(|| {
+            // A closure reads the outer argument only when ty identifies
+            // that parameter as its sole reaching definition.
+            let def = self.local_definition(name)?;
+            let db = self.model.db();
+            let scope = def.scope(db);
+            if !def.kind(db).is_parameter_def()
+                || self.model.scope(name.into()) == Some(scope.file_scope_id(db))
+            {
+                return None;
+            }
+            let module = self.facade.load_module(self.model.file());
+            let outer = scope.node(db).as_function()?.node(&module);
+            Some(format!(
+                "<{}>{}",
+                u32::from(outer.start()),
+                name.as_name_expr()?.id
+            ))
+        })?;
+        Some((format!("{key}{suffix}"), expected))
     }
 
     // After "if guard: x = ...", a later test of x can only pass if
     // the old value passed or the assignment could execute. Use ty's
     // reaching definitions so that loops and other rebindings stay unknown.
-    fn after_write(&self, test: &Expr, positive: &mut Vec<(String, bool)>) {
+    fn after_write(
+        &self,
+        test: &Expr,
+        positive: &mut Vec<(String, bool)>,
+        negative: &mut Vec<(String, bool)>,
+    ) {
         let (name, suffix, expected) = match test {
             Expr::Name(_) => (test, String::new(), true),
             Expr::Call(call) => {
@@ -187,10 +212,18 @@ impl SemanticCollector<'_, '_> {
                 }
                 _ => return,
             };
-            let original_test = (format!("{path}{suffix}"), expected);
+            let original_test = predicates::stable_guard(&format!("{path}{suffix}"));
             for guard in guards {
                 if !guard.0.starts_with(' ') {
-                    positive.push(predicates::any(&[original_test.clone(), guard.clone()]));
+                    // Either the pre-assignment value explains this outcome,
+                    // or the guarded write may have changed the value.
+                    for (facts, value) in [(&mut *positive, expected), (&mut *negative, !expected)]
+                    {
+                        facts.push(predicates::any(&[
+                            (original_test.clone(), value),
+                            (predicates::stable_guard(&guard.0), guard.1),
+                        ]));
+                    }
                 }
             }
             return;
@@ -258,7 +291,7 @@ impl SemanticCollector<'_, '_> {
                     positive.push(predicates::any(&terms));
                     negative.extend(terms.into_iter().map(|(key, _)| (key, false)));
                 } else if !self.objects.conditional_writes.is_empty() {
-                    self.after_write(test, positive);
+                    self.after_write(test, positive, negative);
                 }
             }
         }
@@ -455,6 +488,16 @@ impl SemanticCollector<'_, '_> {
             if def.kind(db).is_parameter_def() {
                 return Some(expr);
             }
+            // Only known synchronous file factories have a self-returning
+            // context protocol here. Never assume this of an arbitrary manager.
+            if let DefinitionKind::WithItem(item) = def.kind(db)
+                && !item.is_async()
+                && item.target(module).is_name_expr()
+                && let Expr::Call(open) = item.context_expr(module)
+                && self.file_open_mode(open).is_some()
+            {
+                return Some(item.context_expr(module));
+            }
             if let DefinitionKind::Assignment(assign) = def.kind(db)
                 && assign.unpack().is_some()
             {
@@ -463,6 +506,19 @@ impl SemanticCollector<'_, '_> {
             expr = def.kind(db).value(module)?;
         }
         None
+    }
+
+    // Module-level constructions are shared across calls. A function-local
+    // allocation or a type annotation alone does not prove this.
+    pub(super) fn module_object(&self, expr: &Expr) -> bool {
+        let db = self.model.db();
+        self.local_definition(expr).is_some_and(|def| {
+            def.scope(db).file_scope_id(db).is_global()
+                && def
+                    .kind(db)
+                    .value(&self.facade.load_module(self.model.file()))
+                    .is_some_and(Expr::is_call_expr)
+        })
     }
 
     pub(super) fn argument_facts(&self, name: &str, arg: &Expr, out: &mut Arguments) {
@@ -491,6 +547,7 @@ impl SemanticCollector<'_, '_> {
         match self.origin(&module, arg) {
             Some(Expr::Name(n)) => out.forwarded.push((name.to_owned(), n.id.to_string())),
             Some(value) => self.value_facts(name, value, out),
+            None if self.module_object(arg) => out.known.push(predicates::evidence(name, "shared")),
             None => {}
         }
     }
@@ -566,6 +623,11 @@ impl SemanticCollector<'_, '_> {
             && let Some(receiver) = f.parameters.iter_non_variadic_params().next()
         {
             self.argument_facts(receiver.name().as_str(), &attr.value, &mut out);
+        }
+        if call.arguments.keywords.iter().any(|kw| kw.arg.is_none())
+            && def.is_some_and(|d| self.facade.project.contains_raw_file(d.file(db)))
+        {
+            self.forward_keywords(call, f, &mut out);
         }
         let spread = call.arguments.args.iter().any(Expr::is_starred_expr)
             || call.arguments.keywords.iter().any(|kw| kw.arg.is_none());

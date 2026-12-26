@@ -3,6 +3,7 @@
 mod branches;
 mod caches;
 pub use caches::CacheFacts;
+mod completion;
 mod constructors;
 mod consumers;
 mod enrollment;
@@ -14,6 +15,8 @@ pub(crate) mod objects;
 mod operations;
 mod references;
 mod sockets;
+mod sqlite;
+mod streams;
 mod syntax;
 mod warmup;
 use syntax::SyntaxCollector;
@@ -259,7 +262,7 @@ impl StratoTyFacade {
                 submitted: BTreeSet::new(),
                 thread_apis: source.contains("get_ident") || source.contains("get_running_loop"),
                 objects: objects::Locals::default(),
-                dispatch: objects::Dispatch::default(),
+                dispatch: objects::Dispatch::new(source.as_str()),
                 imports: imports::Imports::new(&model, parsed.suite()),
                 resuming: BTreeSet::new(),
                 unreachable: unreachable_ranges(db, program),
@@ -483,6 +486,15 @@ impl StratoTyFacade {
         {
             names.insert(alias);
         }
+        if resolved.is_unknown()
+            && let Expr::Attribute(attr) = expr
+            && let Some(path) = crate::instance::joined_path(model, &attr.value)
+            && let Some(TypeDefinition::Function(method)) = member_types(db, model.program(), path)
+                .get(attr.attr.as_str())
+                .and_then(|member| member.definition(db, &model.program_environment()))
+        {
+            return self.definition_target(method);
+        }
         resolved
     }
 
@@ -648,7 +660,7 @@ pub(crate) fn qualified_name<'db>(
     parts.join(".")
 }
 
-fn module_name<'db>(
+pub(crate) fn module_name<'db>(
     db: &'db dyn ty_python_semantic::Db,
     file: ty_python_core::ProgramFile<'db>,
 ) -> Option<String> {
@@ -1013,8 +1025,12 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
         self.objects.depth += 1;
         // A guard clause constrains subsequent statements in this suite only.
         let base = self.conditions.len();
-        for stmt in body {
+        for (i, stmt) in body.iter().enumerate() {
+            let first = self.calls.len();
             self.visit_stmt(stmt);
+            if i > 0 && self.calls.len() != first {
+                self.awaited_result(&body[i - 1], stmt, first);
+            }
         }
         self.conditions.truncate(base);
         self.objects.depth -= 1;

@@ -327,6 +327,19 @@ pub struct AdapterFileSemantics {
     pub calls: Vec<AdapterCallSemantic>,
 }
 
+/// A particular inline callback invocation, including evidence for its arguments.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CallbackInvocation {
+    /// Which actual argument supplies the callback.
+    pub selector: CallableParam,
+    /// Where the callback is invoked in the wrapper.
+    pub site: SourceLocation,
+    /// Arguments of the enclosing function captured by the callback.
+    pub forwarded: Vec<(String, String)>,
+    /// Facts about the callback's own parameters, not the wrapper's.
+    pub bindings: Vec<(String, bool)>,
+}
+
 /// Semantic call fact normalized through the facade.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterCallSemantic {
@@ -357,7 +370,7 @@ pub struct AdapterCallSemantic {
     /// Explicit non-None arguments and their callable targets, when resolved.
     pub arguments: Vec<(CallableParam, ResolvedTarget)>,
     /// Parameters invoked inline by the resolved implementation.
-    pub invoked: Vec<(CallableParam, SourceLocation)>,
+    pub invoked: Vec<CallbackInvocation>,
     /// Explicit annotation argument selector.
     pub callable_param: Option<CallableParam>,
     /// Recognized `to_thread` for this Python target.

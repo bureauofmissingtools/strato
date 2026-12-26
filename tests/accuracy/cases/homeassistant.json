@@ -1,5 +1,12 @@
 [
   {
+    "module": "homeassistant/components/websocket_api/commands.py",
+    "entry": "handle_render_template",
+    "paths": [
+      [725, 725, "threading.Thread.join", ["Template.async_render_will_timeout"], "homeassistant/helpers/template.py", "STRATO001", "homeassistant/helpers/template.py"]
+    ]
+  },
+  {
     "module": "homeassistant/components/androidtv_remote/config_flow.py",
     "entry": "AndroidTVRemoteConfigFlow.async_step_pair",
     "paths": []

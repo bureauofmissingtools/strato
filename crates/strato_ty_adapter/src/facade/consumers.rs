@@ -150,7 +150,7 @@ impl SemanticCollector<'_, '_> {
     }
 }
 
-fn empty(expr: &Expr) -> bool {
+pub(super) fn empty(expr: &Expr) -> bool {
     match expr {
         Expr::List(l) => l.elts.is_empty(),
         Expr::Tuple(t) => t.elts.is_empty(),

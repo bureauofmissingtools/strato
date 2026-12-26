@@ -215,6 +215,20 @@ impl<'a> GraphBuilder<'a> {
         }
     }
 
+    fn builtin_names(&self, target: &'a SemanticTarget) -> Option<&'a BTreeSet<String>> {
+        let SemanticTarget::ExternalQualifiedNames(names) = target else {
+            return None;
+        };
+        (!names.iter().any(|name| {
+            self.blocking_database.matches_configured_target(name)
+                || self
+                    .stubs
+                    .get(name)
+                    .is_some_and(|s| s.status != BlockingStatus::Unknown)
+        }))
+        .then_some(names)
+    }
+
     fn add_semantic_edge(&mut self, from: NodeId, call: &'a SemanticCall) {
         let wrapper = self.executor_wrapper(call);
         if let Some((name, param)) = &wrapper
@@ -241,14 +255,7 @@ impl<'a> GraphBuilder<'a> {
         }
 
         let mut conditions = call.conditions.clone();
-        if let SemanticTarget::ExternalQualifiedNames(names) = &call.target
-            && !names.iter().any(|name| {
-                self.blocking_database.matches_configured_target(name)
-                    || self
-                        .stubs
-                        .get(name)
-                        .is_some_and(|s| s.status != BlockingStatus::Unknown)
-            })
+        if let Some(names) = self.builtin_names(&call.target)
             && crate::database::is_nonblocking(&mut conditions, names, call)
         {
             return;
@@ -262,7 +269,8 @@ impl<'a> GraphBuilder<'a> {
             return;
         };
         if self.graph.nodes()[to.0].blocking_status != BlockingStatus::KnownNonBlocking {
-            for (selector, site) in &call.invoked {
+            for invocation in &call.invoked {
+                let selector = &invocation.selector;
                 if wrapper
                     .as_ref()
                     .is_some_and(|(_, protected)| protected == selector)
@@ -271,19 +279,22 @@ impl<'a> GraphBuilder<'a> {
                 }
                 if let Some((_, target)) =
                     call.arguments.iter().find(|(param, _)| param == selector)
+                    // Callback arguments belong to the wrapper. They cannot
+                    // prove which stream an external parser receives.
+                    && self.builtin_names(target).and_then(crate::database::parser_stream).is_none()
                     && let Some(callback) = self.node_for_target(target)
                 {
                     self.graph.add_edge(CallEdge {
                         conditions: call.conditions.clone(),
-                        bindings: Vec::new(),
-                        forwarded: Vec::new(),
+                        bindings: invocation.bindings.clone(),
+                        forwarded: invocation.forwarded.clone(),
                         from,
                         to: callback,
                         kind,
                         location: call.location,
                         in_executor: false,
                         via: Some(to),
-                        via_location: Some(*site),
+                        via_location: Some(invocation.site),
                         protected: false,
                     });
                 }

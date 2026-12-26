@@ -1,5 +1,4 @@
-//! Python invokes `__new__` before `__init__`. A generated dataclass initializer
-//! additionally calls `__post_init__`, unless generation was disabled.
+//! Constructor protocols include allocation and generated initializer hooks.
 use super::SemanticCollector;
 use crate::targets::ResolvedTarget;
 use ruff_python_ast::{Expr, Stmt};
@@ -10,7 +9,11 @@ use ty_python_semantic::{
 };
 
 impl SemanticCollector<'_, '_> {
-    pub(super) fn constructor_hooks(&self, expr: &Expr) -> Vec<ResolvedTarget> {
+    pub(super) fn constructor_hooks(
+        &self,
+        expr: &Expr,
+        target: &mut ResolvedTarget,
+    ) -> Vec<ResolvedTarget> {
         let Some(ty @ Type::ClassLiteral(_)) = expr.inferred_type(self.model) else {
             return vec![];
         };
@@ -34,29 +37,47 @@ impl SemanticCollector<'_, '_> {
         if new.definition().is_some() {
             hooks.push(new);
         }
-        if !class
-            .body
-            .iter()
-            .any(|stmt| matches!(stmt,Stmt::FunctionDef(f) if f.name.as_str()=="__init__"))
-            && class.decorator_list.iter().any(|d| {
-                let func = if let Expr::Call(call) = &d.expression {
-                    if let Some(init) = call.arguments.find_keyword("init")
-                        && !matches!(&init.value, Expr::BooleanLiteral(b) if b.value)
-                    {
-                        return false;
-                    }
-                    &call.func
-                } else {
-                    &d.expression
-                };
-                super::imported_symbol(&model, func, false).as_deref()
-                    == Some("dataclasses.dataclass")
-            })
+        if class.decorator_list.is_empty()
+            || class
+                .body
+                .iter()
+                .any(|stmt| matches!(stmt,Stmt::FunctionDef(f) if f.name.as_str()=="__init__"))
         {
-            let post = self.facade.member(self.model, ty, "__post_init__");
-            if post.definition().is_some() {
-                hooks.push(post);
+            return hooks;
+        }
+        for decorator in &class.decorator_list {
+            let func = if let Expr::Call(call) = &decorator.expression {
+                if call.arguments.keywords.iter().any(|kw| kw.arg.is_none())
+                    || call
+                        .arguments
+                        .find_keyword("init")
+                        .is_some_and(|kw| !matches!(&kw.value, Expr::BooleanLiteral(b) if b.value))
+                {
+                    continue;
+                }
+                &call.func
+            } else {
+                &decorator.expression
+            };
+            let names: &[&str] = match super::imported_symbol(&model, func, false).as_deref() {
+                Some("dataclasses.dataclass") => &["__post_init__"],
+                Some("attrs.define" | "attrs.frozen" | "attr.define" | "attr.frozen") => {
+                    &["__attrs_pre_init__", "__attrs_post_init__"]
+                }
+                _ => continue,
+            };
+            // A synthesized initializer shadows the base initializer. Only
+            // an explicit super() call in a hook should reach that base.
+            if target.definition().is_some() {
+                *target = ResolvedTarget::Unknown;
             }
+            for name in names {
+                let hook = self.facade.member(self.model, ty, name);
+                if hook.definition().is_some() {
+                    hooks.push(hook);
+                }
+            }
+            break;
         }
         hooks
     }

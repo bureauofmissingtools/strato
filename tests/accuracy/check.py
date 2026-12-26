@@ -115,6 +115,12 @@ def validate_sources(review: Review, files: dict[str, bytes]) -> None:
         for hit in findings:
             if (
                 not 0
+                < hit.intervention
+                <= len(files[hit.intervention_file or review.module].splitlines())
+            ):
+                raise ValueError(f"intervention outside source: {hit}")
+            if (
+                not 0
                 < hit.terminal
                 <= len(files[hit.terminal_file or review.module].splitlines())
             ):
@@ -160,7 +166,7 @@ def differences(review: Review, diagnostics: list[dict]) -> tuple[Counter, Count
             expected[
                 (
                     names,
-                    review.module,
+                    hit.intervention_file or review.module,
                     hit.intervention,
                     hit.terminal_file or review.module,
                     hit.terminal,

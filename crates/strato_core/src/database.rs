@@ -78,6 +78,12 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
         BlockingCategory::FileIo,
     ),
     (
+        "importlib.machinery.SourceFileLoader",
+        "exec_module",
+        "Load the module before starting the event loop or offload the import",
+        BlockingCategory::FileIo,
+    ),
+    (
         "io",
         "FileIO",
         "Offload the file operation",
@@ -97,7 +103,7 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     ),
     (
         "io.BufferedReader",
-        "read readinto readline readlines",
+        "close peek read readinto readline readlines",
         "Offload the file operation",
         BlockingCategory::FileIo,
     ),
@@ -116,6 +122,18 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     (
         "io.TextIOWrapper",
         "flush read readline readlines write writelines",
+        "Offload the file operation",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "json",
+        "load dump",
+        "Offload the file operation",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "yaml",
+        "load safe_load dump safe_dump",
         "Offload the file operation",
         BlockingCategory::FileIo,
     ),
@@ -157,8 +175,14 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
         BlockingCategory::FileIo,
     ),
     (
+        "pwd",
+        "getpwnam",
+        "Offload the user account lookup",
+        BlockingCategory::Other,
+    ),
+    (
         "shutil",
-        "chown copy copy2 copyfile copyfileobj copymode copystat copytree disk_usage make_archive move rmtree unpack_archive",
+        "chown copy copy2 copyfile copyfileobj copymode copystat copytree disk_usage make_archive move rmtree unpack_archive which",
         "Use run_in_executor",
         BlockingCategory::FileIo,
     ),
@@ -178,6 +202,12 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
         "zipfile.ZipFile",
         "extract extractall",
         "Offload archive extraction",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "tempfile._TemporaryFileWrapper",
+        "flush write",
+        "Offload the file operation",
         BlockingCategory::FileIo,
     ),
     (
@@ -253,6 +283,12 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
         BlockingCategory::NetworkIo,
     ),
     (
+        "urllib.request.OpenerDirector",
+        "open",
+        "Use aiohttp or httpx.AsyncClient",
+        BlockingCategory::NetworkIo,
+    ),
+    (
         "urllib.request",
         "urlopen urlretrieve",
         "Use aiohttp",
@@ -260,7 +296,7 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     ),
     (
         "concurrent.futures",
-        "wait",
+        "as_completed wait",
         "Await wrapped futures with asyncio.wait",
         BlockingCategory::Other,
     ),
@@ -469,7 +505,41 @@ fn smtp_setup_is_local(
     false
 }
 
-/// Narrow polling operations using argument selectors extracted from the AST.
+/// Select the stream argument by its positional or keyword spelling.
+pub(crate) fn parser_stream(
+    names: &std::collections::BTreeSet<String>,
+) -> Option<(&'static str, &'static str)> {
+    names.iter().find_map(|name| match name.as_str() {
+        "json.load" => Some(("#0", "fp")),
+        "json.dump" => Some(("#1", "fp")),
+        "yaml.load" | "yaml.safe_load" => Some(("#0", "stream")),
+        "yaml.dump" | "yaml.safe_dump" => Some(("#1", "stream")),
+        _ => None,
+    })
+}
+
+// File consumers also accept strings and memory buffers. Require a direct
+// file factory or a positive proof forwarded on this particular call chain.
+fn requires_stream(
+    conditions: &mut crate::rules::Conditions,
+    call: &crate::types::SemanticCall,
+    selectors: &[&str],
+    kind: &str,
+) -> bool {
+    use strato_ty_adapter::predicates::evidence;
+    for &param in selectors {
+        if call.bindings.contains(&evidence(param, kind)) {
+            return true;
+        }
+        if let Some((_, source)) = call.forwarded.iter().find(|(p, _)| p == param) {
+            conditions.push(evidence(source.trim_end_matches('!'), kind));
+            return true;
+        }
+    }
+    false
+}
+
+/// Narrow built-in operations using argument selectors extracted from the AST.
 /// Override rules and stub contracts take precedence over this built-in policy.
 pub(crate) fn is_nonblocking(
     conditions: &mut crate::rules::Conditions,
@@ -477,8 +547,12 @@ pub(crate) fn is_nonblocking(
     call: &crate::types::SemanticCall,
 ) -> bool {
     use crate::types::CallableParam::{Keyword, Position};
+    use strato_ty_adapter::predicates::BUFFERED_INPUT;
     if call.nonblocking_socket || uses_only_in_memory_ca_data(names, &call.arguments) {
         return true;
+    }
+    if let Some((pos, kw)) = parser_stream(names) {
+        return !requires_stream(conditions, call, &[pos, kw], "file");
     }
     if names.iter().any(|n| {
         matches!(
@@ -488,7 +562,21 @@ pub(crate) fn is_nonblocking(
     }) {
         return smtp_setup_is_local(call, conditions);
     }
-    let offset = u64::from(call.bindings.iter().any(|(key, _)| key == " unbound"));
+    let mut offset = 0;
+    let mut ready = false;
+    for (key, value) in &call.bindings {
+        match key.as_str() {
+            strato_ty_adapter::predicates::FUTURE_READY => ready = *value,
+            strato_ty_adapter::predicates::SQLITE_LOCAL if *value => return true,
+            BUFFERED_INPUT
+                if !requires_stream(conditions, call, &[BUFFERED_INPUT], "buffered reader") =>
+            {
+                return true;
+            }
+            " unbound" => offset = 1,
+            _ => {}
+        }
+    }
     let mut zero = |position: u64, name: &str| {
         let position = position + offset;
         let matches = |param: &crate::types::CallableParam| match param {
@@ -511,6 +599,7 @@ pub(crate) fn is_nonblocking(
         false
     };
     names.iter().any(|name| match name.as_str() {
+        "io.BufferedReader.read" | "_io.BufferedReader.read" => zero(0, "size"),
         "queue.Queue.get"
         | "queue.SimpleQueue.get"
         | "_queue.SimpleQueue.get"
@@ -532,12 +621,15 @@ pub(crate) fn is_nonblocking(
         | "threading.Event.wait"
         | "threading.Condition.wait"
         | "threading.Barrier.wait"
-        | "concurrent.futures.Future.result"
-        | "concurrent.futures.Future.exception"
-        | "concurrent.futures._base.Future.result"
-        | "concurrent.futures._base.Future.exception"
         | "selectors.BaseSelector.select"
         | "subprocess.Popen.wait" => zero(0, "timeout"),
+        "concurrent.futures.Future.result"
+        | "concurrent.futures.Future.exception"
+        | "concurrent.futures._base.Future.result"
+        | "concurrent.futures._base.Future.exception" => ready || zero(0, "timeout"),
+        "concurrent.futures.as_completed" | "concurrent.futures._base.as_completed" => {
+            ready || zero(1, "timeout")
+        }
         "concurrent.futures.wait"
         | "concurrent.futures._base.wait"
         | "threading.Condition.wait_for" => zero(1, "timeout"),

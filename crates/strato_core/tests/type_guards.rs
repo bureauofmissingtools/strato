@@ -781,3 +781,182 @@ async def unrelated(f: Future):
         ],
     );
 }
+
+#[test]
+fn a_defaulted_flag_still_constrains_a_continue_guard() {
+    assert_handlers(
+        r"
+import time
+def run(fast=None, fallback=False):
+    if fast is None:
+        fast = fallback
+    for value in range(10):
+        if fast or value == 0:
+            continue
+        time.sleep(1)
+async def quick(): run(fast=True)
+async def slow(): run(fast=False)
+async def default(): run()
+async def unknown(fast): run(fast)
+",
+        &["default", "slow", "unknown"],
+    );
+}
+
+#[test]
+fn keyword_spreads_keep_literal_guards_only_for_unchanged_keys() {
+    assert_handlers(
+        r"
+import time
+def write(path, text=True, log=None):
+    if text:
+        time.sleep(1)
+def wrapped(path, *args, **options):
+    options['log'] = 1
+    write(path, *args, **options)
+def alias(**options):
+    d = options
+    d['text'] = True
+    write('out', **options)
+def change(**options):
+    options['text'] = True
+    write('out', **options)
+def pop(**options):
+    options.pop('text')
+    write('out', **options)
+def bound(text=False, **options):
+    write('out', **options)
+async def binary(): wrapped('out', text=False)
+async def formatted(): wrapped('out', text=True)
+async def changed(): change(text=False)
+async def copied(): alias(text=False)
+async def removed(): pop(text=False)
+async def consumed(): bound(text=False)
+async def unknown(**opts): wrapped('out', **opts)
+",
+        &[
+            "changed",
+            "consumed",
+            "copied",
+            "formatted",
+            "removed",
+            "unknown",
+        ],
+    );
+}
+
+#[test]
+fn generated_initializers_shadow_inherited_context_but_allow_explicit_setup() {
+    assert_handlers(
+        r"
+import attrs
+import time
+from dataclasses import dataclass
+
+class Parent:
+    def __init__(self):
+        time.sleep(1)
+
+@attrs.define()
+class Record(Parent):
+    field: str
+
+@dataclass
+class Data(Parent):
+    field: str
+
+@attrs.define(init=False)
+class Plain(Parent):
+    pass
+
+@attrs.define
+class Hook(Parent):
+    def __attrs_pre_init__(self):
+        super().__init__()
+
+@attrs.frozen
+class Post:
+    def __attrs_post_init__(self):
+        time.sleep(1)
+
+async def synthetic():
+    Record('x')
+    Data('x')
+
+async def inherited(): Plain()
+async def explicit(): Hook()
+async def post(): Post()
+",
+        &["explicit", "inherited", "post"],
+    );
+}
+
+#[test]
+fn only_a_successful_await_of_the_same_future_proves_completion() {
+    assert_handlers(
+        r"
+from concurrent.futures import Future
+from asyncio import wrap_future as wrap
+async def complete(f: Future):
+    await wrap(f)
+    return f.result()
+async def failed(f: Future):
+    await wrap(future=f)
+    return f.exception()
+async def pending(f: Future, g: Future):
+    await wrap(g)
+    return f.result()
+async def rebound(f: Future):
+    await wrap(f)
+    f = Future()
+    return f.exception()
+async def cancelled(f: Future):
+    try:
+        await wrap(f)
+    finally:
+        return f.result()
+async def unrelated(f: Future, wrap):
+    await wrap(f)
+    f.result()
+",
+        &["cancelled", "pending", "rebound", "unrelated"],
+    );
+}
+
+#[test]
+fn synchronous_as_completed_waits_on_iteration_only() {
+    assert_handlers(
+        r"
+from concurrent.futures import as_completed, Future
+import asyncio
+async def polling(jobs: list[Future]):
+    for f in as_completed(jobs, timeout=0):
+        f.result()
+        f.exception()
+async def delayed_poll(jobs: list[Future]):
+    iterator = as_completed(jobs, timeout=0)
+    for f in iterator:
+        f.result()
+async def consuming(jobs: list[Future]):
+    for f in as_completed(jobs):
+        f.result()
+async def delayed(jobs: list[Future]):
+    iterator = as_completed(jobs)
+    return list(iterator)
+async def empty():
+    return list(as_completed([]))
+async def unconsumed(jobs: list[Future]):
+    return as_completed(jobs)
+async def offloaded(jobs: list[Future]):
+    return await asyncio.to_thread(list, as_completed(jobs))
+async def other(jobs: list[Future], g: Future):
+    for f in as_completed(jobs, 0):
+        g.result()
+async def replaced(jobs: list[Future], g: Future):
+    for f in as_completed(jobs, 0):
+        f = g
+        f.result()
+",
+        &["consuming", "delayed", "other", "replaced"],
+    );
+}

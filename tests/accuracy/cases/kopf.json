@@ -71,6 +71,50 @@
       [158, 341, "pathlib.Path.write_bytes", [
         "WebhookServer.__call__",
         "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [166, 241, "tempfile.NamedTemporaryFile", [
+        "ClusterDetector.guess_host",
+        "read_sslcert",
+        "authenticated.wrapper",
+        "Vault.extended",
+        "kopf._cogs.clients.auth.APIContext.__init__",
+        "kopf._cogs.clients.auth._TempFiles.__getitem__"
+      ], "kopf/_cogs/clients/auth.py", "STRATO004", "kopf/_cogs/structs/credentials.py"],
+      [166, 242, "tempfile._TemporaryFileWrapper.write", [
+        "ClusterDetector.guess_host",
+        "read_sslcert",
+        "authenticated.wrapper",
+        "Vault.extended",
+        "kopf._cogs.clients.auth.APIContext.__init__",
+        "kopf._cogs.clients.auth._TempFiles.__getitem__"
+      ], "kopf/_cogs/clients/auth.py", "STRATO004", "kopf/_cogs/structs/credentials.py"],
+      [166, 138, "ssl.SSLContext.load_cert_chain", [
+        "ClusterDetector.guess_host",
+        "read_sslcert",
+        "authenticated.wrapper",
+        "Vault.extended",
+        "kopf._cogs.clients.auth.APIContext.__init__"
+      ], "kopf/_cogs/clients/auth.py", "STRATO002", "kopf/_cogs/structs/credentials.py"],
+      [158, 401, "oscrypto.asymmetric.generate_pair", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl",
+        "kopf._kits.webhooks.WebhookServer.build_certificate"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [158, 331, "tempfile._TemporaryFileWrapper.flush", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [158, 332, "tempfile._TemporaryFileWrapper.flush", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [158, 329, "tempfile._TemporaryFileWrapper.write", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
+      ], "kopf/_kits/webhooks.py", "STRATO004"],
+      [158, 330, "tempfile._TemporaryFileWrapper.write", [
+        "WebhookServer.__call__",
+        "kopf._kits.webhooks.WebhookServer._build_ssl"
       ], "kopf/_kits/webhooks.py", "STRATO004"]
     ]
   }

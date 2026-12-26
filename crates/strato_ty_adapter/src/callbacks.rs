@@ -1,9 +1,10 @@
 //! Resolve the executed body and callbacks for a *particular* invocation.
 //! A callback stored or returned as a value never implies an invocation.
 use crate::targets::{CallableParam, SourceLocation};
-use ruff_db::parsed::parsed_module;
+use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::{
-    Expr, ExprCall, Stmt, StmtFunctionDef,
+    Expr, ExprCall, ExprName, Identifier, Stmt, StmtFunctionDef,
+    helpers::any_over_body,
     visitor::source_order::{SourceOrderVisitor, walk_expr, walk_stmt},
 };
 use ruff_text_size::{Ranged, TextRange};
@@ -196,6 +197,7 @@ impl<'a> SourceOrderVisitor<'a> for Invocations<'_, '_> {
 pub(super) fn returned_wrapper<'db>(
     model: &SemanticModel<'db>,
     decorator: &Expr,
+    wraps_async: bool,
 ) -> Option<(Definition<'db>, bool)> {
     if decorator.is_call_expr() {
         return None;
@@ -215,8 +217,23 @@ pub(super) fn returned_wrapper<'db>(
         return None;
     }
     let arg = function.parameters.iter_non_variadic_params().next()?;
-    let returned = last.as_return_stmt()?.value.as_ref()?.as_name_expr()?;
     let decorator_model = SemanticModel::new(db, def.program_file(db));
+    let value = last.as_return_stmt()?.value.as_deref()?;
+    // typing.cast changes the static signature but returns its second
+    // argument untouched. Resolve the import in the decorator's own module.
+    let returned = match value {
+        Expr::Call(call)
+            if let [_, wrapper] = call.arguments.args.as_ref()
+                && call.arguments.keywords.is_empty()
+                && matches!(
+                    crate::facade::imported_symbol(&decorator_model, &call.func, false).as_deref(),
+                    Some("typing.cast" | "typing_extensions.cast")
+                ) =>
+        {
+            wrapper.as_name_expr()?
+        }
+        _ => value.as_name_expr()?,
+    };
     let reaching = decorator_model.reaching_definitions(returned)?;
     let [wrapper] = reaching.definitions() else {
         return None;
@@ -231,22 +248,111 @@ pub(super) fn returned_wrapper<'db>(
     if !function.range().contains_range(inner.range()) {
         return None;
     }
-    let forwards = ruff_python_ast::helpers::any_over_body(&inner.body, |expr| {
+    let is_wrapped = |name: &ExprName| {
+        references_parameter(&decorator_model, &module, inner, name, &arg.parameter.name)
+    };
+    let forwards = any_over_body(&inner.body, |expr| {
         let Expr::Call(call) = expr else { return false };
-        let Some(name) = call.func.as_name_expr() else {
-            return false;
-        };
-        if name.id.as_str() != arg.parameter.name.as_str() {
-            return false;
+        if call.func.as_name_expr().is_some_and(is_wrapped) {
+            return true;
         }
-        let Some(reaching) = decorator_model.reaching_definitions(name) else {
+        // A sync wrapper can schedule a coroutine which awaits the decorated
+        // function. Prove both hops before re-enabling the original body.
+        let Some(Expr::Call(helper)) = call.arguments.find_positional(0) else {
             return false;
         };
-        let [binding] = reaching.definitions() else {
-            return false;
-        };
-        binding.kind(db).is_parameter_def()
-            && binding.kind(db).target_range(&module) == arg.parameter.name.range()
+        wraps_async
+            && !inner.is_async
+            && helper
+                .arguments
+                .find_positional(0)
+                .and_then(Expr::as_name_expr)
+                .is_some_and(is_wrapped)
+            && consumes_first(&decorator_model, helper, Use::Await)
+            && consumes_first(&decorator_model, call, Use::Value)
     });
     Some((*wrapper, forwards))
+}
+
+// any_over_body also descends into nested functions and deferred expressions.
+fn references_parameter(
+    model: &SemanticModel<'_>,
+    module: &ParsedModuleRef,
+    function: &StmtFunctionDef,
+    name: &ExprName,
+    parameter: &Identifier,
+) -> bool {
+    let db = model.db();
+    let file = model.program_file();
+    name.id.as_str() == parameter.as_str()
+        && semantic_index(db, file)
+            .try_node_scope(NodeWithScopeRef::Function(function))
+            .is_some_and(|scope| model.scope(name.into()) == Some(scope))
+        && !unreachable(unreachable_ranges(db, file), name.range())
+        && model.reaching_definitions(name).is_some_and(|reaching| {
+            matches!(reaching.definitions(), [d] if d.kind(db).is_parameter_def()
+                && d.kind(db).target_range(module) == parameter.range())
+        })
+}
+
+// Limit forwarding to one visible helper and one task submission. A stored
+// callback or discarded coroutine alone cannot establish execution.
+fn consumes_first(model: &SemanticModel<'_>, call: &ExprCall, usage: Use) -> bool {
+    let db = model.db();
+    let Some(def) = callable(model, &call.func) else {
+        return false;
+    };
+    if usage == Use::Value && task_creator(model, def) {
+        return true;
+    }
+    let DefinitionKind::Function(func) = def.kind(db) else {
+        return false;
+    };
+    let module = parsed_module(db, def.python_file(db)).load(db);
+    let func = func.node(&module);
+    let callee = SemanticModel::new(db, def.program_file(db));
+    if execution(func, &callee) != usage {
+        return false;
+    }
+    let bound = matches!(call.func.inferred_type(model), Some(Type::BoundMethod(_)));
+    let Some(arg) = func
+        .parameters
+        .iter_non_variadic_params()
+        .nth(usize::from(bound))
+    else {
+        return false;
+    };
+    any_over_body(&func.body, |expr| {
+        let name = match expr {
+            Expr::Await(a) if usage == Use::Await => {
+                a.value.as_call_expr().and_then(|c| c.func.as_name_expr())
+            }
+            Expr::Call(c)
+                if usage == Use::Value
+                    && callable(&callee, &c.func).is_some_and(|def| task_creator(&callee, def)) =>
+            {
+                c.arguments.find_positional(0).and_then(Expr::as_name_expr)
+            }
+            _ => None,
+        };
+        name.is_some_and(|name| {
+            references_parameter(&callee, &module, func, name, &arg.parameter.name)
+        })
+    })
+}
+
+fn task_creator<'db>(model: &SemanticModel<'db>, def: Definition<'db>) -> bool {
+    let db = model.db();
+    def.file(db).path(db).is_vendored_path()
+        && matches!(
+            crate::facade::module_name(db, def.program_file(db)).as_deref(),
+            Some("asyncio.tasks" | "asyncio.events" | "asyncio.base_events")
+        )
+        && matches!(
+            crate::facade::qualified_name(db, def).as_str(),
+            "create_task"
+                | "ensure_future"
+                | "AbstractEventLoop.create_task"
+                | "BaseEventLoop.create_task"
+        )
 }

@@ -74,6 +74,38 @@ impl<'db> SemanticCollector<'_, 'db> {
     }
 
     pub(super) fn implicit(&mut self, receiver: &Expr, name: &str, range: TextRange) {
+        // Entering a shared primitive lock uses acquire() with no timeout.
+        // Do not infer contention from a fresh constructor or from a name
+        // such as "lock" that might refer to an async or reentrant lock.
+        let db = self.model.db();
+        if name == "__enter__"
+            && matches!(receiver, Expr::Name(_) | Expr::Attribute(_))
+            && let Some(ty @ Type::NominalInstance(_)) = receiver.inferred_type(self.model)
+            && let Some(TypeDefinition::StaticClass(class)) =
+                ty.definition(db, &self.model.program_environment())
+            && matches!(class.name(db).as_deref(), Some("LockType" | "lock"))
+            && class.file(db).path(db).is_vendored_path()
+            && super::module_name(db, class.program_file(db)).as_deref() == Some("_thread")
+        {
+            // A fresh local lock (or an instance created per request) has
+            // no demonstrated contender. Require a module-level object or a
+            // caller that supplies such an object for this particular call.
+            let owner = receiver.as_attribute_expr().map_or(receiver, |a| &a.value);
+            let condition = if self.module_object(owner) {
+                None
+            } else if let Some(param) = self.parameter_path(owner) {
+                Some(crate::predicates::evidence(&param, "shared"))
+            } else {
+                return;
+            };
+            let fact = self.push(
+                receiver.range(),
+                super::external("threading.Lock.acquire".into()),
+            );
+            fact.kind = AdapterCallKind::ImplicitDunder;
+            fact.conditions.extend(condition);
+            return;
+        }
         let before = self.calls.len();
         self.emit_member(receiver, name, range, ResolvedTarget::Unknown);
         // A parameter with local callers is revisited in finish(). Other
@@ -244,7 +276,10 @@ impl<'db> SemanticCollector<'_, 'db> {
                     },
                 ),
             };
-            if self.unknown_receiver(receiver.inferred_type(self.model)) {
+            if self.unknown_receiver(receiver.inferred_type(self.model))
+                && !(name == "__truediv__"
+                    && crate::instance::joined_path(self.model, expr).is_some())
+            {
                 self.skipped_protocol(expr.range(), name);
             }
         }

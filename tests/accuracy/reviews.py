@@ -30,6 +30,7 @@ class Finding(NamedTuple):
     helper: str | tuple[str, ...] = ""
     terminal_file: str = ""  # Empty means the entry's module.
     code: str = ""
+    intervention_file: str = ""  # An async helper may live in another module.
 
 
 def direct(line: int, operation: str) -> Finding:

@@ -2,6 +2,7 @@
 //! The index discovers candidate targets. Traversal still checks the receiver
 //! on each individual route, including when simulating a migration.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+mod resources;
 
 use super::{Arguments, Object, SemanticCollector, Source, classes};
 use crate::{
@@ -20,6 +21,17 @@ use ty_python_core::definition::DefinitionKind;
 pub(crate) struct Dispatch {
     classes: BTreeMap<String, Class>,
     sites: Vec<Site>,
+    sqlite_apis: bool,
+    resources: resources::Resources,
+}
+
+impl Dispatch {
+    pub(in crate::facade) fn new(source: &str) -> Self {
+        Self {
+            sqlite_apis: source.contains("sqlite3"),
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -145,6 +157,7 @@ impl SemanticCollector<'_, '_> {
             }
         }
         let key = classes::class_key(self.model.file_path().as_ref(), class);
+        self.index_resources(class, &entry);
         self.dispatch.classes.insert(key, entry);
     }
 
@@ -366,11 +379,13 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
                 continue;
             };
             match &site.receiver.source {
+                Source::File { .. } => {}
                 Source::Exact(types) => direct.push(((i, j), types[0].clone())),
                 Source::Parameter(_) => flow.uses.entry(caller).or_default().sites.push((i, j)),
             }
         }
     }
+    resources::resolve(files, &classes);
     for ((i, j), class) in direct {
         let file = &mut *files[i];
         let site = &file.dispatch.sites[j];

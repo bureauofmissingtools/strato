@@ -102,6 +102,73 @@ async def wrapped(): work()
 }
 
 #[test]
+fn returned_wrapper_can_have_a_type_only_cast() {
+    assert_handlers(
+        r"
+from typing import cast as preserve
+import time
+def decorate(fn):
+    def inner():
+        time.sleep(1)
+        return fn()
+    return preserve(object, inner)
+def unrelated(fn):
+    def cast(t, v): return fn
+    def inner(): time.sleep(2)
+    return cast(object, inner)
+@decorate
+def work(): pass
+@unrelated
+def safe(): pass
+async def wrapped(): work()
+async def shadowed(): safe()
+",
+        &["wrapped"],
+    );
+}
+
+#[test]
+fn only_scheduled_and_awaited_callbacks_run_through_a_sync_wrapper() {
+    assert_handlers(
+        r"
+import asyncio, time
+async def run(cb): await cb()
+async def discard(cb): cb()
+class Host:
+    def submit(self, coro): return asyncio.create_task(coro)
+    def keep(self, coro): self.pending = coro
+def schedule(fn):
+    def inner(host: Host): host.submit(run(fn))
+    return inner
+def keep(fn):
+    def inner(host: Host): host.keep(run(fn))
+    return inner
+def drop(fn):
+    def inner(): asyncio.create_task(discard(fn))
+    return inner
+def nested(fn):
+    def inner(): return lambda: asyncio.create_task(run(fn))
+    return inner
+def never(fn):
+    def inner():
+        if False: asyncio.create_task(run(fn))
+    return inner
+@schedule
+async def scheduled(): time.sleep(1)
+@keep
+async def delayed(): time.sleep(2)
+@drop
+async def ignored(): time.sleep(3)
+@nested
+async def stored(): time.sleep(4)
+@never
+async def unreachable(): time.sleep(5)
+",
+        &["scheduled"],
+    );
+}
+
+#[test]
 fn unreachable_calls_are_skipped_but_ordinary_conditions_remain() {
     assert_handlers(
         r"

@@ -10,6 +10,12 @@ const EXACT: &str = " type is ";
 pub(crate) const CURRENT_THREAD: &str = " current thread";
 /// Ambient fact supplied only for Home Assistant event-loop entries.
 pub const HOME_ASSISTANT_LOOP: &str = " homeassistant loop";
+/// A concurrent future cannot wait here because it has already completed.
+pub const FUTURE_READY: &str = " future ready";
+/// This invocation only inspects or changes local SQLite state.
+pub const SQLITE_LOCAL: &str = " sqlite local";
+/// Receiver of a generic read or cast that requires proven file backing.
+pub const BUFFERED_INPUT: &str = " buffered input";
 const OPAQUE: &str = " opaque";
 const ANY: &str = " any ";
 
@@ -81,6 +87,13 @@ pub(crate) fn property_guard(class: &str, parameter: &str) -> String {
 // enable a speculative edge. A leading space prevents argument forwarding.
 const DISPATCH: &str = " dispatch ";
 
+/// A capability required for an operation, forwarded with its parameter.
+/// Like dispatch, an unproven capability never enables a speculative call.
+#[must_use]
+pub fn evidence(parameter: &str, kind: &str) -> (String, bool) {
+    (format!("{parameter} evidence {kind}"), true)
+}
+
 pub(crate) fn dispatch(receiver: &str, class: &str) -> String {
     format!("{DISPATCH}{receiver} {class}")
 }
@@ -148,6 +161,12 @@ pub fn entails(facts: &[(String, bool)], conditions: &[(String, bool)]) -> bool 
 }
 
 fn contradicts_one(facts: &[(String, bool)], key: &str, expected: bool) -> bool {
+    if key
+        .split_once(' ')
+        .is_some_and(|(_, rest)| rest.starts_with("evidence "))
+    {
+        return expected != facts.iter().any(|(k, v)| *v && k == key);
+    }
     if let Some(group) = key.strip_prefix(ANY) {
         let mut alternatives = group
             .split('\u{1f}')

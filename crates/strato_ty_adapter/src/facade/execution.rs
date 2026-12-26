@@ -233,8 +233,70 @@ impl<'db> SemanticCollector<'_, 'db> {
             {
                 bindings.known.push((" spread".into(), true));
             }
+            if self.ready_iteration(call, target) {
+                bindings
+                    .known
+                    .push((crate::predicates::FUTURE_READY.into(), true));
+            }
+            if let Some(local) = self.sqlite_local(call, target) {
+                bindings.known.push(local);
+            }
         }
         (definition_path, bindings)
+    }
+
+    fn invocations(
+        &self,
+        call: &ast::ExprCall,
+        def: Definition<'db>,
+        usage: Use,
+    ) -> Vec<crate::targets::CallbackInvocation> {
+        let db = self.model.db();
+        callbacks::invoked(self.model, call, def, usage)
+            .into_iter()
+            .map(|(selector, site)| {
+                let arg = match &selector {
+                    CallableParam::Keyword(k) => call.arguments.find_keyword(k).map(|kw| &kw.value),
+                    CallableParam::Position(i) => usize::try_from(*i)
+                        .ok()
+                        .and_then(|n| call.arguments.find_positional(n)),
+                };
+                let mut invocation = crate::targets::CallbackInvocation {
+                    selector,
+                    site,
+                    bindings: Vec::new(),
+                    forwarded: Vec::new(),
+                };
+                if let Some(actual) = arg.and_then(|a| self.local_definition(a))
+                    && let DefinitionKind::Function(f) = actual.kind(db)
+                {
+                    let module = self.facade.load_module(actual.file(db));
+                    let f = f.node(&module);
+                    if f.decorator_list.is_empty() {
+                        if def.file(db) == self.model.file() {
+                            invocation.bindings = self.callback_input(f, site);
+                        }
+                        let scope = actual.scope(db);
+                        if self.model.scope(call.func.as_ref().into())
+                            == Some(scope.file_scope_id(db))
+                            && let Some(outer) = scope.node(db).as_function()
+                        {
+                            let outer = outer.node(&module);
+                            for param in outer.parameters.iter_non_variadic_params() {
+                                let name = param.name().as_str();
+                                if self.source[f.range()].contains(name) {
+                                    invocation.forwarded.push((
+                                        format!("<{}>{name}", u32::from(outer.start())),
+                                        format!("{name}!"),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                invocation
+            })
+            .collect()
     }
 
     pub(super) fn emit_call(
@@ -286,6 +348,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         let kind = self.call_kind(call);
         if target.is_unknown() {
             if let Expr::Attribute(attr) = &*call.func {
+                self.connection_target(call, attr);
                 let index = self.calls.len();
                 self.emit_member(&attr.value, attr.attr.as_str(), call.range(), target);
                 if let Some(fact) = self.calls.get_mut(index) {
@@ -310,11 +373,12 @@ impl<'db> SemanticCollector<'_, 'db> {
         let invoked = if let Some(def) = def
             && args.iter().any(|(_, arg)| !arg.is_unknown())
         {
-            callbacks::invoked(self.model, call, def, usage)
+            self.invocations(call, def, usage)
         } else {
             Vec::new()
         };
-        let (definition_path, bindings) = self.call_inputs(call, &target, def);
+        let (definition_path, mut bindings) = self.call_inputs(call, &target, def);
+        self.stream_input(call, &mut target, &mut bindings);
         let nonblocking_socket = matches!(&target, ResolvedTarget::ExternalQualifiedNames(names)
         if names.iter().any(|name| match name.as_str() {
             "socket.getaddrinfo" | "_socket.getaddrinfo" =>
@@ -339,9 +403,9 @@ impl<'db> SemanticCollector<'_, 'db> {
         }
     }
 
-    // A static method accessed through an instance receives no implicit
-    // receiver. Explicit arguments must still invalidate their own objects.
-    fn static_method(&self, func: &Expr) -> bool {
+    // A static method receives no implicit receiver. A read-only stream
+    // lookahead can also preserve fields. Always invalidate explicit arguments.
+    fn preserves_receiver(&self, func: &Expr) -> bool {
         let Some(def) = callbacks::callable(self.model, func) else {
             return false;
         };
@@ -350,7 +414,11 @@ impl<'db> SemanticCollector<'_, 'db> {
             return false;
         };
         let module = self.facade.load_module(def.file(db));
-        let [decorator] = method.node(&module).decorator_list.as_slice() else {
+        let method = method.node(&module);
+        if method.decorator_list.is_empty() {
+            return super::streams::lookahead(method);
+        }
+        let [decorator] = method.decorator_list.as_slice() else {
             return false;
         };
         if !matches!(&decorator.expression, Expr::Name(n) if n.id.as_str() == "staticmethod") {
@@ -397,7 +465,7 @@ impl<'db> SemanticCollector<'_, 'db> {
             self.cache_clear(&attr.value);
         }
         let mut target = self.target(&call.func);
-        for hook in self.constructor_hooks(&call.func) {
+        for hook in self.constructor_hooks(&call.func, &mut target) {
             if target.is_unknown() {
                 target = hook;
             } else if hook != target {
@@ -476,7 +544,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         }
         if let Expr::Attribute(attr) = &*call.func
             && attr.value.is_name_expr()
-            && !(project_call && self.static_method(&call.func))
+            && !(project_call && self.preserves_receiver(&call.func))
         {
             self.escape(&attr.value);
         }
@@ -603,9 +671,11 @@ impl<'db> SemanticCollector<'_, 'db> {
         if !self.is_stub {
             let mut run_original = true;
             for decorator in &function.decorator_list {
-                if let Some((wrapper, forwards)) =
-                    callbacks::returned_wrapper(self.model, &decorator.expression)
-                {
+                if let Some((wrapper, forwards)) = callbacks::returned_wrapper(
+                    self.model,
+                    &decorator.expression,
+                    function.is_async,
+                ) {
                     let target = self.facade.definition_target(wrapper);
                     self.push(decorator.expression.range(), target).kind = Kind::DecoratorCall;
                     if !forwards {

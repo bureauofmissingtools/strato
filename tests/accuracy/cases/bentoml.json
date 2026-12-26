@@ -1,19 +1,26 @@
 [
   {
+    "module": "bentoml/testing/server.py",
+    "entry": "server_warmup",
+    "paths": [[116, 116, "urllib.request.OpenerDirector.open"]]
+  },
+  {
     "module": "_bentoml_impl/server/app.py",
     "entry": "ContextMiddleware.__call__",
     "paths": [
       [66, 54, "pathlib.Path.iterdir", ["bentoml._internal.context.ServiceContext.in_request", "bentoml._internal.utils.filesystem.TempfilePool.release"], "bentoml/_internal/utils/filesystem.py"],
       [66, 55, "pathlib.Path.is_dir", ["bentoml._internal.context.ServiceContext.in_request", "bentoml._internal.utils.filesystem.TempfilePool.release"], "bentoml/_internal/utils/filesystem.py"],
       [66, 56, "shutil.rmtree", ["bentoml._internal.context.ServiceContext.in_request", "bentoml._internal.utils.filesystem.TempfilePool.release"], "bentoml/_internal/utils/filesystem.py"],
-      [66, 58, "pathlib.Path.unlink", ["bentoml._internal.context.ServiceContext.in_request", "bentoml._internal.utils.filesystem.TempfilePool.release"], "bentoml/_internal/utils/filesystem.py"]
+      [66, 58, "pathlib.Path.unlink", ["bentoml._internal.context.ServiceContext.in_request", "bentoml._internal.utils.filesystem.TempfilePool.release"], "bentoml/_internal/utils/filesystem.py"],
+      [66, 59, "threading.Lock.acquire", ["bentoml._internal.context.ServiceContext.in_request", "bentoml._internal.utils.filesystem.TempfilePool.release"], "bentoml/_internal/utils/filesystem.py", "STRATO004"]
     ]
   },
   {
     "module": "_bentoml_impl/client/http.py",
     "entry": "AsyncHTTPClient._submit",
     "paths": [
-      [743, 325, "builtins.open", ["_bentoml_impl.client.http.HTTPClient._build_request", "_bentoml_impl.client.http.HTTPClient._get_file"], "_bentoml_impl/client/http.py"]
+      [743, 325, "builtins.open", ["_bentoml_impl.client.http.HTTPClient._build_request", "_bentoml_impl.client.http.HTTPClient._get_file"], "_bentoml_impl/client/http.py"],
+      [756, 756, "_io.BufferedReader.close"]
     ]
   },
   {

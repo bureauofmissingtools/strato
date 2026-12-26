@@ -159,7 +159,12 @@ pub(crate) fn convert_call(call: adapter::AdapterCallSemantic) -> SemanticCall {
         invoked: call
             .invoked
             .into_iter()
-            .map(|(param, loc)| (convert_param(param), convert_location(loc)))
+            .map(|invocation| crate::types::CallbackInvocation {
+                selector: convert_param(invocation.selector),
+                site: convert_location(invocation.site),
+                bindings: invocation.bindings,
+                forwarded: invocation.forwarded,
+            })
             .collect(),
         callable_param: call.callable_param.map(convert_param),
         is_to_thread: call.is_to_thread,

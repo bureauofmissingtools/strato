@@ -29,7 +29,16 @@
         "mlflow.tracking._model_registry.utils._get_registry_uri_from_spark_session",
         "mlflow.utils.databricks_utils.is_in_databricks_serverless_runtime",
         "mlflow.utils.databricks_utils.get_databricks_runtime_version"
-      ], "mlflow/utils/databricks_utils.py", "STRATO004"]
+      ], "mlflow/utils/databricks_utils.py", "STRATO004"],
+      [31, 54, "threading.Lock.acquire", [
+        "mlflow.anthropic.autolog.TracingSession.__init__",
+        "mlflow.tracking.client.MlflowClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.store",
+        "mlflow.tracking._tracking_service.utils._get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry.get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry._get_store_with_resolved_uri"
+      ], "mlflow/tracking/_tracking_service/registry.py", "STRATO004"]
     ]
   },
   {

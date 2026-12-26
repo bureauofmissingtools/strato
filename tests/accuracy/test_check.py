@@ -126,6 +126,33 @@ class AccuracyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing.*time.sleep"):
                 check.compare(review, [finding | change])
 
+    def test_intervention_inside_async_helper_has_its_own_file(self):
+        (review,) = check.application_reviews(
+            [
+                {
+                    "module": "app.py",
+                    "entry": "run",
+                    "paths": [
+                        [5, 7, "time.sleep", ["helper"], "io.py", "STRATO002", "api.py"]
+                    ],
+                }
+            ]
+        )
+        finding = {
+            "code": "STRATO002",
+            "chain": [
+                {"function": "run", "file": "app.py"},
+                {"function": "helper", "file": "api.py"},
+                {"function": "time.sleep"},
+            ],
+            "terminal_location": {"file": "io.py", "line": 7},
+            "intervention_location": {"file": "api.py", "line": 5},
+        }
+        check.compare(review, [finding])
+        finding["intervention_location"]["file"] = "app.py"
+        with self.assertRaisesRegex(ValueError, "missing.*api.py"):
+            check.compare(review, [finding])
+
     def test_incomplete_or_suppressed_output_fails(self):
         files = {"main.py": b"", "api.pyi": b""}
         coverage = {

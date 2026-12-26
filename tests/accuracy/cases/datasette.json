@@ -12,9 +12,28 @@
     "entry": "Database.execute_fn",
     "paths": [
       [200, 76, "_sqlite3.connect", ["datasette.database.Database.connect"], "datasette/database.py"],
-      [200, 82, "sqlite3.Connection.execute", ["datasette.database.Database.connect"], "datasette/database.py"],
       [200, 85, "_sqlite3.connect", ["datasette.database.Database.connect"], "datasette/database.py"],
-      [200, 96, "_sqlite3.connect", ["datasette.database.Database.connect"], "datasette/database.py"]
+      [200, 96, "_sqlite3.connect", ["datasette.database.Database.connect"], "datasette/database.py"],
+      [201, 596, "sqlite3.Connection.execute", ["datasette.app.Datasette._prepare_connection"], "datasette/app.py"],
+      [201, 598, "sqlite3.Connection.execute", ["datasette.app.Datasette._prepare_connection"], "datasette/app.py"],
+      [201, 600, "sqlite3.Connection.execute", ["datasette.app.Datasette._prepare_connection"], "datasette/app.py"],
+      [201, 614, "sqlite3.Connection.execute", ["datasette.app.Datasette._prepare_connection"], "datasette/app.py"]
+    ]
+  },
+  {
+    "module": "datasette/database.py",
+    "entry": "Database.execute",
+    "paths": [
+      [200, 76, "_sqlite3.connect", ["Database.execute_fn", "datasette.database.Database.connect"]],
+      [200, 85, "_sqlite3.connect", ["Database.execute_fn", "datasette.database.Database.connect"]],
+      [200, 96, "_sqlite3.connect", ["Database.execute_fn", "datasette.database.Database.connect"]],
+      [201, 596, "sqlite3.Connection.execute", ["Database.execute_fn", "datasette.app.Datasette._prepare_connection"], "datasette/app.py"],
+      [201, 598, "sqlite3.Connection.execute", ["Database.execute_fn", "datasette.app.Datasette._prepare_connection"], "datasette/app.py"],
+      [201, 600, "sqlite3.Connection.execute", ["Database.execute_fn", "datasette.app.Datasette._prepare_connection"], "datasette/app.py"],
+      [201, 614, "sqlite3.Connection.execute", ["Database.execute_fn", "datasette.app.Datasette._prepare_connection"], "datasette/app.py"],
+      [202, 237, "sqlite3.Cursor.execute", ["Database.execute_fn", "datasette.database.Database.execute.sql_operation_in_thread"]],
+      [202, 242, "sqlite3.Cursor.fetchmany", ["Database.execute_fn", "datasette.database.Database.execute.sql_operation_in_thread"]],
+      [202, 246, "sqlite3.Cursor.fetchall", ["Database.execute_fn", "datasette.database.Database.execute.sql_operation_in_thread"]]
     ]
   },
   {"module": "datasette/app.py", "entry": "DatasetteClient.get", "paths": []}

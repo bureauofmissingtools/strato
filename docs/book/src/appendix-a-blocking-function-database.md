@@ -1,6 +1,12 @@
 # Blocking functions
 
-The 349 general entries come from [the standard library rules](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Run `strato check --explain-coverage` for reviewed versions. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
+The 366 general entries come from [the standard library rules](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Run `strato check --explain-coverage` for reviewed versions. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
+
+JSON and YAML stream operations require evidence of a file-backed stream. Strato can follow a file opened in binary mode through a helper to a generic read. A cast to a buffered reader alone cannot prove that an in-memory stream supports `peek`.
+
+A synchronous `with` can acquire a primitive lock. Strato reports implicit acquisition when it can trace the lock or its owner to a shared module-level object. Other sharing patterns can be missed. Iterating `concurrent.futures.as_completed` may wait. Reading the result of a future yielded by that iterator does not wait for completion again.
+
+For SQLite, Strato can follow a concrete connection through a direct callback or a setup helper on a known owner. It exempts fixed in-memory version probes and recognized in-memory `query_only` setup. Other SQL can still perform I/O or expensive work on a memory connection.
 
 The rules identify APIs that can block. Strato exempts recognized polling forms such as `q.get(block=False)`, `event.wait(0)`, `lock.acquire(blocking=False)` and `future.result(timeout=0)`. A literal zero in an unrelated parameter, such as the item in `q.put(0)`, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A `typing.BinaryIO` or `typing.TextIO` annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.
 
@@ -78,6 +84,7 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `redis.Redis.hset` | Use redis.asyncio.Redis and await the command |
 | `redis.Redis.incr` | Use redis.asyncio.Redis and await the command |
 | `redis.Redis.keys` | Use redis.asyncio.Redis and await the command |
+| `redis.Redis.llen` | Use redis.asyncio.Redis and await the command |
 | `redis.Redis.lpush` | Use redis.asyncio.Redis and await the command |
 | `redis.Redis.mget` | Use redis.asyncio.Redis and await the command |
 | `redis.Redis.mset` | Use redis.asyncio.Redis and await the command |
@@ -135,6 +142,7 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `socket.socket.sendfile` | Use asyncio streams |
 | `socket.socket.sendmsg` | Use asyncio streams |
 | `socket.socket.sendto` | Use asyncio streams |
+| `urllib.request.OpenerDirector.open` | Use aiohttp or httpx.AsyncClient |
 | `urllib.request.urlopen` | Use aiohttp |
 | `urllib.request.urlretrieve` | Use aiohttp |
 | `websocket.WebSocket.close` | Use an async WebSocket client or offload the entire connection lifecycle |
@@ -147,6 +155,7 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `builtins.open` | Use aiofiles.open() |
 | `glob.glob` | Use run_in_executor |
 | `glob.iglob` | Use run_in_executor |
+| `importlib.machinery.SourceFileLoader.exec_module` | Load the module before starting the event loop or offload the import |
 | `io.BufferedRandom.flush` | Offload the file operation |
 | `io.BufferedRandom.read` | Offload the file operation |
 | `io.BufferedRandom.readinto` | Offload the file operation |
@@ -154,6 +163,8 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `io.BufferedRandom.readlines` | Offload the file operation |
 | `io.BufferedRandom.write` | Offload the file operation |
 | `io.BufferedRandom.writelines` | Offload the file operation |
+| `io.BufferedReader.close` | Offload the file operation |
+| `io.BufferedReader.peek` | Offload the file operation |
 | `io.BufferedReader.read` | Offload the file operation |
 | `io.BufferedReader.readinto` | Offload the file operation |
 | `io.BufferedReader.readline` | Offload the file operation |
@@ -176,6 +187,8 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `io.TextIOWrapper.write` | Offload the file operation |
 | `io.TextIOWrapper.writelines` | Offload the file operation |
 | `io.open` | Use aiofiles.open() |
+| `json.dump` | Offload the file operation |
+| `json.load` | Offload the file operation |
 | `os.access` | Use run_in_executor |
 | `os.chdir` | Use run_in_executor |
 | `os.chmod` | Use run_in_executor |
@@ -268,13 +281,20 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `shutil.move` | Use run_in_executor |
 | `shutil.rmtree` | Use run_in_executor |
 | `shutil.unpack_archive` | Use run_in_executor |
+| `shutil.which` | Use run_in_executor |
 | `ssl.SSLContext.load_cert_chain` | Load certificates before starting the event loop or offload the file access |
 | `ssl.SSLContext.load_verify_locations` | Load CA files before starting the event loop or offload the file access |
 | `tempfile.NamedTemporaryFile` | Offload file creation and access |
 | `tempfile.TemporaryDirectory` | Offload file creation and access |
 | `tempfile.TemporaryFile` | Offload file creation and access |
+| `tempfile._TemporaryFileWrapper.flush` | Offload the file operation |
+| `tempfile._TemporaryFileWrapper.write` | Offload the file operation |
 | `tempfile.mkdtemp` | Offload file creation and access |
 | `tempfile.mkstemp` | Offload file creation and access |
+| `yaml.dump` | Offload the file operation |
+| `yaml.load` | Offload the file operation |
+| `yaml.safe_dump` | Offload the file operation |
+| `yaml.safe_load` | Offload the file operation |
 | `zipfile.ZipFile.extract` | Offload archive extraction |
 | `zipfile.ZipFile.extractall` | Offload archive extraction |
 
@@ -374,7 +394,10 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 |---|---|
 | `concurrent.futures.Future.exception` | Use await asyncio.wrap_future(future) |
 | `concurrent.futures.Future.result` | Use await asyncio.wrap_future(future) |
+| `concurrent.futures.as_completed` | Await wrapped futures with asyncio.wait |
 | `concurrent.futures.wait` | Await wrapped futures with asyncio.wait |
+| `oscrypto.asymmetric.generate_pair` | Offload key generation |
+| `pwd.getpwnam` | Offload the user account lookup |
 | `queue.LifoQueue.get` | Use asyncio.Queue for async coordination |
 | `queue.LifoQueue.join` | Use asyncio.Queue for async coordination |
 | `queue.LifoQueue.put` | Use asyncio.Queue for async coordination |

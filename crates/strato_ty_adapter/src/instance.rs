@@ -2,16 +2,107 @@
 //! third-party libraries have no installed stubs.
 
 use ruff_db::parsed::parsed_module;
-use ruff_python_ast::Expr;
+use ruff_python_ast::{Expr, Operator, Stmt};
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_semantic::{
-    SemanticModel,
+    HasType, SemanticModel,
     types::ide_support::{
         ImportAliasResolution, ResolvedDefinition, definitions_for_attribute, definitions_for_name,
     },
+    types::{Type, TypeDefinition},
 };
 
-use crate::facade::{StratoTyFacade, imported_symbol};
+use crate::facade::{StratoTyFacade, imported_symbol, module_name};
+
+/// A path component obtained from an unannotated helper can leave the type of
+/// the whole join unknown. Accept a single, straight-line return of a string.
+/// An arbitrary object on the right could dispatch __rtruediv__ instead.
+fn string_component(model: &SemanticModel<'_>, expr: &Expr) -> Option<()> {
+    let db = model.db();
+    let mut ty = expr.inferred_type(model)?;
+    if matches!(ty, Type::Dynamic(_)) {
+        let def = crate::callbacks::callable(model, &expr.as_call_expr()?.func)?;
+        let DefinitionKind::Function(function) = def.kind(db) else {
+            return None;
+        };
+        if def.file(db) != model.file() {
+            return None;
+        }
+        let parsed = parsed_module(db, def.python_file(db)).load(db);
+        let function = function.node(&parsed);
+        let (last, prefix) = function.body.split_last()?;
+        if function.returns.is_some()
+            || !function.decorator_list.is_empty()
+            || crate::callbacks::execution(function, model) != crate::callbacks::Use::Value
+            || !prefix
+                .iter()
+                .all(|stmt| matches!(stmt, Stmt::Assign(_) | Stmt::Expr(_)))
+        {
+            return None;
+        }
+        ty = last
+            .as_return_stmt()?
+            .value
+            .as_deref()?
+            .inferred_type(model)?;
+    }
+    let TypeDefinition::StaticClass(class) = ty.definition(db, &model.program_environment())?
+    else {
+        return None;
+    };
+    (matches!(ty, Type::NominalInstance(_) | Type::LiteralValue(_))
+        && class.name(db)? == "str"
+        && class.file(db).path(db).is_vendored_path()
+        && module_name(db, class.program_file(db))? == "builtins")
+        .then_some(())
+}
+
+/// Follow a short chain of unambiguous local assignments and divisions.
+/// Require the concrete stdlib class, excluding `PurePath` and user overrides.
+pub(crate) fn joined_path<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Option<Type<'db>> {
+    let db = model.db();
+    let parsed = std::cell::OnceCell::new();
+    let mut current = expr;
+    for _ in 0..8 {
+        if let Expr::Name(name) = current {
+            let reaching = model.reaching_definitions(name)?;
+            let [def] = reaching.definitions() else {
+                return None;
+            };
+            if !reaching.identifies_all_bindings() || def.file(db) != model.file() {
+                return None;
+            }
+            let DefinitionKind::Assignment(binding) = def.kind(db) else {
+                return None;
+            };
+            if binding.unpack().is_some() {
+                return None;
+            }
+            let module = parsed.get_or_init(|| parsed_module(db, def.python_file(db)).load(db));
+            current = binding.value(module);
+        }
+        let join = current.as_bin_op_expr()?;
+        if join.op != Operator::Div {
+            return None;
+        }
+        string_component(model, &join.right)?;
+        current = &join.left;
+        let ty = current.inferred_type(model)?;
+        if let Type::NominalInstance(_) = ty
+            && let Some(TypeDefinition::StaticClass(class)) =
+                ty.definition(db, &model.program_environment())
+            && matches!(
+                class.name(db)?.as_ref(),
+                "Path" | "PosixPath" | "WindowsPath"
+            )
+            && class.file(db).path(db).is_vendored_path()
+            && module_name(db, class.program_file(db))? == "pathlib"
+        {
+            return Some(ty);
+        }
+    }
+    None
+}
 
 fn named_definition<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Option<Definition<'db>> {
     let name = expr.as_name_expr()?;
