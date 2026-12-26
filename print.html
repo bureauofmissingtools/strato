@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-141e18a4.js";
+            window.path_to_searchindex_js = "searchindex-375e82b0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -844,6 +844,7 @@ async def handler():
 <h2 id="built-in-patterns"><a class="header" href="#built-in-patterns">Built-in patterns</a></h2>
 <p>The callable is positional argument 0 of <code>asyncio.to_thread</code> (Python 3.9+) and argument 1 of the event loop’s <code>run_in_executor</code>. Strato checks imported identity and the event-loop method, including resolvable aliases. A random object with a method named <code>run_in_executor</code> does not qualify.</p>
 <p>Strato also recognizes <code>run_in_threadpool</code> from <a href="https://github.com/encode/starlette/blob/master/starlette/concurrency.py">Starlette</a> and <a href="https://github.com/fastapi/fastapi/blob/master/fastapi/concurrency.py">FastAPI</a>, <a href="https://docs.djangoproject.com/en/5.2/topics/async/#sync-to-async"><code>asgiref.sync.sync_to_async</code></a> and <a href="https://channels.readthedocs.io/en/stable/topics/databases.html"><code>channels.db.database_sync_to_async</code></a>. The callback can be the first positional argument or the <code>func</code> keyword. Strato treats a synchronous function decorated with either sync adapter as offloaded. For example, <code>await sync_to_async(load)(key())</code> still evaluates <code>key()</code> on the caller’s thread.</p>
+<p>Strato treats a synchronous method decorated with <code>@tornado.concurrent.run_on_executor</code> as worker code. Arguments to the method still run on the calling thread.</p>
 <p>A32 binds a delay before scheduling the call. The worker runs <code>time.sleep</code>.</p>
 <pre><code class="language-python">import asyncio
 import time
@@ -1172,7 +1173,7 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <p>See <a href="#run-in-ci">policy and baselines</a>, <a href="#json-and-sarif">machine-readable reports</a> and <a href="#performance-regression-checks">performance regression checks</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="blocking-functions"><a class="header" href="#blocking-functions">Blocking functions</a></h1>
-<p>The 342 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="#library-overrides">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="#find-and-fix-a-blocking-call">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
+<p>The 349 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="#library-overrides">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="#find-and-fix-a-blocking-call">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
 <p>The rules identify APIs that can block. Strato exempts recognized polling forms such as <code>q.get(block=False)</code>, <code>event.wait(0)</code>, <code>lock.acquire(blocking=False)</code> and <code>future.result(timeout=0)</code>. A literal zero in an unrelated parameter, such as the item in <code>q.put(0)</code>, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A <code>typing.BinaryIO</code> or <code>typing.TextIO</code> annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.</p>
 <p>An <code>smtplib</code> client can resolve the local hostname even when constructed without a remote host. An empty remote host and a supplied non-None <code>local_hostname</code> avoid both the connection and the lookup.</p>
 <p>Strato also skips <code>socket.getaddrinfo</code> with <code>socket.AI_NUMERICHOST</code> and a literal integer port because it needs no DNS or service-name lookup.</p>
@@ -1280,9 +1281,11 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tr><td><code>smtplib.LMTP.connect</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.LMTP</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP.connect</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
+<tr><td><code>smtplib.SMTP.login</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP.quit</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP.send_message</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP.sendmail</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
+<tr><td><code>smtplib.SMTP.starttls</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP_SSL</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>socket.create_connection</code></td><td>Use asyncio.open_connection()</td></tr>
@@ -1308,6 +1311,8 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tr><td><code>socket.socket.sendto</code></td><td>Use asyncio streams</td></tr>
 <tr><td><code>urllib.request.urlopen</code></td><td>Use aiohttp</td></tr>
 <tr><td><code>urllib.request.urlretrieve</code></td><td>Use aiohttp</td></tr>
+<tr><td><code>websocket.WebSocket.close</code></td><td>Use an async WebSocket client or offload the entire connection lifecycle</td></tr>
+<tr><td><code>websocket.WebSocket.connect</code></td><td>Use an async WebSocket client or offload the entire connection lifecycle</td></tr>
 </tbody>
 </table>
 </div>
@@ -1429,6 +1434,7 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tr><td><code>pathlib.Path.walk</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>pathlib.Path.write_bytes</code></td><td>Use aiofiles</td></tr>
 <tr><td><code>pathlib.Path.write_text</code></td><td>Use aiofiles</td></tr>
+<tr><td><code>shutil.chown</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>shutil.copy</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>shutil.copy2</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>shutil.copyfile</code></td><td>Use run_in_executor</td></tr>
@@ -1448,6 +1454,8 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tr><td><code>tempfile.TemporaryFile</code></td><td>Offload file creation and access</td></tr>
 <tr><td><code>tempfile.mkdtemp</code></td><td>Offload file creation and access</td></tr>
 <tr><td><code>tempfile.mkstemp</code></td><td>Offload file creation and access</td></tr>
+<tr><td><code>zipfile.ZipFile.extract</code></td><td>Offload archive extraction</td></tr>
+<tr><td><code>zipfile.ZipFile.extractall</code></td><td>Offload archive extraction</td></tr>
 </tbody>
 </table>
 </div>
@@ -2151,7 +2159,7 @@ sort edges and remove duplicates
 <p>A median increase must exceed <strong>both 15% and 10 ms</strong>. For example, a change from 100 to 116 ms triggers a repeat. A change from 20 to 29 ms does not. CI fails if the same workload and phase exceed both limits again with the build order reversed. Faster cases cannot offset a slowdown.</p>
 <p>Check the workflow log for affected cases and the results artifact for raw samples. If the two builds produce different reports, the runner warns and withholds timing comparisons for that case. Review coverage and diagnostics before drawing conclusions about speed.</p>
 <h2 id="accuracy-on-pinned-projects"><a class="header" href="#accuracy-on-pinned-projects">Accuracy on pinned projects</a></h2>
-<p>The <a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/accuracy">accuracy suite</a> scans eight pinned projects without executing them. The Linux wheel job checks specific async call chains, intervention lines, terminal sites and safe controls. For example, Jupyter Server opens a file on the event loop and offloads the write. Moving the write inline in a temporary copy must produce one additional finding in that helper.</p>
+<p>The <a href="https://github.com/bureauofmissingtools/strato/tree/main/tests/accuracy">accuracy suite</a> scans 28 pinned projects without executing them. The Linux wheel job checks specific async call chains, intervention lines, terminal sites and safe controls. For example, Jupyter Server opens a file on the event loop and offloads the write. Moving the write inline in a temporary copy must produce one additional finding in that helper.</p>
 <p>These cases catch regressions in reviewed paths. They cannot establish precision or recall across all findings in a project. The <a href="https://github.com/bureauofmissingtools/strato/blob/main/tests/accuracy/README.md">review notes</a> describe the selected functions and how to reproduce the checks.</p>
 <h2 id="reviewed-asyncio-examples"><a class="header" href="#reviewed-asyncio-examples">Reviewed asyncio examples</a></h2>
 <p>The runtime probes replace <code>time.sleep</code> with a recorder in 31 small Python examples. Two compare a file-backed getter and method with in-memory overrides on the same <a href="#instance-fields-and-overrides">instance field</a>. Two pass a concrete receiver through async helpers and check that only the subclass satisfying an <code>isinstance</code> guard reaches the sleep. The first 21 examples also cover guards, generators, context managers, constructors, callbacks and direct and transitive calls.</p>

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-141e18a4.js";
+            window.path_to_searchindex_js = "searchindex-375e82b0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -183,6 +183,7 @@
 <h2 id="built-in-patterns"><a class="header" href="#built-in-patterns">Built-in patterns</a></h2>
 <p>The callable is positional argument 0 of <code>asyncio.to_thread</code> (Python 3.9+) and argument 1 of the event loop’s <code>run_in_executor</code>. Strato checks imported identity and the event-loop method, including resolvable aliases. A random object with a method named <code>run_in_executor</code> does not qualify.</p>
 <p>Strato also recognizes <code>run_in_threadpool</code> from <a href="https://github.com/encode/starlette/blob/master/starlette/concurrency.py">Starlette</a> and <a href="https://github.com/fastapi/fastapi/blob/master/fastapi/concurrency.py">FastAPI</a>, <a href="https://docs.djangoproject.com/en/5.2/topics/async/#sync-to-async"><code>asgiref.sync.sync_to_async</code></a> and <a href="https://channels.readthedocs.io/en/stable/topics/databases.html"><code>channels.db.database_sync_to_async</code></a>. The callback can be the first positional argument or the <code>func</code> keyword. Strato treats a synchronous function decorated with either sync adapter as offloaded. For example, <code>await sync_to_async(load)(key())</code> still evaluates <code>key()</code> on the caller’s thread.</p>
+<p>Strato treats a synchronous method decorated with <code>@tornado.concurrent.run_on_executor</code> as worker code. Arguments to the method still run on the calling thread.</p>
 <p>A32 binds a delay before scheduling the call. The worker runs <code>time.sleep</code>.</p>
 <pre><code class="language-python">import asyncio
 import time

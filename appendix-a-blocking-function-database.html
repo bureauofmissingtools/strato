@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-141e18a4.js";
+            window.path_to_searchindex_js = "searchindex-375e82b0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="blocking-functions"><a class="header" href="#blocking-functions">Blocking functions</a></h1>
-<p>The 342 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="./library-overrides.html">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="./problem-statement-motivation.html">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="./appendix-d-configuration-schema.html#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
+<p>The 349 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="./library-overrides.html">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="./problem-statement-motivation.html">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="./appendix-d-configuration-schema.html#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
 <p>The rules identify APIs that can block. Strato exempts recognized polling forms such as <code>q.get(block=False)</code>, <code>event.wait(0)</code>, <code>lock.acquire(blocking=False)</code> and <code>future.result(timeout=0)</code>. A literal zero in an unrelated parameter, such as the item in <code>q.put(0)</code>, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A <code>typing.BinaryIO</code> or <code>typing.TextIO</code> annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.</p>
 <p>An <code>smtplib</code> client can resolve the local hostname even when constructed without a remote host. An empty remote host and a supplied non-None <code>local_hostname</code> avoid both the connection and the lookup.</p>
 <p>Strato also skips <code>socket.getaddrinfo</code> with <code>socket.AI_NUMERICHOST</code> and a literal integer port because it needs no DNS or service-name lookup.</p>
@@ -287,9 +287,11 @@
 <tr><td><code>smtplib.LMTP.connect</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.LMTP</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP.connect</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
+<tr><td><code>smtplib.SMTP.login</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP.quit</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP.send_message</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP.sendmail</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
+<tr><td><code>smtplib.SMTP.starttls</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP_SSL</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>smtplib.SMTP</code></td><td>Offload the SMTP session with asyncio.to_thread()</td></tr>
 <tr><td><code>socket.create_connection</code></td><td>Use asyncio.open_connection()</td></tr>
@@ -315,6 +317,8 @@
 <tr><td><code>socket.socket.sendto</code></td><td>Use asyncio streams</td></tr>
 <tr><td><code>urllib.request.urlopen</code></td><td>Use aiohttp</td></tr>
 <tr><td><code>urllib.request.urlretrieve</code></td><td>Use aiohttp</td></tr>
+<tr><td><code>websocket.WebSocket.close</code></td><td>Use an async WebSocket client or offload the entire connection lifecycle</td></tr>
+<tr><td><code>websocket.WebSocket.connect</code></td><td>Use an async WebSocket client or offload the entire connection lifecycle</td></tr>
 </tbody>
 </table>
 </div>
@@ -436,6 +440,7 @@
 <tr><td><code>pathlib.Path.walk</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>pathlib.Path.write_bytes</code></td><td>Use aiofiles</td></tr>
 <tr><td><code>pathlib.Path.write_text</code></td><td>Use aiofiles</td></tr>
+<tr><td><code>shutil.chown</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>shutil.copy</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>shutil.copy2</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>shutil.copyfile</code></td><td>Use run_in_executor</td></tr>
@@ -455,6 +460,8 @@
 <tr><td><code>tempfile.TemporaryFile</code></td><td>Offload file creation and access</td></tr>
 <tr><td><code>tempfile.mkdtemp</code></td><td>Offload file creation and access</td></tr>
 <tr><td><code>tempfile.mkstemp</code></td><td>Offload file creation and access</td></tr>
+<tr><td><code>zipfile.ZipFile.extract</code></td><td>Offload archive extraction</td></tr>
+<tr><td><code>zipfile.ZipFile.extractall</code></td><td>Offload archive extraction</td></tr>
 </tbody>
 </table>
 </div>
