@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-738d451d.js";
+            window.path_to_searchindex_js = "searchindex-e0b019fa.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -205,8 +205,10 @@ python tests/pipeline_probes.py target/debug/strato
 <ol>
 <li>Target a commit on <code>main</code>. Create a unique descriptive tag such as <code>release-2027-01</code> for automatic versioning. To choose an exact version, use a newer three-part tag such as <code>v0.3.0</code>. An exact tag overrides the automatic rules.</li>
 <li>Leave the title and notes blank to generate both, or supply either one yourself. Click <strong>Publish release</strong>. Saving a draft, publishing a prerelease or pushing a tag alone skips distribution.</li>
-<li>Watch <a href="https://github.com/bureauofmissingtools/strato/actions/workflows/release.yml">Release</a> build and test the tagged commit. The workflow stamps the version into the build checkouts and fills a blank title with <code>Strato vX.Y.Z</code>. The Git tag and source manifests stay unchanged.</li>
+<li>Watch <a href="https://github.com/bureauofmissingtools/strato/actions/workflows/release.yml">Release</a> confirm the version and select the tested wheels. The workflow fills a blank title with <code>Strato vX.Y.Z</code>. The Git tag and source manifests stay unchanged.</li>
 </ol>
+<p>For the fastest release, wait for <a href="https://github.com/bureauofmissingtools/strato/actions/workflows/ci.yml">CI</a> to pass on the exact commit on <code>main</code>. Each push builds and tests wheels with the predicted automatic version. The release independently calculates the version and can reuse all three wheels from that successful push. It checks the artifact digests, platform filenames, package metadata and library catalog revisions. Pull request builds never qualify.</p>
+<p>If CI is still running, artifacts are unavailable or the versions differ, Release runs the full checks and builds fresh wheels with the selected version. This also covers an explicit tag that overrides the prediction.</p>
 <p>For a descriptive tag, the workflow starts from the newer of the PyPI version and the previous stable release’s wheels. It reads the first-parent Git history since that release, so each merge appears once. The highest matching rule wins.</p>
 <div class="table-wrapper">
 <table>
