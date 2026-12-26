@@ -10,9 +10,13 @@ jobs:
   plan:
     if: github.event.release.prerelease == false && github.event.release.draft == false
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
     timeout-minutes: 20
     outputs:
       version: ${{ steps.plan.outputs.version }}
+      reuse: ${{ steps.stage.outputs.reuse }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -22,22 +26,53 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release.py plan
+        run: |
+          python3 scripts/release.py plan
+          mkdir release-plan
+          mv notes.md release-plan/
+      - name: Find successful main CI for the tagged commit
+        id: ci
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py find-ci
+      - name: Download tested wheels if still available
+        if: steps.ci.outputs.run_id != ''
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.ci.outputs.run_id }}
+          pattern: wheels-*
+          path: candidate
+          digest-mismatch: error
+      - name: Stage only matching wheels from that run
+        if: steps.download.outcome == 'success'
+        id: stage
+        env:
+          RELEASE_VERSION: ${{ steps.plan.outputs.version }}
+        run: python3 scripts/release_wheels.py candidate release-plan/artifacts --stage-version "$RELEASE_VERSION"
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: release-notes
-          path: notes.md
+          name: release-plan
+          path: release-plan/
           if-no-files-found: error
           overwrite: true
 
   checks:
     needs: plan
+    if: needs.plan.outputs.reuse != 'true'
     uses: ./.github/workflows/checks.yml
     with:
       release_version: ${{ needs.plan.outputs.version }}
 
   assets:
     needs: [plan, checks]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.reuse == 'true' && needs.checks.result == 'skipped') ||
+       (needs.plan.outputs.reuse != 'true' && needs.checks.result == 'success'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -50,11 +85,12 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8.0.2
         with:
+          name: release-plan
+      - if: needs.plan.outputs.reuse != 'true'
+        uses: actions/download-artifact@v8.0.2
+        with:
           pattern: wheels-*
           path: artifacts
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: release-notes
       - name: Collect and index the tested wheels
         run: |
           python3 scripts/release.py stamp

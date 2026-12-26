@@ -90,13 +90,16 @@ def stamp(version, root=Path(".")):
     lock.write_text(locked, encoding="utf-8")
 
 
-def previous_release(releases, current):
+def previous_release(releases, current=None):
     earlier = [
         r
         for r in releases
         if not r["draft"]
         and not r["prerelease"]
-        and (r["published_at"], r["id"]) < (current["published_at"], current["id"])
+        and (
+            current is None
+            or (r["published_at"], r["id"]) < (current["published_at"], current["id"])
+        )
     ]
     return max(earlier, key=lambda r: (r["published_at"], r["id"]), default=None)
 
@@ -192,6 +195,58 @@ def validate(release, latest, sha):
         )
 
 
+def release_base(current=None):
+    releases = github("releases?per_page=100", "--paginate", "--slurp")
+    releases = [r for page in releases for r in page]
+    previous = previous_release(releases, current)
+    prior_tag = previous["tag_name"] if previous else None
+    with urlopen("https://pypi.org/pypi/strato/json", timeout=30) as response:
+        base = json.load(response)["info"]["version"]
+    # The last GitHub release may still be waiting for PyPI.
+    for asset in previous["assets"] if previous else []:
+        if match := re.fullmatch(rf"strato-({VERSION})-.*\.whl", asset["name"]):
+            base = max(base, match[1], key=numbers)
+    numbers(base)
+    return prior_tag, base
+
+
+def candidate(sha):
+    """Predict the automatic version. The eventual release always plans afresh."""
+    try:
+        prior_tag, base = release_base()
+        bump = version_bump(changes_since(prior_tag, sha))
+        version = choose_version("candidate", base, bump)
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:
+        print(f"Cannot predict the next release ({error}). Testing the source version.")
+        return
+    print(f"Testing candidate strato {version}")
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        print(f"version={version}", file=out)
+
+
+def find_ci(sha):
+    """Only trust the latest push run of this repository's CI for this commit."""
+    repo = os.environ["GITHUB_REPOSITORY"]
+    runs = github(
+        f"actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={sha}&per_page=1"
+    )["workflow_runs"]
+    if not runs:
+        return None
+    run = runs[0]
+    if (
+        run["path"] == ".github/workflows/ci.yml"
+        and run["event"] == "push"
+        and run["head_branch"] == "main"
+        and run["head_sha"] == sha
+        and run["repository"]["full_name"] == repo
+        and (run["head_repository"] or {}).get("full_name") == repo
+        and run["status"] == "completed"
+        and run["conclusion"] == "success"
+    ):
+        return int(run["id"])
+    return None
+
+
 def plan(release, sha):
     latest = github(f"releases/{release['id']}")
     validate(release, latest, sha)
@@ -201,16 +256,7 @@ def plan(release, sha):
     subprocess.run(
         ["git", "merge-base", "--is-ancestor", sha, "origin/main"], check=True
     )
-    releases = github("releases?per_page=100", "--paginate", "--slurp")
-    releases = [r for page in releases for r in page]
-    previous = previous_release(releases, release)
-    prior_tag = previous["tag_name"] if previous else None
-    with urlopen("https://pypi.org/pypi/strato/json", timeout=30) as response:
-        base = json.load(response)["info"]["version"]
-    # The last GitHub release may still be waiting for PyPI.
-    for asset in previous["assets"] if previous else []:
-        if match := re.fullmatch(rf"strato-({VERSION})-.*\.whl", asset["name"]):
-            base = max(base, match[1], key=numbers)
+    prior_tag, base = release_base(release)
     body = ""
     bump = "patch"
     blank = not (release["body"] or "").strip()
@@ -262,9 +308,21 @@ def finish(release, sha, version):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["plan", "stamp", "finish"])
+    parser.add_argument(
+        "operation", choices=["candidate", "find-ci", "plan", "stamp", "finish"]
+    )
     args = parser.parse_args()
-    if args.operation == "stamp":
+    if args.operation == "candidate":
+        candidate(os.environ["GITHUB_SHA"])
+    elif args.operation == "find-ci":
+        run_id = find_ci(os.environ["GITHUB_SHA"])
+        if run_id:
+            print(f"Checking wheels from CI run {run_id}")
+            with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                print(f"run_id={run_id}", file=out)
+        else:
+            print("No successful main CI run for this commit. Running full checks.")
+    elif args.operation == "stamp":
         stamp(os.environ["RELEASE_VERSION"])
     else:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())

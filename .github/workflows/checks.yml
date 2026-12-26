@@ -76,13 +76,6 @@ jobs:
           for version in 3.7 3.8 3.14; do
             docker run --rm -v "$PWD:/src:ro" -w /src "python:$version-slim" sh -c 'pip install --no-index dist/*.whl && python tests/test_annotations.py'
           done
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: wheels-${{ matrix.os }}
-          path: |
-            dist/*.whl
-            dist/catalog-revision.txt
-          if-no-files-found: error
       - name: Check runtime behavior
         if: runner.os == 'Linux'
         run: |
@@ -102,3 +95,11 @@ jobs:
           strato check tests/fixtures/a02_transitive_blocking --output sarif > results.sarif || status=$?
           test "$status" = 1
           python -c 'import json,jsonschema; jsonschema.validate(json.load(open("results.sarif")), json.load(open("schema.json")))'
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: wheels-${{ matrix.os }}
+          path: |
+            dist/*.whl
+            dist/catalog-revision.txt
+          if-no-files-found: error
+          overwrite: true

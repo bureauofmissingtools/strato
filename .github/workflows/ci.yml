@@ -6,8 +6,27 @@ on:
 permissions:
   contents: read
 jobs:
+  candidate:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py candidate
+
   checks:
+    needs: candidate
+    if: "!cancelled() && (github.event_name == 'pull_request' || needs.candidate.result == 'success')"
     uses: ./.github/workflows/checks.yml
+    with:
+      release_version: ${{ needs.candidate.outputs.version }}
 
   scan:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

@@ -35,7 +35,11 @@ CI runs on pull requests and pushes to `main`. Pushes to `main` also upload SARI
 
 1. Target a commit on `main`. Create a unique descriptive tag such as `release-2027-01` for automatic versioning. To choose an exact version, use a newer three-part tag such as `v0.3.0`. An exact tag overrides the automatic rules.
 2. Leave the title and notes blank to generate both, or supply either one yourself. Click **Publish release**. Saving a draft, publishing a prerelease or pushing a tag alone skips distribution.
-3. Watch [Release](https://github.com/bureauofmissingtools/strato/actions/workflows/release.yml) build and test the tagged commit. The workflow stamps the version into the build checkouts and fills a blank title with `Strato vX.Y.Z`. The Git tag and source manifests stay unchanged.
+3. Watch [Release](https://github.com/bureauofmissingtools/strato/actions/workflows/release.yml) confirm the version and select the tested wheels. The workflow fills a blank title with `Strato vX.Y.Z`. The Git tag and source manifests stay unchanged.
+
+For the fastest release, wait for [CI](https://github.com/bureauofmissingtools/strato/actions/workflows/ci.yml) to pass on the exact commit on `main`. Each push builds and tests wheels with the predicted automatic version. The release independently calculates the version and can reuse all three wheels from that successful push. It checks the artifact digests, platform filenames, package metadata and library catalog revisions. Pull request builds never qualify.
+
+If CI is still running, artifacts are unavailable or the versions differ, Release runs the full checks and builds fresh wheels with the selected version. This also covers an explicit tag that overrides the prediction.
 
 For a descriptive tag, the workflow starts from the newer of the PyPI version and the previous stable release’s wheels. It reads the first-parent Git history since that release, so each merge appears once. The highest matching rule wins.
 

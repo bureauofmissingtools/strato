@@ -11,6 +11,7 @@ import unittest
 from contextlib import chdir
 from pathlib import Path
 from unittest.mock import call, patch
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -67,11 +68,134 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(list(output.glob("*.whl"))), 3)
         self.assertEqual(list(output.glob("*.txt")), [])
         for value in ("", "1234567890abcdeg", "1234567890abcdee"):
-            with self.subTest(value=value), self.assertRaisesRegex(
-                ValueError, "catalog"
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "catalog"),
             ):
                 (directory / "catalog-revision.txt").write_text(value)
                 release_wheels.collect(artifacts, Path("bad"), "https://example.com")
+
+    def test_candidate_matches_automatic_release_with_pending_pypi_upload(self):
+        with (
+            patch(
+                "release.github", return_value=[[PREVIOUS, dict(CURRENT, draft=True)]]
+            ),
+            patch(
+                "release.urlopen",
+                return_value=io.BytesIO(b'{"info":{"version":"0.3.1"}}'),
+            ),
+            patch(
+                "release.changes_since", return_value=[Change(SHA, "Fix a bug")]
+            ) as history,
+        ):
+            release.candidate(SHA)
+        history.assert_called_once_with("autumn", SHA)
+        self.assertEqual(Path("output").read_text(), "version=0.3.3\n")
+        self.assertFalse(Path("notes.md").exists())
+
+    def test_unavailable_prediction_keeps_source_version(self):
+        with patch("release.release_base", side_effect=TimeoutError):
+            release.candidate(SHA)
+        self.assertFalse(Path("output").exists())
+
+    def test_reuse_requires_successful_main_push_for_exact_commit(self):
+        repo = {"full_name": os.environ["GITHUB_REPOSITORY"]}
+        valid = {
+            "id": 12,
+            "path": ".github/workflows/ci.yml",
+            "event": "push",
+            "head_branch": "main",
+            "head_sha": SHA,
+            "status": "completed",
+            "conclusion": "success",
+            "repository": repo,
+            "head_repository": repo,
+        }
+        with patch("release.github", return_value={"workflow_runs": [valid]}) as gh:
+            self.assertEqual(release.find_ci(SHA), 12)
+            gh.assert_called_once_with(
+                f"actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={SHA}&per_page=1"
+            )
+        with patch("release.github", return_value={"workflow_runs": []}):
+            self.assertIsNone(release.find_ci(SHA))
+        for key, value in [
+            ("path", ".github/workflows/other.yml"),
+            ("event", "pull_request"),
+            ("head_branch", "other"),
+            ("head_sha", "b" * 40),
+            ("status", "in_progress"),
+            ("conclusion", "cancelled"),
+            ("conclusion", "failure"),
+            ("repository", {"full_name": "other/repo"}),
+            ("head_repository", {"full_name": "fork/strato"}),
+            ("head_repository", None),
+        ]:
+            with (
+                self.subTest(key=key, value=value),
+                patch(
+                    "release.github",
+                    return_value={"workflow_runs": [{**valid, key: value}]},
+                ),
+            ):
+                self.assertIsNone(release.find_ci(SHA))
+
+    def make_wheels(self, root):
+        for runner, platform in release_wheels.PLATFORMS.items():
+            folder = root / f"wheels-{runner}"
+            folder.mkdir(parents=True)
+            (folder / "catalog-revision.txt").write_text("0123456789abcdef")
+            with ZipFile(
+                folder / f"strato-0.6.2-py3-none-{platform}.whl", "w"
+            ) as wheel:
+                wheel.writestr(
+                    "strato-0.6.2.dist-info/METADATA", "Name: strato\nVersion: 0.6.2\n"
+                )
+        return folder
+
+    def test_stage_preserves_tested_bytes_and_only_promotes_release_files(self):
+        root = Path("candidate")
+        folder = self.make_wheels(root)
+        expected = {p.relative_to(root): p.read_bytes() for p in root.glob("*/*")}
+        (folder / "unrelated.txt").touch()
+        output = Path("plan/artifacts")
+        self.assertTrue(release_wheels.stage(root, output, "0.6.2"))
+        self.assertEqual(
+            {p.relative_to(output): p.read_bytes() for p in output.glob("*/*")},
+            expected,
+        )
+
+    def test_stage_rejects_the_entire_set_on_any_mismatch(self):
+        for problem in (
+            "missing",
+            "extra",
+            "version",
+            "catalog",
+            "corrupt",
+            "metadata",
+        ):
+            with self.subTest(problem=problem):
+                root = Path(problem)
+                folder = self.make_wheels(root)
+                wheel = next(folder.glob("*.whl"))
+                if problem == "missing":
+                    wheel.unlink()
+                elif problem == "extra":
+                    (folder / "other.whl").touch()
+                elif problem == "version":
+                    wheel.rename(folder / wheel.name.replace("0.6.2", "0.6.1"))
+                elif problem == "catalog":
+                    (folder / "catalog-revision.txt").write_text("f" * 16)
+                elif problem == "corrupt":
+                    wheel.write_bytes(b"invalid archive")
+                else:
+                    with ZipFile(wheel, "w") as archive:
+                        archive.writestr(
+                            "strato-0.6.2.dist-info/METADATA",
+                            "Name: strato\nVersion: 0.6.1\n",
+                        )
+                output = Path("plan/artifacts")
+                self.assertFalse(release_wheels.stage(root, output, "0.6.2"))
+                self.assertFalse(output.exists())
 
     def test_versions(self):
         self.assertEqual(release.choose_version("v1.0.0", "0.3.2", "patch"), "1.0.0")
