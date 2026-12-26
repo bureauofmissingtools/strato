@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e0b019fa.js";
+            window.path_to_searchindex_js = "searchindex-0fa8e996.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -2047,11 +2047,12 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <li><strong>Report.</strong> Trace explanations that touch the selection. Apply waivers and baseline matching before display grouping. Evaluate the policy with the full finding count and <a href="#warnings-and-coverage">coverage</a>. See how configuration, I/O and unusable input failures map to <a href="#exit-codes">exit codes</a>.</li>
 </ol>
 <h2 id="caching-strategy-1"><a class="header" href="#caching-strategy-1">Caching strategy</a></h2>
-<p>For a large project, run the same <code>strato check .</code> command again after editing a file. On Linux, ordinary read-only checks with at least 32 KiB of discovered source can reuse a local worker. The first check starts the worker. Each subsequent check reads current sources and configuration before reusing any work. No files are written by default.</p>
+<p>Run the same <code>strato check .</code> command again after editing a file. On Linux, ordinary read-only checks can reuse a local worker. The first check starts the worker. Each subsequent check reads current sources and configuration before reusing any work. No files are written by default.</p>
 <h3 id="in-memory-sessions"><a class="header" href="#in-memory-sessions">In-memory sessions</a></h3>
 <p>The worker keeps the ty database, parsed modules and file-level semantic queries in memory. It accepts only local clients with the same effective user and group. The executable, working directory, command arguments and environment must match. A check sends no source or command to the worker. It receives the ordinary report and exit status.</p>
-<p>Strato compares source bytes, including stubs, and updates changed file revisions. Salsa invalidates dependent queries, including those in unchanged callers. Strato checks observed external files, directory listings and failed import probes. Changes to external inputs, project membership or resolver settings trigger a new database. Dependency collection follows the same order and budgets on every check. The graph, propagation, coverage, warnings and diagnostics are rebuilt each time.</p>
-<p>Each worker exits after 15 seconds idle or 32 checks. Up to three workers per user can retain memory. When a worker is unavailable, Strato checks in the foreground. Other platforms, small projects, verbose runs, baseline writes, diffs, impact and coverage reports use a single invocation. Use <code>--no-cache</code> to skip both forms of reuse, or <a href="#core-settings">set <code>cache_enabled = false</code></a> for the project.</p>
+<p>Strato compares source bytes, including stubs, and updates changed file revisions. Salsa invalidates dependent queries, including those in unchanged callers. Strato checks observed external files, directory listings and failed import probes. Changes to external inputs, project membership or resolver settings trigger a new database. The worker can return its last response from memory when the inputs match, including dependency metadata, library selections and configuration. A baseline, a missing syntax cache entry when explicit caching is enabled, or an input that cannot be validated forces a new check. A new check rebuilds the graph, propagation, coverage, warnings and diagnostics.</p>
+<p>On a fresh check Strato can resolve several dependency candidates concurrently. It admits files in the usual order within the file and byte budgets. If a newly discovered dependency changes that order, Strato rechecks affected candidates with the correct set of preceding files.</p>
+<p>Each worker exits after 15 seconds idle or 32 checks. Up to three workers per user can retain memory. When a worker is unavailable, Strato checks in the foreground. Other platforms, verbose runs, baseline writes, diffs, impact and coverage reports use a single invocation. Use <code>--no-cache</code> to skip both forms of reuse, or <a href="#core-settings">set <code>cache_enabled = false</code></a> for the project.</p>
 <h3 id="stored-artifacts"><a class="header" href="#stored-artifacts">Stored artifacts</a></h3>
 <p>The manifest associates each canonical file path and artifact kind with a SHA-256 content hash. Each syntax record contains the hash, declarations, import syntax, raw decorators and syntactic call sites. Call sites contain raw source expressions, so treat a shared cache as source-bearing data.</p>
 <p>The <a href="#caching-strategy">persistent cache</a> is opt-in. Only Strato-owned syntax artifacts and the manifest go to disk.</p>
