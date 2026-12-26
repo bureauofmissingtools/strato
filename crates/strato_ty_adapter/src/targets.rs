@@ -61,6 +61,12 @@ impl FileInfo {
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct DefinitionKey(String);
 
+impl From<DefinitionKey> for String {
+    fn from(key: DefinitionKey) -> Self {
+        key.0
+    }
+}
+
 impl DefinitionKey {
     /// Creates a definition key from a normalized identifier.
     #[must_use]
@@ -296,6 +302,8 @@ impl UnresolvedSite {
 /// Semantic facts for one file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterFileSemantics {
+    /// Run-local cache initialization and invalidation evidence.
+    pub caches: crate::facade::CacheFacts,
     /// Coroutines handed to a separately selected event loop, by definition.
     pub submitted: BTreeSet<DefinitionKey>,
     pub(crate) dispatch: crate::facade::objects::Dispatch,

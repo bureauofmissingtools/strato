@@ -39,6 +39,7 @@ pub fn build_call_graph(
     }
     builder.graph.finish_edges();
     crate::context::index_loop_entries(&mut builder.graph, syntax_by_path, semantic_facts);
+    builder.graph.index_caches(semantic_facts);
     builder.graph.index_imports(semantic_facts);
     builder.graph
 }

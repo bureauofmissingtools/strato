@@ -68,6 +68,52 @@ FOREIGN_REVIEW = Review(
 )
 
 
+# Only these callers can reach the three probes before the executor finishes.
+# Each public suffix of the YAML package route is an independent API entry.
+DOCKER = "homeassistant.util.package.is_docker_env"
+IMAGE = "homeassistant.util.system_info.is_official_image"
+PROBES = {
+    ("homeassistant/util/package.py", 35): (DOCKER, "pathlib.Path.exists"),
+    ("homeassistant/util/package.py", 36): (DOCKER, "pathlib.Path.exists"),
+    ("homeassistant/util/system_info.py", 12): (DOCKER, IMAGE, "os.path.isfile"),
+}
+
+
+def home_assistant_probes():
+    requirements = "homeassistant/requirements.py"
+    config = "homeassistant/config.py"
+    yaml_route = (
+        ("homeassistant/runner.py", "setup_and_run_hass"),
+        ("homeassistant/bootstrap.py", "async_setup_hass"),
+        (config, "async_hass_config_yaml"),
+        (config, "merge_packages_config"),
+        (requirements, "async_get_integration_with_requirements"),
+        (requirements, "RequirementsManager.async_get_integration_with_requirements"),
+        (requirements, "RequirementsManager._async_process_integration"),
+        (requirements, "RequirementsManager.async_process_requirements"),
+        (requirements, "RequirementsManager._async_process_requirements"),
+        (requirements, "homeassistant.requirements.pip_kwargs"),
+    )
+    info = "homeassistant/helpers/system_info.py"
+    for terminal, tail in PROBES.items():
+        for i, (module, entry) in enumerate(yaml_route):
+            if entry.startswith("RequirementsManager._") or entry.endswith(
+                ".pip_kwargs"
+            ):
+                continue
+            names = tuple(name for _, name in yaml_route[i:])
+            yield module, names + tail, requirements, 300, terminal
+        # System info is scheduled alongside the warm-up in the same gather.
+        yield info, ("async_get_system_info", *tail), info, 77, terminal
+    yield (
+        info,
+        ("async_get_system_info", IMAGE, "os.path.isfile"),
+        info,
+        81,
+        ("homeassistant/util/system_info.py", 12),
+    )
+
+
 TELEGRAM = "telegram/_files/file.py"
 JUPYTER = "jupyter_server/services/contents/largefilemanager.py"
 UPLOAD = ("AsyncLargeFileManager.save", "AsyncLargeFileManager._save_large_file")

@@ -127,14 +127,6 @@ fn graph_with_callable_kinds() -> CallGraph {
         ],
     );
     let semantic_facts = SemanticFacts {
-        unresolved_calls: 0,
-        unselected_definitions: BTreeMap::new(),
-        unresolved_sites: BTreeMap::new(),
-        startup_imports: BTreeMap::new(),
-        unresolved_imports: BTreeMap::new(),
-        submitted: std::collections::BTreeSet::new(),
-        stub_annotations: BTreeMap::new(),
-        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
@@ -204,7 +196,7 @@ fn graph_with_callable_kinds() -> CallGraph {
                 ),
             ],
         )]),
-        warnings: Vec::new(),
+        ..SemanticFacts::default()
     };
 
     build_call_graph(
@@ -258,14 +250,6 @@ fn graph_builder_materializes_only_known_external_phantoms_and_skips_unknowns() 
     let path = Utf8PathBuf::from("/workspace/app.py");
     let syntax_by_path = syntax(&path, vec![function("handler", "handler", true, &[], 1)]);
     let semantic_facts = SemanticFacts {
-        unresolved_calls: 0,
-        unselected_definitions: BTreeMap::new(),
-        unresolved_sites: BTreeMap::new(),
-        startup_imports: BTreeMap::new(),
-        unresolved_imports: BTreeMap::new(),
-        submitted: std::collections::BTreeSet::new(),
-        stub_annotations: BTreeMap::new(),
-        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path,
             vec![
@@ -303,7 +287,7 @@ fn graph_builder_materializes_only_known_external_phantoms_and_skips_unknowns() 
                 ),
             ],
         )]),
-        warnings: Vec::new(),
+        ..SemanticFacts::default()
     };
 
     let graph = build_call_graph(
@@ -340,14 +324,6 @@ fn graph_builder_skips_unknown_dynamic_call_property_and_dunder_without_artifact
     let path = Utf8PathBuf::from("/workspace/app.py");
     let syntax_by_path = syntax(&path, vec![function("handler", "handler", true, &[], 1)]);
     let semantic_facts = SemanticFacts {
-        unresolved_calls: 0,
-        unselected_definitions: BTreeMap::new(),
-        unresolved_sites: BTreeMap::new(),
-        startup_imports: BTreeMap::new(),
-        unresolved_imports: BTreeMap::new(),
-        submitted: std::collections::BTreeSet::new(),
-        stub_annotations: BTreeMap::new(),
-        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path,
             vec![
@@ -377,7 +353,7 @@ fn graph_builder_skips_unknown_dynamic_call_property_and_dunder_without_artifact
                 ),
             ],
         )]),
-        warnings: Vec::new(),
+        ..SemanticFacts::default()
     };
 
     let graph = build_call_graph(
@@ -406,14 +382,6 @@ fn graph_builder_marks_decorator_and_executor_wrapper_edges() {
         ],
     );
     let mut semantic_facts = SemanticFacts {
-        unresolved_calls: 0,
-        unselected_definitions: BTreeMap::new(),
-        unresolved_sites: BTreeMap::new(),
-        startup_imports: BTreeMap::new(),
-        unresolved_imports: BTreeMap::new(),
-        submitted: std::collections::BTreeSet::new(),
-        stub_annotations: BTreeMap::new(),
-        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
@@ -443,7 +411,7 @@ fn graph_builder_marks_decorator_and_executor_wrapper_edges() {
                 ),
             ],
         )]),
-        warnings: Vec::new(),
+        ..SemanticFacts::default()
     };
     let calls = semantic_facts.calls_by_path.get_mut(&path).unwrap();
     calls[1].is_to_thread = true;
@@ -481,14 +449,6 @@ fn graph_builder_distinguishes_decorator_calls_from_attribute_reads() {
         ],
     );
     let semantic_facts = SemanticFacts {
-        unresolved_calls: 0,
-        unselected_definitions: BTreeMap::new(),
-        unresolved_sites: BTreeMap::new(),
-        startup_imports: BTreeMap::new(),
-        unresolved_imports: BTreeMap::new(),
-        submitted: std::collections::BTreeSet::new(),
-        stub_annotations: BTreeMap::new(),
-        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
@@ -510,7 +470,7 @@ fn graph_builder_distinguishes_decorator_calls_from_attribute_reads() {
                 ),
             ],
         )]),
-        warnings: Vec::new(),
+        ..SemanticFacts::default()
     };
 
     let graph = build_call_graph(
@@ -542,14 +502,6 @@ fn graph_builder_is_deterministic_across_repeated_builds() {
         ],
     );
     let semantic_facts = SemanticFacts {
-        unresolved_calls: 0,
-        unselected_definitions: BTreeMap::new(),
-        unresolved_sites: BTreeMap::new(),
-        startup_imports: BTreeMap::new(),
-        unresolved_imports: BTreeMap::new(),
-        submitted: std::collections::BTreeSet::new(),
-        stub_annotations: BTreeMap::new(),
-        module_names: BTreeMap::new(),
         calls_by_path: BTreeMap::from([(
             path.clone(),
             vec![
@@ -571,7 +523,7 @@ fn graph_builder_is_deterministic_across_repeated_builds() {
                 ),
             ],
         )]),
-        warnings: Vec::new(),
+        ..SemanticFacts::default()
     };
 
     let first = build_call_graph(

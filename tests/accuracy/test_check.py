@@ -60,6 +60,27 @@ class AccuracyTests(unittest.TestCase):
                 (score["missing"], score["unexpected"]), (missing, unexpected)
             )
 
+    def test_cache_probes_require_cold_and_concurrent_callers(self):
+        paths = [
+            {
+                "chain": [{"function": n, "file": module} for n in names],
+                "intervention_location": {"file": site, "line": start},
+                "terminal_location": {"file": file, "line": end},
+            }
+            for module, names, site, start, (file, end) in check.home_assistant_probes()
+        ]
+        self.assertEqual(len(paths), 25)
+        cold = paths[0]
+        concurrent = paths[-1]
+        for path in (cold, concurrent):
+            self.assertEqual(
+                check.probe_score([p for p in paths if p != path])["missing"], 1
+            )
+        self.assertEqual(check.probe_score([*paths, cold])["unexpected"], 1)
+        cold["chain"][0]["function"] = "ConfigEntries.async_reload"
+        score = check.probe_score(paths)
+        self.assertEqual((score["missing"], score["unexpected"]), (1, 1))
+
     def test_exact_path_and_multiplicity(self):
         review = Review("app.py", {("run",): (direct(3, "time.sleep"),), ("safe",): ()})
         finding = {

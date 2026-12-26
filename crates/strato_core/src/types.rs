@@ -413,8 +413,10 @@ pub use strato_cache::{
 };
 
 /// In-memory semantic facts for one analysis run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SemanticFacts {
+    /// Run-local cache initialization and invalidation evidence by source.
+    pub caches: BTreeMap<Utf8PathBuf, strato_ty_adapter::facade::CacheFacts>,
     /// First-party coroutine definitions submitted to an explicitly selected loop.
     pub submitted: BTreeSet<String>,
     /// Python sources resolved but absent from the graph, grouped by importer.

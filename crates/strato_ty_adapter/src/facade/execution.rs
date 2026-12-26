@@ -391,6 +391,11 @@ impl<'db> SemanticCollector<'_, 'db> {
     }
 
     pub(super) fn call(&mut self, call: &ast::ExprCall, usage: Use) {
+        if let Expr::Attribute(attr) = &*call.func
+            && attr.attr.as_str() == "cache_clear"
+        {
+            self.cache_clear(&attr.value);
+        }
         let mut target = self.target(&call.func);
         for hook in self.constructor_hooks(&call.func) {
             if target.is_unknown() {
@@ -614,7 +619,9 @@ impl<'db> SemanticCollector<'_, 'db> {
                 let previous = std::mem::replace(&mut self.imports.frame, frame);
                 let objects = std::mem::take(&mut self.objects);
                 self.objects.type_mutation = super::branches::changes_class(function, self.source);
+                let first = self.calls.len();
                 self.visit_body(&function.body);
+                self.cache_evidence(function, first);
                 self.objects = objects;
                 self.imports.frame = previous;
             }

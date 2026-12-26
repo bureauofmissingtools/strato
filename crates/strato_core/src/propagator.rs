@@ -397,10 +397,33 @@ struct Trace<'g> {
     facts: Facts<'g>,
     widened: bool,
     on_home_loop: bool,
+    warm: u64,
     // A shorter path entirely outside the selection must not hide a
     // longer path through a selected file that reaches the same target.
     in_selection: bool,
     parent: Option<(usize, &'g CallEdge)>,
+}
+
+impl Trace<'_> {
+    fn rules_out(&self, edge: &CallEdge) -> bool {
+        (self.on_home_loop
+            && edge.conditions.iter().any(|(key, expected)| {
+                !expected && key == strato_ty_adapter::predicates::HOME_ASSISTANT_LOOP
+            }))
+            || contradicts(&self.facts, &edge.conditions)
+    }
+
+    fn entry(graph: &CallGraph, node: NodeId, in_selection: bool) -> Self {
+        Self {
+            node,
+            facts: Facts::default(),
+            widened: false,
+            on_home_loop: graph.home_assistant_entries.contains(&node),
+            warm: graph.caches.entry(node),
+            in_selection,
+            parent: None,
+        }
+    }
 }
 
 /// Reuse the baseline SCC entry groups and transmitting edges across proposed
@@ -505,14 +528,10 @@ fn trace_routes<'a>(
             if excluded.contains(&node) {
                 continue;
             }
-            pending.entry((None, 0)).or_default().push(Trace {
-                node,
-                facts: Facts::default(),
-                widened: false,
-                on_home_loop: graph.home_assistant_entries.contains(&node),
-                in_selection: matches(node),
-                parent: None,
-            });
+            pending
+                .entry((None, 0))
+                .or_default()
+                .push(Trace::entry(graph, node, matches(node)));
         }
         // Process all async prefixes first (None sorts before Some). Then
         // finish one intervention at a time, freeing its search state before
@@ -535,12 +554,14 @@ fn trace_routes<'a>(
                 let count = contexts.entry(node).or_default();
                 if *count >= 128 {
                     trace.facts = Facts::default();
+                    trace.warm = 0;
                     trace.widened = true;
                 }
                 if !visited.insert((
                     node,
                     trace.in_selection,
                     trace.on_home_loop,
+                    trace.warm,
                     trace.facts.clone(),
                 )) {
                     continue;
@@ -556,15 +577,13 @@ fn trace_routes<'a>(
                         || initialized.skips(edge)
                         || excluded.contains(&edge.to)
                         || edge.via.is_some_and(|via| excluded.contains(&via))
-                        || (queue[cursor].on_home_loop
-                            && edge.conditions.iter().any(|(key, expected)| {
-                                !expected
-                                    && key == strato_ty_adapter::predicates::HOME_ASSISTANT_LOOP
-                            }))
-                        || contradicts(&queue[cursor].facts, &edge.conditions)
+                        || queue[cursor].rules_out(edge)
                     {
                         continue;
                     }
+                    let Some(warm) = graph.caches.enter(queue[cursor].warm, edge) else {
+                        continue;
+                    };
                     let boundary = boundary.or_else(|| callback_boundary(graph, edge));
                     let in_selection = queue[cursor].in_selection
                         || matches(edge.to)
@@ -587,6 +606,7 @@ fn trace_routes<'a>(
                             .push(Trace {
                                 node: edge.to,
                                 on_home_loop: queue[cursor].on_home_loop,
+                                warm,
                                 facts: callee_facts(edge, &queue[cursor].facts),
                                 widened: queue[cursor].widened,
                                 in_selection,

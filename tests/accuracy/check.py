@@ -20,9 +20,11 @@ from reviews import (
     FOREIGN_SOURCE,
     INLINE,
     ORIGINAL,
+    PROBES,
     ROUTES,
     Finding,
     Review,
+    home_assistant_probes,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -200,6 +202,24 @@ def route_score(route: tuple[str, str, str], diagnostics: list[dict]) -> dict:
     return {"route": route, "missing": int(not witnessed), "unexpected": direct}
 
 
+def probe_score(diagnostics: list[dict]) -> dict:
+    expected = Counter(home_assistant_probes())
+    actual = Counter()
+    for diagnostic in diagnostics:
+        end = diagnostic["terminal_location"]
+        terminal = end["file"], end["line"]
+        if terminal in PROBES:
+            chain = diagnostic["chain"]
+            names = tuple(link["function"] for link in chain)
+            site = diagnostic["intervention_location"]
+            actual[chain[0]["file"], names, site["file"], site["line"], terminal] += 1
+    return {
+        "scope": "Home Assistant environment probes",
+        "missing": (expected - actual).total(),
+        "unexpected": (actual - expected).total(),
+    }
+
+
 def scan(
     binary: Path,
     root: Path,
@@ -243,10 +263,14 @@ def scan(
         by_module.setdefault(module, []).append(diagnostic)
     scores = []
     route = ROUTES.get(label.partition("/")[0])
-    if route:
-        score = route_score(route, report["diagnostics"])
+    if route or label.startswith("homeassistant/"):
+        score = (
+            route_score(route, report["diagnostics"])
+            if route
+            else probe_score(report["diagnostics"])
+        )
         if audit is None and (score["missing"] or score["unexpected"]):
-            raise ValueError(f"missing route or unexpected direct calls: {score}")
+            raise ValueError(f"unexpected reachability: {score}")
         scores.append(score)
     if audit is None:
         for review in reviews:

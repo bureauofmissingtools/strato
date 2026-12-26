@@ -1,5 +1,6 @@
 //! Deterministic callable-level call graph data model.
 
+mod caches;
 mod imports;
 
 use std::collections::{BTreeMap, HashMap};
@@ -119,6 +120,7 @@ pub struct CallEdge {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallGraph {
     imports: imports::Imports,
+    pub(crate) caches: caches::Caches,
     nodes: Vec<CallGraphNode>,
     // Lookup only. The nodes vector defines output order.
     node_by_identity: HashMap<String, NodeId>,

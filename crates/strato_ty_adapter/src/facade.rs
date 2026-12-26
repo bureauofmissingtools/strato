@@ -1,6 +1,8 @@
 //! Stable semantic query facade exposed to `strato_core`.
 
 mod branches;
+mod caches;
+pub use caches::CacheFacts;
 mod constructors;
 mod consumers;
 mod enrollment;
@@ -252,6 +254,7 @@ impl StratoTyFacade {
                 is_stub: file_info.is_stub(),
                 scope: None,
                 execution_scope: Some("<module>@0".into()),
+                caches: CacheFacts::default(),
                 submitted: BTreeSet::new(),
                 thread_apis: source.contains("get_ident") || source.contains("get_running_loop"),
                 objects: objects::Locals::default(),
@@ -284,6 +287,7 @@ impl StratoTyFacade {
                 file,
                 module_name: module_name(db, program),
                 path: file_info.path().to_path_buf(),
+                caches: collector.caches,
                 submitted: collector.submitted,
                 calls: collector.calls,
                 dispatch: collector.dispatch,
@@ -715,6 +719,7 @@ struct SemanticCollector<'s, 'db> {
     is_stub: bool,
     scope: Option<String>,
     execution_scope: Option<String>,
+    caches: CacheFacts,
     submitted: BTreeSet<DefinitionKey>,
     thread_apis: bool,
     objects: objects::Locals,
@@ -1069,6 +1074,9 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                 return;
             }
             Expr::Attribute(attr) => {
+                if attr.attr.as_str() == "cache_clear" {
+                    self.cache_clear(&attr.value);
+                }
                 let start_index = self.calls.len();
                 if let Some(target) = self.facade.property_accessor(self.model, attr) {
                     if !target.is_unknown() {

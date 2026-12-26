@@ -36,6 +36,7 @@ pub(crate) fn normalize(
     parsed: &ParsedProject,
     files: strato_ty_adapter::facade::ProjectSemantics,
 ) -> SemanticFacts {
+    let mut caches = BTreeMap::new();
     let mut submitted = BTreeSet::new();
     let mut unresolved_calls = 0;
     let mut unselected_definitions = BTreeMap::new();
@@ -65,12 +66,10 @@ pub(crate) fn normalize(
                     .get(&path)
                     .is_some_and(|syntax| syntax.kind == FileKind::Stub);
                 if !is_stub {
-                    submitted.extend(
-                        semantics
-                            .submitted
-                            .iter()
-                            .map(|key| key.as_str().to_owned()),
-                    );
+                    if semantics.caches != strato_ty_adapter::facade::CacheFacts::default() {
+                        caches.insert(path.clone(), semantics.caches);
+                    }
+                    submitted.extend(semantics.submitted.into_iter().map(String::from));
                     if !semantics.startup_imports.is_empty() {
                         startup_imports.insert(
                             path.clone(),
@@ -125,6 +124,7 @@ pub(crate) fn normalize(
     }
 
     SemanticFacts {
+        caches,
         submitted,
         unselected_definitions,
         unresolved_sites,

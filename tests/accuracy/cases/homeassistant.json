@@ -1,5 +1,30 @@
 [
   {
+    "module": "homeassistant/components/androidtv_remote/config_flow.py",
+    "entry": "AndroidTVRemoteConfigFlow.async_step_pair",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/components/air_quality/__init__.py",
+    "entry": "async_setup_entry",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/components/analytics/analytics.py",
+    "entry": "Analytics.send_analytics",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/core_config.py",
+    "entry": "async_process_ha_core_config",
+    "paths": []
+  },
+  {
+    "module": "homeassistant/bootstrap.py",
+    "entry": "async_from_config_dict",
+    "paths": []
+  },
+  {
     "module": "homeassistant/components/acmeda/entity.py",
     "entry": "AcmedaEntity.async_remove_and_unregister",
     "paths": []
