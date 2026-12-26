@@ -1,6 +1,6 @@
 # Strato
 
-Strato is a [fast static analyzer](./validation.md#performance-regression-checks) for blocking calls in async Python. It traces calls through chains of synchronous helpers across files without running your app. You can see where one slow request could stall other tasks on the same `asyncio` event loop.
+[Strato](https://missingtools.dev/strato/) is a [fast static analyzer](./validation.md#performance-regression-checks) for blocking calls in async Python. It traces calls through chains of synchronous helpers across files without running your app. You can see where one slow request could stall other tasks on the same `asyncio` event loop.
 
 ```python
 {{#include ../../../tests/fixtures/a02_transitive_blocking/main.py}}
@@ -12,7 +12,7 @@ Strato is a [fast static analyzer](./validation.md#performance-regression-checks
 
 **Ask your coding agent**
 
-<pre><code class="language-text nohighlight">Run a read-only audit of blocking calls in this project. Report the most actionable performance fixes first. Follow <a href="https://missingtools.dev/strato/audit.md">https://missingtools.dev/strato/<wbr>audit.md</a></code></pre>
+<pre><code class="language-text nohighlight">Run a read-only audit of blocking calls in this project. Report the most actionable performance fixes first. Follow <a href="https://missingtools.dev/strato/docs/audit.md">https://missingtools.dev/strato/docs/<wbr>audit.md</a></code></pre>
 
 **Or run it yourself.** [Install uv](https://docs.astral.sh/uv/getting-started/installation/) and run this from your Python project root.
 

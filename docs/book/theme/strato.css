@@ -24,6 +24,17 @@ body {
     font-weight: 600;
 }
 .content main :is(h1, h2, h3) { line-height: 1.25; }
+.menu-title a {
+    display: inline-block;
+    color: var(--links);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.16em;
+}
+.menu-title a:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
 #mdbook-searchresults { overflow-wrap: anywhere; }
 .content main h1 {
     margin-block: 1em 0.6em;

@@ -103,6 +103,11 @@ jobs:
           for attempt in 1 2 3; do
             git fetch -q --depth=1 --filter=blob:none origin refs/heads/main
             parent=$(git rev-parse FETCH_HEAD)
+            # Leave the old mount live until the domain pairs both revisions.
+            if ! git cat-file -e "$parent:infra/revisions/strato-marketing" 2>/dev/null; then
+              echo "::notice::Tested docs-static revision $REVISION awaits the first paired Strato rollout."
+              exit 0
+            fi
             # A rerun must never move the pin backwards.
             test "$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/docs-static | cut -f1)" = "$REVISION"
             git read-tree "$parent"

@@ -12,7 +12,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 authors = ["Krishna Penukonda <krishna@penukonda.me>"]
-documentation = "https://missingtools.dev/strato/"
+documentation = "https://missingtools.dev/strato/docs/"
 license = "MIT"
 repository = "https://github.com/bureauofmissingtools/strato"
 

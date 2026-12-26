@@ -65,7 +65,7 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 - `docs/book/book.toml` has `create-missing = false`; adding a chapter requires both the `.md` file and a `SUMMARY.md` entry.
 - Local `mdbook build docs/book` requires both `mdbook` and `mdbook-mermaid`. Verified failure mode when missing: `mdbook-mermaid` preprocessor not found.
 - Serve docs locally with `mdbook serve docs/book` with the same `mdbook-mermaid` requirement.
-- Install the pinned book tools with `scripts/install-docs.sh`. Build the manual for `https://missingtools.dev/strato/` and test it under that prefix.
+- Install the pinned book tools with `scripts/install-docs.sh`. Build the manual for `https://missingtools.dev/strato/docs/` and test it under that prefix.
 
 ## Infrastructure
 
@@ -73,3 +73,4 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 - The domain repository `bureauofmissingtools/missingtools.dev` owns the production infrastructure, state and routing. Keep Cloudflare, state and Infisical credentials out of this public repository.
 - Release the site only from `main` through the production workflow. Require the plan guard, a clean follow-up plan and passing live checks.
 - `Publish manual` publishes only tested files on `docs-static`. Never edit that branch by hand. The isolated `docs-publisher` job pins the published revision in the domain repository, triggering its production workflow. Never expose its write key to builds, PRs or application code. Revert the source change on main to roll back.
+- The domain repository pairs the first nested manual with the marketing site. Until `infra/revisions/strato-marketing` exists on its main branch, the publisher leaves the domain pin untouched. Use the tested `docs-static` revision in that first paired rollout. Later manual builds update `infra/revisions/strato` automatically.

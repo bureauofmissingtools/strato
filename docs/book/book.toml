@@ -10,7 +10,7 @@ build-dir = "book"
 create-missing = false
 
 [output.html]
-site-url = "/strato/"
+site-url = "/strato/docs/"
 default-theme = "light"
 preferred-dark-theme = "navy"
 smart-punctuation = true
