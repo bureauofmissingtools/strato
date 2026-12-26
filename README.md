@@ -16,7 +16,7 @@ Strato reports `STRATO002` at line 7 and traces `handler -> helper -> time.sleep
 
 In our [500-file Linux benchmark](https://github.com/bureauofmissingtools/strato/blob/main/benchmark/performance-2026-12-25.md), median check time was **925 ms fresh**, **206 ms unchanged** and **271 ms after a one-file edit**.
 
-**Early alpha, asyncio first.** A clean run can miss dynamic dispatch, even in strict mode. [Inspect a coverage gap](https://missingtools.dev/strato/docs/known-limitations-scope-boundaries.html) or [report a problem](https://github.com/bureauofmissingtools/strato/issues/new?template=analysis.yml).
+**Early alpha, asyncio first.** A clean run can miss dynamic dispatch, even in strict mode. [Inspect a coverage gap](https://missingtools.dev/strato/docs/supporting-systems.html#inspect-coverage) or [report a problem](https://github.com/bureauofmissingtools/strato/issues/new?template=analysis.yml).
 
 ## Quickstart with uvx
 
@@ -74,10 +74,9 @@ jobs:
 
 - [Fix a finding and verify the result](https://missingtools.dev/strato/docs/problem-statement-motivation.html)
 - [Choose files, roots and Python version](https://missingtools.dev/strato/docs/appendix-d-configuration-schema.html)
-- [Read diagnostics](https://missingtools.dev/strato/docs/error-reporting-diagnostics.html) and [check coverage](https://missingtools.dev/strato/docs/known-limitations-scope-boundaries.html)
+- [Read diagnostics](https://missingtools.dev/strato/docs/error-reporting-diagnostics.html) and [check coverage](https://missingtools.dev/strato/docs/supporting-systems.html#inspect-coverage)
 - [Use annotations](https://missingtools.dev/strato/docs/blocking-function-database-annotations.html) and [model executor wrappers](https://missingtools.dev/strato/docs/escape-hatches-executor-wrappers.html)
 - [Review waivers and baselines](https://missingtools.dev/strato/docs/suppressions.html) and [run in CI](https://missingtools.dev/strato/docs/ci.html)
 - [CLI flags and exits](https://missingtools.dev/strato/docs/supporting-systems.html) · [JSON and SARIF](https://missingtools.dev/strato/docs/appendix-c-output-format-specifications.html)
-- [Build, test and contribute](https://missingtools.dev/strato/docs/appendix-e-repository-structure-implementation-plan.html) · [Performance and validation](https://missingtools.dev/strato/docs/validation.html)
 - [Check accuracy against independently reviewed paths in pinned Python projects](tests/accuracy/README.md)
 - [Check for performance regressions across applications, libraries and synthetic projects](benchmark/README.md)

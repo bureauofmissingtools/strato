@@ -90,7 +90,7 @@ Even removing all 805 ms in that calculation would leave about 646 ms. The **und
 
 ### Acceptance checks
 
-Keep the fresh median below 5 s throughout. For each isolated change and the combination, compare seven or more samples per phase on the same host, then repeat in reverse build order. Compare both cache-disabled controls. Require matching full report hashes for the same sources and environment, identical dependency selection and coverage, 499 expanded interventions, and one 800-path group. Review raw spread, CPU and peak RSS on small and mixed projects. Run the [regression suite](../docs/book/src/appendix-e-repository-structure-implementation-plan.md) and all 30 benchmark cases before accepting a change. Set CI allowances separately after measuring runner variance.
+Keep the fresh median below 5 s throughout. For each isolated change and the combination, compare seven or more samples per phase on the same host, then repeat in reverse build order. Compare both cache-disabled controls. Require matching full report hashes for the same sources and environment, identical dependency selection and coverage, 499 expanded interventions, and one 800-path group. Review raw spread, CPU and peak RSS on small and mixed projects. Run the regression suite and all 30 benchmark cases before accepting a change. Set CI allowances separately after measuring runner variance.
 
 ## How to repeat the comparison
 

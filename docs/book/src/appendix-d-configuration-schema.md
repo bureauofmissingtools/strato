@@ -66,7 +66,7 @@ Fail on analysis warnings such as syntax errors, missing imports or skipped expl
 
 **`fail_on_unresolved`** (`bool`, default `false`)
 
-Fail when calls have no proven target, including [implicit operations on unknown receivers](./known-limitations-scope-boundaries.md). These count toward `unresolved_calls` and also fail `--strict`.
+Fail when calls have no proven target, including implicit operations on unknown receivers. These count toward `unresolved_calls` and also fail `--strict`.
 
 **`baseline`** (`str`, default unset)
 
@@ -74,7 +74,7 @@ Path to an existing Strato baseline containing accepted interventions.
 
 **`cache_enabled`** (optional `bool`)
 
-Omit this setting for automatic [in-memory sessions](./analysis-pipeline.md#in-memory-sessions) on eligible Linux checks and no persistent files. Set it to `true` to also store syntax artifacts that can contain source code. Set it to `false` to disable both. Use `--no-cache` to skip all reuse for one run.
+Omit this setting for automatic in-memory sessions on eligible Linux checks and no persistent files. Set it to `true` to also store syntax artifacts that can contain source code. Set it to `false` to disable both. Use `--no-cache` to skip all reuse for one run.
 
 **`cache_dir`** (`str`, default `".strato_cache"`)
 
@@ -110,7 +110,7 @@ Mark all resolved call targets under these module prefixes as blocking using mod
 
 Each table in `add` requires a fully qualified `name`, a remediation suggestion in `help` and a `category` selected from `sleep`, `network-io`, `file-io`, `subprocess`, `database-io`, `user-input` or `other`. Custom entries can explicitly target local functions. Built-in rules apply to external library symbols.
 
-Use the [public name](./appendix-a-blocking-function-database.md) to remove a built-in. A prefix such as `legacy` covers `legacy.db` but leaves `legacy_extra` alone. See [the add and remove controls](./appendix-b-acceptance-test-cases.md#rule-controls).
+Use the [public name](./appendix-a-blocking-function-database.md) to remove a built-in. A prefix such as `legacy` covers `legacy.db` but leaves `legacy_extra` alone.
 
 ## Executor wrappers
 

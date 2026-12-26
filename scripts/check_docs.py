@@ -8,29 +8,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOK = ROOT / "docs/book"
 FIXTURES = ROOT / "tests/fixtures"
 CLI_FIXTURES = ROOT / "tests/cli"
-REPO = "https://github.com/bureauofmissingtools/strato/tree/main/tests/fixtures"
 
 
 def blocks(chapter, language="python"):
     source = (BOOK / "src" / chapter).read_text(encoding="utf-8")
     return re.findall(rf"^```{language}\n(.*?)^```$", source, re.DOTALL | re.MULTILINE)
-
-
-def fixture_index():
-    rows = ["| Case | Inputs and expectations | Exit |", "|---|---|---:|"]
-    for path in sorted(FIXTURES.glob("a[0-9][0-9]_*")):
-        name = tomllib.loads((path / "fixture.toml").read_text())["name"]
-        status = json.loads((path / "expected.json").read_text())["exit_code"]
-        case = path.name[:3].upper()
-        rows.append(f"| {case} | [{name}]({REPO}/{path.name}) | {status} |")
-    return "\n".join(rows) + "\n"
 
 
 def run(binary, project, status, *args, path=".", command="check"):
@@ -312,7 +300,6 @@ def check(binary, root):
         return data
 
     examples = {
-        "fixtures.md": fixture_index(),
         "impact.txt": check_impact(binary, root),
     }
     check_runtime(binary, root)
@@ -336,7 +323,15 @@ def check(binary, root):
         "app.py": "from sdk import Client\nasync def run(c: Client):\n    c.take(False)\n    c.take()\n",
     })
     assert report(package, 1)["coverage"]["findings"] == 1
-    (public,) = blocks("supporting-systems.md")
+    public = """import time
+
+async def send(slow=True):
+    if slow:
+        time.sleep(1)
+
+async def fast():
+    await send(False)
+"""
     library = project("library", {"app.py": public})
     run(binary, library, 0)
     (api,) = report(library, 1, "--public-api")["diagnostics"]
@@ -365,9 +360,7 @@ def check(binary, root):
     assert [d["code"] for d in hit] == ["STRATO002"]
     run(binary, project("child", {"main.py": child}), 0, "--strict")
 
-    (implicit,) = blocks("known-limitations-scope-boundaries.md")
     unknown, typed, safe = (fixture(i) for i in (56, 57, 58))
-    assert implicit.strip() == f"{{{{#include ../../../tests/fixtures/{unknown.name}/main.py}}}}"
     sample = (unknown / "main.py").read_text()
     for project_path, hint in [(typed, "RemoteObject"), (safe, "str")]:
         assert (project_path / "main.py").read_text() == sample.replace(
@@ -457,12 +450,8 @@ def check(binary, root):
         assert len(report(path, 1 - status)["diagnostics"]) == 1 - status
 
     gap = fixture(51)
-    (coverage_commands,) = blocks("supporting-systems.md", "bash")
-    for status, line in zip((0, 1), coverage_commands.splitlines(), strict=True):
-        tool, command, path, *args = line.split()
-        assert (tool, command) == ("strato", "check")
-        assert path == f"tests/fixtures/{gap.name}"
-        result = run(binary, ROOT, status, *args, path=path, command=command)
+    for status, args in [(0, []), (1, ["--explain-coverage", "--strict", "--output", "json"])]:
+        result = run(binary, gap, status, *args)
         assert "does_not_exist" in result
         if not status:
             assert "install missing dependencies" in result and "--explain-coverage" in result

@@ -42,12 +42,6 @@ def check_pages(page, origin):
             assert int(tag[1]) <= level + 1, (name, tag)
             level = int(tag[1])
         assert "{{#include" not in page.locator("main").inner_text(), name
-        if name == "architecture-overview.html":
-            page.wait_for_selector(".mermaid svg.flowchart")
-        if name == "appendix-b-acceptance-test-cases.html":
-            assert page.locator("main tbody tr").count() == len(
-                list((BOOK.parents[1] / "tests/fixtures").glob("a[0-9][0-9]_*"))
-            )
         targets[name] = set(
             page.locator("main [id]").evaluate_all("es => es.map(e => e.id)")
         )
@@ -63,11 +57,6 @@ def check_pages(page, origin):
         assert not target.fragment or unquote(target.fragment) in ids, (name, url)
     page.goto(origin + "404.html")
     assert page.locator("base").get_attribute("href") == MOUNT
-    page.goto(origin + "open-questions-reviewers.html")
-    page.wait_for_url(
-        origin + "appendix-e-repository-structure-implementation-plan.html#report-a-problem"
-    )
-    assert page.locator("#report-a-problem").is_visible()
     print(f"Verified {len(targets)} pages and {len(links)} internal links")
 
 

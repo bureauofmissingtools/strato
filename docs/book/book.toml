@@ -17,10 +17,7 @@ smart-punctuation = true
 git-repository-url = "https://github.com/bureauofmissingtools/strato"
 no-section-label = true
 additional-css = ["theme/strato.css"]
-additional-js = ["theme/shortcuts.js", "theme/mermaid.min.js", "theme/mermaid-init.js"]
-
-[preprocessor.mermaid]
-command = "mdbook-mermaid"
+additional-js = ["theme/shortcuts.js"]
 
 [output.html.search]
 enable = true
@@ -39,6 +36,3 @@ page-break = true
 [output.html.fold]
 enable = true
 level = 0
-
-[output.html.redirect]
-"open-questions-reviewers.html" = "appendix-e-repository-structure-implementation-plan.html#report-a-problem"

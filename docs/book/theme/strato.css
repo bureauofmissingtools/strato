@@ -71,10 +71,6 @@ body {
     padding: 0.45em 0.7em;
     overflow-wrap: anywhere;
 }
-.content main .mermaid {
-    background: white;
-    text-align: center;
-}
 @media (max-width: 600px) {
     .content main h1 { font-size: 1.7em; }
     .content main h2 { font-size: 1.35em; }

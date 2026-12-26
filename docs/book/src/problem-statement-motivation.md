@@ -66,4 +66,4 @@ async def python_version():
 
 Use `await process.wait()` for a child with no pipes to drain. Calling `create_subprocess_exec` again would launch another process.
 
-Next, [test what a clean run can miss](./known-limitations-scope-boundaries.md).
+Next, [inspect coverage](./supporting-systems.md#inspect-coverage).

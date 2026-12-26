@@ -68,4 +68,4 @@ Check the coverage line and use `strato check . --impact --strict` to fail on wa
 
 An async function can also call a blocker directly, leaving a finding even when no helper appears in the ranking. Inspect such calls with `strato check . --all-paths`. Review module initialization separately. A first import may perform I/O once during startup, while another helper runs on every request. Counts measure reachability. Profile the application to measure frequency and latency.
 
-See [impact options and exits](./supporting-systems.md#impact-options) and the [JSON fields](./appendix-c-output-format-specifications.md#impact-json).
+See [exit codes](./supporting-systems.md#exit-codes) and the [JSON fields](./appendix-c-output-format-specifications.md#impact-json).

@@ -23,7 +23,7 @@ An unreviewed installed version produces a `library_override` warning. It does n
 
 Scans never contact an update server. After upgrading Strato, rerun the same check in the same environment to see whether support changed.
 
-If coverage is still missing, [request a review](./appendix-e-repository-structure-implementation-plan.md#report-a-problem) with the installed version and a small example. For multiple versions, select the intended environment first.
+If coverage is still missing, [request a review](https://github.com/bureauofmissingtools/strato/issues/new?template=analysis.yml) with the installed version and a small example. For multiple versions, select the intended environment first.
 
 ## Review an upgrade
 
@@ -46,5 +46,3 @@ Before changing the selector, check the new release's `aiohttp/cookiejar.py` and
 ## Conditional behavior
 
 An installed version alone cannot tell Strato which subclass a registry selects at runtime. If you can verify that mapping, configure a [property dispatch rule](./appendix-d-configuration-schema.md#runtime-property-dispatch). Recheck the mapping after an upgrade.
-
-See [updating the catalog](./appendix-e-repository-structure-implementation-plan.md#update-library-rules) to contribute a correction.

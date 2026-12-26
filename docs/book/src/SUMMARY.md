@@ -4,7 +4,6 @@
 
 - [Strato](intro.md)
 - [Find and fix a blocking call](problem-statement-motivation.md)
-- [What a clean run means](known-limitations-scope-boundaries.md)
 - [Installation options](installation.md)
 
 ---
@@ -30,16 +29,3 @@
 - [Blocking functions](appendix-a-blocking-function-database.md)
 - [JSON and SARIF](appendix-c-output-format-specifications.md)
 - [Glossary](glossary.md)
-
----
-
-# Internals
-
-- [Architecture and Rust API](architecture-overview.md)
-- [Design decisions](design-overview.md)
-- [Analysis and caching](analysis-pipeline.md)
-- [Call graph and type resolution](call-graph-type-resolution.md)
-- [Blocking propagation](blocking-propagation.md)
-- [Performance and validation](validation.md)
-- [Acceptance fixtures](appendix-b-acceptance-test-cases.md)
-- [Contributing](appendix-e-repository-structure-implementation-plan.md)

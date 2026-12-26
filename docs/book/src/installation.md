@@ -73,4 +73,4 @@ strato --version
 
 ## Check your project
 
-From your Python project root, run `strato check . -v`. Start with the [first finding](./problem-statement-motivation.md), or [inspect coverage](./known-limitations-scope-boundaries.md) if the report is empty.
+From your Python project root, run `strato check . -v`. Start with the [first finding](./problem-statement-motivation.md), or [inspect coverage](./supporting-systems.md#inspect-coverage) if the report is empty.

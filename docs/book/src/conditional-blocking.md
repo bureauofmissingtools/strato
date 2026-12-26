@@ -24,7 +24,7 @@ async def dynamic(q: Queue, wait: bool):
 
 Expect exit 1 and two STRATO002 paths. The default in `consume` allows a wait. The value in `dynamic` is unknown, so the finding is conditional. The call in `poll` asks for an immediate result. Use `--all-paths` to see the two callers separately when locations coincide.
 
-Strato follows literal arguments through supported positional and keyword calls, defaults, forwarding and simple negation. It uses branch conditions including equality with literals, early returns and [type guards](./call-graph-type-resolution.md#guards-on-helper-arguments). Unknown unpacking or mutation can prevent a decision. Unresolved calls supply no speculative target.
+Strato follows literal arguments through supported positional and keyword calls, defaults, forwarding and simple negation. It uses branch conditions including equality with literals, early returns and type guards. Unknown unpacking or mutation can prevent a decision. Unresolved calls supply no speculative target.
 
 The parameter matters. Passing zero as the item in `q.put(0)` can still wait. A zero timeout in `event.wait(0)`, `lock.acquire(timeout=0)` or `future.result(timeout=0)` rules out that wait. It leaves unrelated work in the same helper visible.
 

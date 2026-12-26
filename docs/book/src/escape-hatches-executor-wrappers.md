@@ -69,4 +69,4 @@ The graph records a protected edge to the designated callback. An ordinary edge 
 
 ## Verify the trust boundary
 
-[A15 and A19](./appendix-b-acceptance-test-cases.md#trusting-an-incorrect-wrapper) deliberately configure an inline call as an executor. That suppresses a real path. Before adding a wrapper, verify how it schedules work, test the eager-argument case and check the coverage inventory. Use [source selection](./appendix-d-configuration-schema.md#source-selection-and-python-version) to control which bodies enter the graph.
+Declaring a wrapper that runs its callback inline can hide a real blocking call. Before adding a wrapper, verify how it schedules work, test the eager-argument case and check the coverage inventory. Use [source selection](./appendix-d-configuration-schema.md#source-selection-and-python-version) to control which bodies enter the graph.

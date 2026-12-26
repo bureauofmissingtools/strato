@@ -8,7 +8,7 @@ Across all 30 default workloads, the sum of unchanged medians fell **81%**, the 
 
 The [0.5.0 audit](cache-audit/README.md) measured 501 syntax hits on an unchanged mixed scan. Yet each invocation created a new ty database, resolved calls for the whole project, then visited installed dependencies in admission order. Syntax hits saved little of that work.
 
-On Linux, a read-only check of at least 32 KiB can keep a worker alive. By default it writes no cache files. Repeating the same command in the same directory and environment reuses tracked queries after checking the project and observed filesystem inputs. The worker exits after 15 seconds idle or 32 checks. Up to three workers can run per user. The [manual](../docs/book/src/analysis-pipeline.md#in-memory-sessions) covers eligibility, invalidation and opt-out.
+On Linux, a read-only check of at least 32 KiB can keep a worker alive. By default it writes no cache files. Repeating the same command in the same directory and environment reuses tracked queries after checking the project and observed filesystem inputs. The worker exits after 15 seconds idle or 32 checks. Up to three workers can run per user. The [manual](../docs/book/src/appendix-d-configuration-schema.md#core-settings) covers cache settings and opt-out.
 
 Each file's raw semantic result depends on its source, type queries, context manager overrides and the ordered prefix of dependencies admitted at collection. Strato also tracks negative membership checks. When an external target becomes internal, it resolves that file again against final membership. Independent callee lookups within a large dependency run in parallel. The graph, dispatch, Tarjan propagation, policy and reports are computed for the current request.
 

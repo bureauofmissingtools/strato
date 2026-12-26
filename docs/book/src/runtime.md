@@ -25,7 +25,7 @@ On Python 3.9 or newer, replace `load()` inside `preview` with `await asyncio.to
 
 ## Interpret a recording
 
-Strato prints loop coverage, timer lag and up to three sites ranked by total elapsed time to stderr after a successful run. The program keeps stdout. Each recording replaces `strato-runtime.json` by default. Choose separate filenames with [`--output FILE`](./supporting-systems.md#record-options) to compare runs.
+Strato prints loop coverage, timer lag and up to three sites ranked by total elapsed time to stderr after a successful run. The program keeps stdout. Each recording replaces `strato-runtime.json` by default. Choose separate filenames with `--output FILE` to compare runs.
 
 Open the JSON file to see all `observations`. Each entry gives a project-relative file and line when known, the operation, call count, total and maximum milliseconds, and number of calls at or above `threshold_ms` (10 by default). Short calls still contribute to the count and total. Times from concurrent workers can add up to more than the elapsed time of the job.
 

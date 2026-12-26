@@ -16,4 +16,4 @@ cargo run --locked -p strato_cli -- check tests/fixtures/a02_transitive_blocking
 
 [HTTPX](httpx.toml) shows public names, implementation aliases, context managers and an additional blocking constructor. For an unconditional entry that no longer applies, put its public qualified name in `release.rules.remove`.
 
-See [selection and warnings](../../../docs/book/src/library-overrides.md) and the [release checklist](../../../docs/book/src/appendix-e-repository-structure-implementation-plan.md#publishing-wheels). The catalog travels with the tested wheels. A PyPI patch needs a new workspace version.
+See [selection and warnings](../../../docs/book/src/library-overrides.md). The catalog travels with the tested wheels. A PyPI patch needs a new workspace version.

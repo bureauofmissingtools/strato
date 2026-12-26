@@ -18,7 +18,7 @@ Fatal setup failures can precede serialization. A write failure can leave partia
 
 ## JSON format
 
-The CLI emits one object with `version` (currently the string `"2.0"`), `diagnostics`, `warnings`, `scan`, `summary`, `coverage` and integer `exit_code`. The [Rust report](./architecture-overview.md#public-api-contract-strato_core) supplies only the first three. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.
+The CLI emits one object with `version` (currently the string `"2.0"`), `diagnostics`, `warnings`, `scan`, `summary`, `coverage` and integer `exit_code`. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.
 
 ### Scan and summary
 
