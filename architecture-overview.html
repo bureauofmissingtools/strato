@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-776f4287.js";
+            window.path_to_searchindex_js = "searchindex-738d451d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -195,8 +195,11 @@
 </pre>
 
 <p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/lib.rs">core entry point</a> releases the facade before building the graph. The graph builder consumes Strato-owned declarations and normalized facts. It applies annotations while registering nodes. Only syntax and discovery metadata can persist on disk. A short-lived <a href="./analysis-pipeline.html#in-memory-sessions">session</a> can retain the underlying database in memory between checks.</p>
+<h2 id="terminal-review"><a class="header" href="#terminal-review">Terminal review</a></h2>
+<p>The CLI builds an in-memory view from the completed check. It sets <code>retain_paths</code> on a grouped analysis to collect unsuppressed callers in <code>AnalysisOutput.individual_paths</code> while the reporter groups them. The text report, projections and policy decisions still use the original groups. <a href="https://ratatui.rs/">Ratatui</a> runs only in the foreground client. On Linux, interactive and plain sessions have distinct socket identities. The worker returns review data and the text summary together, so selecting another caller requires no new analysis. Strato keeps review state in memory.</p>
+<p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/scripts/update_agents.mjs">registry generator</a> uses the pinned <a href="https://github.com/openclaw/acpx">acpx registry</a> to select portable, locally installed launchers. Run <code>node scripts/update_agents.mjs</code> to regenerate the embedded list after updating the package version and checksum. Only an explicit <a href="./error-reporting-diagnostics.html#ask-a-coding-agent">send</a> starts acpx.</p>
 <h2 id="public-api-contract-strato_core"><a class="header" href="#public-api-contract-strato_core">Public API contract (<code>strato_core</code>)</a></h2>
-<p>Call <code>analyze_path_with_options</code> for one path or <code>analyze_paths_with_options</code> to select several paths in one project. Library defaults preserve individual interventions. To match CLI grouping, create a mutable <code>AnalysisOptions</code> value with <code>AnalysisOptions::defaults()</code> and set its <code>group_by_site</code> field to <code>true</code>.</p>
+<p>Call <code>analyze_path_with_options</code> for one path or <code>analyze_paths_with_options</code> to select several paths in one project. Library defaults preserve individual interventions. For Rust code that constructs <code>AnalysisOptions</code> directly, set <code>retain_paths: false</code> or inherit <code>..AnalysisOptions::defaults()</code> to skip collecting extra paths. To match CLI grouping, create a mutable <code>AnalysisOptions</code> value with <code>AnalysisOptions::defaults()</code> and set its <code>group_by_site</code> field to <code>true</code>.</p>
 <p>For sequential checks in the same environment, create an <code>AnalysisSession::default()</code> and pass <code>Some(&amp;mut session)</code> to <code>impact::check_in_session</code>. The library keeps the session in the calling process until you drop it. It never starts a background worker.</p>
 <div class="table-wrapper">
 <table>

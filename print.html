@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-776f4287.js";
+            window.path_to_searchindex_js = "searchindex-738d451d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-53897417.js"></script>
@@ -200,6 +200,7 @@ def helper():
 </div>
 
 <p>Strato shows the file, line, and call chain for each finding. Here, <code>STRATO002</code> on line 7 traces <code>handler → helper → time.sleep</code> and the check exits with code 1. A <a href="#what-a-clean-run-means">clean run</a> covers only the calls Strato could resolve.</p>
+<p>On <code>main</code>, the <a href="#review-in-the-terminal">interactive review</a> opens in supported terminals. Press <strong>q</strong> to exit or use <code>--output text</code> for plain output.</p>
 <h3 id="advanced"><a class="header" href="#advanced">Advanced</a></h3>
 <p><a href="#installation-options">Run the unstable version or build from source</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
@@ -361,6 +362,31 @@ strato --version
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="read-diagnostics"><a class="header" href="#read-diagnostics">Read diagnostics</a></h1>
 <p>Start at the highlighted expression, then follow <code>chain</code> from the async entry to the operation that can block. The first useful fix may be several frames away from the highlighted line.</p>
+<h2 id="review-in-the-terminal"><a class="header" href="#review-in-the-terminal">Review in the terminal</a></h2>
+<p>On <code>main</code>, run <code>strato check .</code> directly in your terminal. Try the <a href="#find-and-fix-a-blocking-call">profile example</a> before and after moving the read off the event loop. The first check shows the path from <code>handler</code> to <code>Path.read_text</code> and exits 1. After the fix, expect zero findings and exit 0. Use <strong>q</strong> to leave the review and keep a text summary in the terminal. Your choices in the review never change the check status.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Key</th><th>Action</th></tr>
+</thead>
+<tbody>
+<tr><td>↑ / ↓</td><td>Select a ranked group. On narrow screens, one group fills the screen.</td></tr>
+<tr><td>← / → or Tab</td><td>Cycle through paths in the selected group. Compare the async boundary with the blocking site.</td></tr>
+<tr><td>Enter</td><td>Review the suggested fix, its projected effect when available and what to measure.</td></tr>
+<tr><td>c</td><td>Check warnings, unresolved calls and policy failures, even on a passing run.</td></tr>
+<tr><td>Page Up / Page Down</td><td>Scroll long explanations. Space also pages down.</td></tr>
+<tr><td>a</td><td>Choose a coding agent.</td></tr>
+<tr><td>Esc</td><td>Go back or cancel a pending request. From findings, exit the review.</td></tr>
+</tbody>
+</table>
+</div>
+<p>For example, the <a href="#compare-helpers">shared renderer</a> has two callers. Select <code>render_page</code> and switch between <code>dashboard</code> and <code>preview</code>. Offloading the renderer would clear only one entry. The counter read still blocks <code>dashboard</code>. A projection counts paths. To tell whether other tasks finish sooner, <a href="#measure-an-asyncio-workload">measure a trusted workload</a>.</p>
+<h3 id="ask-a-coding-agent"><a class="header" href="#ask-a-coding-agent">Ask a coding agent</a></h3>
+<p>Press <strong>a</strong> to list supported agents, with locally detected adapters first. Select an agent and press <strong>Enter</strong>. You can preview a request without installing anything. Strato checks executable names on your search path. It skips relative locations, the current directory, the analyzed project and their subdirectories. Opening the list never installs or contacts an agent.</p>
+<p>To send a request, install <a href="https://github.com/openclaw/acpx">acpx</a> with <code>npm install -g acpx</code> and set up the selected agent with its Agent Client Protocol (ACP) support. For example, OpenCode provides <code>opencode acp</code> directly. Codex needs the separate <code>codex-acp</code> adapter. Install the commands shown in the picker outside the project, sign in and reopen the list. Detection only confirms that the executables are present.</p>
+<p>Review both executable paths and the exact message. The selected group and path come first among the findings. The message samples up to three groups, three paths per group and eight lines of coverage. It marks omissions and truncates long reports. Check file names, function names and warnings for sensitive information.</p>
+<p><strong>Shift+Y</strong> sends the preview to the selected agent and displays its reply. <strong>Esc</strong> backs out before sending. After sending, cancellation can stop the local process but cannot recall the data. A failed request leaves the original report available.</p>
+<p>Strato runs acpx in a temporary directory, passes the prompt over standard input and asks for advice without edits. It disables acpx file access, terminal commands and MCP servers and denies permission requests. The agent can still use its own tools, account and provider. It may contact a remote service, retain the request or incur charges. Only use an agent you trust.</p>
 <h2 id="choose-what-to-review"><a class="header" href="#choose-what-to-review">Choose what to review</a></h2>
 <p>Strato 0.2.0 and later start a text report with a table. <strong>Paths</strong> count unsuppressed findings. <strong>Sites</strong> count distinct terminal file, line and column positions. A shared helper can appear in both the test and application rows and count once in the total. A thousand test callers can still lead to one fix.</p>
 <p>The shortlist shows up to three candidates with one example each. Strato groups work behind the first synchronous helper shared by all callers of a leaf function. When callers take different routes, it uses the leaf itself. Direct calls in async functions stay separate by category. When application or library paths exist, only candidates reachable from those entries make the shortlist. Otherwise Strato shows examples and tests. Use <code>--details</code> for all groups and <code>--all-paths</code> for all reported paths. Both preserve the same exit status.</p>
@@ -1072,6 +1098,9 @@ fail_on_warning = true
 <p>Use <code>strato -h</code> for the main commands and <code>strato check -h</code> for everyday options. Use <code>strato check --help</code> for the full list of options grouped by purpose.</p>
 <p>Pass files or directories that belong to one project. File arguments with a project boundary pull in surrounding source for the call graph. The CLI reports chains touching selected files. See <a href="#source-selection-and-python-version">source selection</a> for directory and loose-file behavior.</p>
 <p>Use <code>strato check</code> to report blocking calls and enforce a finding budget. Use <a href="#inspect-coverage"><code>--explain-coverage</code></a> to investigate coverage, <a href="#prioritize-blocking-fixes"><code>--impact</code></a> to compare fixes and <a href="#compare-two-revisions"><code>diff</code></a> to catch new paths. To measure a trusted Python workload, see <a href="#measure-an-asyncio-workload"><code>record</code></a>.</p>
+<h2 id="interactive-and-scripted-use"><a class="header" href="#interactive-and-scripted-use">Interactive and scripted use</a></h2>
+<p>On <code>main</code>, an ordinary <code>strato check</code> opens the <a href="#review-in-the-terminal">interactive review</a> when Strato recognizes a foreground command from an interactive shell. It also recognizes common <code>uvx</code> and <code>uv run</code> launches. All three standard streams must be terminals and the window must be at least 30 columns by 8 rows.</p>
+<p>Automatic review stays off for pipes, redirected input or output, CI, detected coding agents, <code>NO_COLOR</code>, <code>NONINTERACTIVE</code>, dumb terminals and unfamiliar launchers. Detection is best effort. <strong>Use <code>--output text</code> in scripts that inherit a terminal</strong>, especially those that emulate interactive shells. Explicit output formats, quiet or verbose output, <code>--details</code>, <code>--all-paths</code>, baseline writing, coverage and impact reports stay non-interactive. Configured JSON and SARIF reports also stay non-interactive.</p>
 <h2 id="check-options"><a class="header" href="#check-options">Check options</a></h2>
 <pre><code class="language-text">strato check [PATHS...] [OPTIONS]
 </code></pre>
@@ -1082,7 +1111,8 @@ fail_on_warning = true
 </thead>
 <tbody>
 <tr><td><code>--config PATH</code></td><td>Use an explicit TOML configuration file.</td></tr>
-<tr><td><code>--output FORMAT</code></td><td>Choose <code>text</code> (default), <code>json</code>, or <code>sarif</code>.</td></tr>
+<tr><td><code>--output FORMAT</code></td><td>Request non-interactive <code>text</code>, <code>json</code> or <code>sarif</code>.</td></tr>
+<tr><td><code>--tui</code></td><td>Explicitly request review in a usable foreground terminal, including an unrecognized shell.</td></tr>
 <tr><td><code>--severity LEVEL</code></td><td>Choose <code>error</code> (default) or <code>warning</code>. Warning findings are advisory by default.</td></tr>
 <tr><td><code>--strict</code></td><td>Activate both analysis coverage checks.</td></tr>
 <tr><td><code>--write-baseline PATH</code></td><td>Record accepted interventions in a versioned JSON file.</td></tr>
@@ -1963,8 +1993,11 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 </pre>
 
 <p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/lib.rs">core entry point</a> releases the facade before building the graph. The graph builder consumes Strato-owned declarations and normalized facts. It applies annotations while registering nodes. Only syntax and discovery metadata can persist on disk. A short-lived <a href="#in-memory-sessions">session</a> can retain the underlying database in memory between checks.</p>
+<h2 id="terminal-review"><a class="header" href="#terminal-review">Terminal review</a></h2>
+<p>The CLI builds an in-memory view from the completed check. It sets <code>retain_paths</code> on a grouped analysis to collect unsuppressed callers in <code>AnalysisOutput.individual_paths</code> while the reporter groups them. The text report, projections and policy decisions still use the original groups. <a href="https://ratatui.rs/">Ratatui</a> runs only in the foreground client. On Linux, interactive and plain sessions have distinct socket identities. The worker returns review data and the text summary together, so selecting another caller requires no new analysis. Strato keeps review state in memory.</p>
+<p>The <a href="https://github.com/bureauofmissingtools/strato/blob/main/scripts/update_agents.mjs">registry generator</a> uses the pinned <a href="https://github.com/openclaw/acpx">acpx registry</a> to select portable, locally installed launchers. Run <code>node scripts/update_agents.mjs</code> to regenerate the embedded list after updating the package version and checksum. Only an explicit <a href="#ask-a-coding-agent">send</a> starts acpx.</p>
 <h2 id="public-api-contract-strato_core"><a class="header" href="#public-api-contract-strato_core">Public API contract (<code>strato_core</code>)</a></h2>
-<p>Call <code>analyze_path_with_options</code> for one path or <code>analyze_paths_with_options</code> to select several paths in one project. Library defaults preserve individual interventions. To match CLI grouping, create a mutable <code>AnalysisOptions</code> value with <code>AnalysisOptions::defaults()</code> and set its <code>group_by_site</code> field to <code>true</code>.</p>
+<p>Call <code>analyze_path_with_options</code> for one path or <code>analyze_paths_with_options</code> to select several paths in one project. Library defaults preserve individual interventions. For Rust code that constructs <code>AnalysisOptions</code> directly, set <code>retain_paths: false</code> or inherit <code>..AnalysisOptions::defaults()</code> to skip collecting extra paths. To match CLI grouping, create a mutable <code>AnalysisOptions</code> value with <code>AnalysisOptions::defaults()</code> and set its <code>group_by_site</code> field to <code>true</code>.</p>
 <p>For sequential checks in the same environment, create an <code>AnalysisSession::default()</code> and pass <code>Some(&amp;mut session)</code> to <code>impact::check_in_session</code>. The library keeps the session in the calling process until you drop it. It never starts a background worker.</p>
 <div class="table-wrapper">
 <table>
