@@ -1,6 +1,8 @@
 # Strato performance benchmarks
 
-See the [December 26 Linux results](performance-2026-12-26.md) for the release comparison, async-doctor measurements and profile-guided build.
+See the [installed-package benchmarks](performance-2026-12-26-fresh.md) and
+[earlier Linux results](performance-2026-12-26.md) for release comparisons,
+async-doctor measurements and profile-guided builds.
 
 The [Performance workflow](../.github/workflows/performance.yml) checks **35 workloads**
 on pull requests and pushes to main. Each round times five separate invocations
@@ -230,6 +232,15 @@ variation within each set of samples. The [follow-up profile](profile-stack-500.
 shows where Strato spent the remaining time.
 
 ## Profile-guided Linux build
+
+For a CLI optimized for the current machine, install `llvm-tools` with
+`rustup component add llvm-tools` and run `benchmark/build-native.sh --fetch`.
+It profiles static analysis of the ten training workloads, builds with native
+CPU instructions, thin LTO and eight codegen units, then runs the accuracy
+suite. The script prints the path to the resulting CLI. Copy it out before
+deleting the temporary build workspace. Use this build on the same CPU
+class, since the generated instructions can be unsupported on other hosts.
+The standard Cargo release build and distributed wheels remain portable.
 
 To measure how Rust profile-guided optimization (PGO) affects analysis, run the
 following from the repository root on a Linux host. This builds twice and
