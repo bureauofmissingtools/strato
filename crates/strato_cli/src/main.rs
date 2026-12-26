@@ -120,7 +120,7 @@ impl View {
         let mut expanded;
         let options = if self.review() && manifest.config.output_format == OutputFormat::Text {
             expanded = options.clone();
-            expanded.group_by_site = false;
+            expanded.retain_paths = true;
             &expanded
         } else {
             options

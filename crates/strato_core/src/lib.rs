@@ -84,6 +84,8 @@ pub struct AnalysisOptions {
     pub no_cache: bool,
     /// Combine entry paths sharing the same primary and terminal locations.
     pub group_by_site: bool,
+    /// Also retain individual, unsuppressed paths when grouping a report.
+    pub retain_paths: bool,
     /// Explicit directories containing installed distribution metadata.
     pub site_packages: Vec<PathBuf>,
     /// Override Python version.
@@ -106,6 +108,7 @@ impl AnalysisOptions {
             output_format: None,
             no_cache: false,
             group_by_site: false,
+            retain_paths: false,
             site_packages: Vec::new(),
             python_version: None,
         }
@@ -175,6 +178,8 @@ pub struct AnalysisOutput {
     pub exit_code: i32,
     /// Typed diagnostics and warnings, serializable as the v1 JSON report.
     pub report: Report,
+    /// Individual diagnostics for drill-down when grouping with `retain_paths`.
+    pub individual_paths: Option<Vec<reporter::Diagnostic>>,
     /// Number of source files analyzed.
     pub source_files: usize,
     /// Number of call expressions without a resolved target.
@@ -233,12 +238,14 @@ fn check(
     let unresolved_calls = coverage.unresolved_calls;
     let filtering = filter.active();
     let mut keep = |d: &reporter::Diagnostic| filter.include(d);
+    let mut individual_paths = (options.group_by_site && options.retain_paths).then(Vec::new);
     let report = build_report_with_options(
         input,
         options.group_by_site,
         limited.then_some(&coverage.selected_files),
         if filtering { Some(&mut keep) } else { None },
         options.comparison,
+        individual_paths.as_mut(),
     );
     let excerpts = source_excerpts(config, &report, input.source_text_by_path);
     if !options.group_by_site && config.output_format == types::OutputFormat::Json {
@@ -268,6 +275,7 @@ fn check(
         exit_code,
         unresolved_calls,
         report,
+        individual_paths,
         excerpts,
     })
 }

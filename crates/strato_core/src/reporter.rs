@@ -257,7 +257,7 @@ pub struct ReportInput<'a> {
 /// Convert propagated blocking facts into deterministic output-facing diagnostics.
 #[must_use]
 pub fn build_report(input: ReportInput<'_>) -> Report {
-    build_report_with_options(input, false, None, None, false)
+    build_report_with_options(input, false, None, None, false, None)
 }
 
 fn first_sync(chain: &[ChainLink]) -> Option<&str> {
@@ -275,6 +275,7 @@ pub(crate) fn build_report_with_options(
     selection: Option<&BTreeSet<String>>,
     mut filter: Option<&mut dyn FnMut(&Diagnostic) -> bool>,
     collect_calls: bool,
+    mut individual_paths: Option<&mut Vec<Diagnostic>>,
 ) -> Report {
     if !input.propagation.has_entries() {
         return Report {
@@ -291,7 +292,7 @@ pub(crate) fn build_report_with_options(
     input
         .propagation
         .visit_reasons(input.graph, selected.as_deref(), |entry, reason| {
-            if !group || filter.is_some() {
+            if !group || filter.is_some() || individual_paths.is_some() {
                 let Some(diagnostic) = diagnostic_for_reason(entry, reason, &input, &context)
                 else {
                     return;
@@ -302,6 +303,11 @@ pub(crate) fn build_report_with_options(
                 if !group {
                     diagnostics.push(diagnostic);
                     return;
+                }
+                // Capture only accepted paths. Grouping, policy counts and the
+                // representative remain identical to an ordinary grouped report.
+                if let Some(paths) = &mut individual_paths {
+                    paths.push(diagnostic);
                 }
             }
             let Some(chain) = async_first_party_chain(reason) else {
@@ -363,6 +369,10 @@ pub(crate) fn build_report_with_options(
     }
     diagnostics.sort_by(compare_diagnostics);
     diagnostics.dedup();
+    if let Some(paths) = individual_paths {
+        paths.sort_by(compare_diagnostics);
+        paths.dedup();
+    }
 
     let warnings = report_warnings(&input);
 

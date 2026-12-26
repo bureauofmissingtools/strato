@@ -22,6 +22,36 @@ fn diagnostics(source: &str, group: bool) -> Vec<Diagnostic> {
 }
 
 #[test]
+fn retaining_individual_paths_preserves_grouped_report_and_policy() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("pyproject.toml"), "[tool.strato]\n").unwrap();
+    fs::write(
+        root.path().join("main.py"),
+        r"import time
+def load(): time.sleep(1)
+async def a(): load()
+async def b(): load()
+async def waived(): load()  # noqa: STRATO002
+",
+    )
+    .unwrap();
+    let mut options = AnalysisOptions::defaults();
+    let expanded = analyze_path_with_options(root.path(), &options).unwrap();
+    assert_eq!(expanded.report.diagnostics.len(), 2);
+    options.group_by_site = true;
+    let grouped = analyze_path_with_options(root.path(), &options).unwrap();
+    assert_eq!(grouped.report.diagnostics.len(), 1);
+    assert_eq!(grouped.coverage.waived, 1);
+    options.retain_paths = true;
+    let mut retained = analyze_path_with_options(root.path(), &options).unwrap();
+    assert_eq!(
+        retained.individual_paths.take().unwrap(),
+        expanded.report.diagnostics
+    );
+    assert_eq!(retained, grouped);
+}
+
+#[test]
 fn repeated_interventions_are_distinct_and_stable_across_checkouts() {
     let source =
         "import time\ndef load(): time.sleep(5)\nasync def run():\n    load()\n    load()\n";

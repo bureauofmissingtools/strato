@@ -21,13 +21,13 @@ The [core entry point](https://github.com/bureauofmissingtools/strato/blob/main/
 
 ## Terminal review
 
-The CLI builds an in-memory view from the completed check, retaining individual callers and reusing the text report’s ranking and helper projections. [Ratatui](https://ratatui.rs/) runs only in the foreground client. On Linux, interactive and plain sessions have distinct socket identities. The worker returns review data and the text summary together, so selecting another caller requires no new analysis. Strato keeps review state in memory.
+The CLI builds an in-memory view from the completed check. It sets `retain_paths` on a grouped analysis to collect unsuppressed callers in `AnalysisOutput.individual_paths` while the reporter groups them. The text report, projections and policy decisions still use the original groups. [Ratatui](https://ratatui.rs/) runs only in the foreground client. On Linux, interactive and plain sessions have distinct socket identities. The worker returns review data and the text summary together, so selecting another caller requires no new analysis. Strato keeps review state in memory.
 
 The [registry generator](https://github.com/bureauofmissingtools/strato/blob/main/scripts/update_agents.mjs) uses the pinned [acpx registry](https://github.com/openclaw/acpx) to select portable, locally installed launchers. Run `node scripts/update_agents.mjs` to regenerate the embedded list after updating the package version and checksum. Only an explicit [send](./error-reporting-diagnostics.md#ask-a-coding-agent) starts acpx.
 
 ## Public API contract (`strato_core`)
 
-Call `analyze_path_with_options` for one path or `analyze_paths_with_options` to select several paths in one project. Library defaults preserve individual interventions. To match CLI grouping, create a mutable `AnalysisOptions` value with `AnalysisOptions::defaults()` and set its `group_by_site` field to `true`.
+Call `analyze_path_with_options` for one path or `analyze_paths_with_options` to select several paths in one project. Library defaults preserve individual interventions. For Rust code that constructs `AnalysisOptions` directly, set `retain_paths: false` or inherit `..AnalysisOptions::defaults()` to skip collecting extra paths. To match CLI grouping, create a mutable `AnalysisOptions` value with `AnalysisOptions::defaults()` and set its `group_by_site` field to `true`.
 
 For sequential checks in the same environment, create an `AnalysisSession::default()` and pass `Some(&mut session)` to `impact::check_in_session`. The library keeps the session in the calling process until you drop it. It never starts a background worker.
 

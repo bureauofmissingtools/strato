@@ -52,7 +52,11 @@ pub(crate) struct Path {
 
 impl Review {
     pub(crate) fn new(analysis: &AnalysisOutput, projections: &Projections) -> Self {
-        let summary = Summary::for_review(&analysis.report.diagnostics);
+        let diagnostics = analysis
+            .individual_paths
+            .as_deref()
+            .unwrap_or(&analysis.report.diagnostics);
+        let summary = Summary::for_review(diagnostics);
         let mut ranked = summary.ranked(projections);
         let app_only = summary.origins.contains_key(&SourceContext::Application);
         if app_only {

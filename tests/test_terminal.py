@@ -113,7 +113,9 @@ class TerminalTest(unittest.TestCase):
         self.expect(b"Scope and gaps")
         os.write(self.fd, b"f")
         self.expect(b"handler_b")
-        self.finish()
+        summary = self.finish()
+        self.assertIn(b"2 findings in 1 group", summary)
+        self.assertNotIn(b"1 more group", summary)
 
     def test_automation_stays_plain_even_inside_a_terminal(self):
         for command in (
