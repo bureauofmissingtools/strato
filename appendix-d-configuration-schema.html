@@ -28,7 +28,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/strato-7549d293.css">
+        <link rel="stylesheet" href="theme/strato-274020bf.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
+            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53897417.js"></script>
+        <script src="toc-d39dc26e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -213,11 +213,11 @@ exclude = ["generated/**"]
 <p><strong><code>fail_on_warning</code></strong> (<code>bool</code>, default <code>false</code>)</p>
 <p>Fail on analysis warnings such as syntax errors, missing imports or skipped explicit inputs.</p>
 <p><strong><code>fail_on_unresolved</code></strong> (<code>bool</code>, default <code>false</code>)</p>
-<p>Fail when calls have no proven target, including <a href="./known-limitations-scope-boundaries.html">implicit operations on unknown receivers</a>. These count toward <code>unresolved_calls</code> and also fail <code>--strict</code>.</p>
+<p>Fail when calls have no proven target, including implicit operations on unknown receivers. These count toward <code>unresolved_calls</code> and also fail <code>--strict</code>.</p>
 <p><strong><code>baseline</code></strong> (<code>str</code>, default unset)</p>
 <p>Path to an existing Strato baseline containing accepted interventions.</p>
 <p><strong><code>cache_enabled</code></strong> (optional <code>bool</code>)</p>
-<p>Omit this setting for automatic <a href="./analysis-pipeline.html#in-memory-sessions">in-memory sessions</a> on eligible Linux checks and no persistent files. Set it to <code>true</code> to also store syntax artifacts that can contain source code. Set it to <code>false</code> to disable both. Use <code>--no-cache</code> to skip all reuse for one run.</p>
+<p>Omit this setting for automatic in-memory sessions on eligible Linux checks and no persistent files. Set it to <code>true</code> to also store syntax artifacts that can contain source code. Set it to <code>false</code> to disable both. Use <code>--no-cache</code> to skip all reuse for one run.</p>
 <p><strong><code>cache_dir</code></strong> (<code>str</code>, default <code>".strato_cache"</code>)</p>
 <p>Directory for those artifacts.</p>
 <h2 id="git-comparison-policy"><a class="header" href="#git-comparison-policy">Git comparison policy</a></h2>
@@ -235,7 +235,7 @@ exclude = ["generated/**"]
 <p><strong><code>blocking_modules</code></strong> (<code>list[str]</code>, default <code>[]</code>)</p>
 <p>Mark all resolved call targets under these module prefixes as blocking using module-boundary prefix matching.</p>
 <p>Each table in <code>add</code> requires a fully qualified <code>name</code>, a remediation suggestion in <code>help</code> and a <code>category</code> selected from <code>sleep</code>, <code>network-io</code>, <code>file-io</code>, <code>subprocess</code>, <code>database-io</code>, <code>user-input</code> or <code>other</code>. Custom entries can explicitly target local functions. Built-in rules apply to external library symbols.</p>
-<p>Use the <a href="./appendix-a-blocking-function-database.html">public name</a> to remove a built-in. A prefix such as <code>legacy</code> covers <code>legacy.db</code> but leaves <code>legacy_extra</code> alone. See <a href="./appendix-b-acceptance-test-cases.html#rule-controls">the add and remove controls</a>.</p>
+<p>Use the <a href="./appendix-a-blocking-function-database.html">public name</a> to remove a built-in. A prefix such as <code>legacy</code> covers <code>legacy.db</code> but leaves <code>legacy_extra</code> alone.</p>
 <h2 id="executor-wrappers"><a class="header" href="#executor-wrappers">Executor wrappers</a></h2>
 <p>Under <code>[tool.strato.executor-wrappers]</code>, each key names a qualified function. Select a zero-based positional index or a keyword string with <code>callable_param</code>. Duplicate keys are invalid TOML. A wrapper’s <code>@unblocker</code> takes precedence. <a href="./escape-hatches-executor-wrappers.html#configure-a-wrapper">Test a complete wrapper project</a>.</p>
 <h2 id="runtime-property-dispatch"><a class="header" href="#runtime-property-dispatch">Runtime property dispatch</a></h2>
@@ -342,8 +342,6 @@ blocking_modules = [
 
         <!-- Custom JS scripts -->
         <script src="theme/shortcuts-9daa05c5.js"></script>
-        <script src="theme/mermaid-9b5293fd.min.js"></script>
-        <script src="theme/mermaid-init-9890479c.js"></script>
 
 
 

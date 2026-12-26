@@ -28,7 +28,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/strato-7549d293.css">
+        <link rel="stylesheet" href="theme/strato-274020bf.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
+            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53897417.js"></script>
+        <script src="toc-d39dc26e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -259,13 +259,13 @@ strato diff origin/main...HEAD
 <h3 id="review-likely-refactors-and-resolution-changes"><a class="header" href="#review-likely-refactors-and-resolution-changes">Review likely refactors and resolution changes</a></h3>
 <p>Only <code>new_exposure</code> fails by default. Strato keeps <code>boundary_changed</code>, <code>possible_refactor</code> and <code>newly_resolved</code> paths advisory. Refactor attribution requires a unique pairing within the same entry. A matching callee can still receive different arguments, so review the advisory groups too.</p>
 <p>Coverage losses include missing files or stubs, failed sources, additional unresolved calls, newly missing imports and new warnings. A deletion can be intentional. Unresolved calls are compared by count per file. Investigate unexpected changes with <a href="./supporting-systems.html#inspect-coverage">coverage details</a>. Disappearing paths alone cannot prove a fix.</p>
-<p>For example, removing the <a href="./known-limitations-scope-boundaries.html">receiver annotation</a> from A57 puts the old STRATO004 path in <code>no_longer_observed</code>. The comparison also lists an <code>unresolved_calls</code> increase in <code>coverage_losses</code>. Run <code>check --output json</code> on the new revision to find <code>implicit_operation</code> in <code>coverage.unresolved_sites</code>. Changing to the safe receiver in A58 removes the path without a coverage loss.</p>
+<p>For example, removing the type annotation on <code>obj</code> in a call to <code>str(obj)</code> can hide a blocking <code>__str__</code> method. This puts the old STRATO004 path in <code>no_longer_observed</code>. The comparison also lists an <code>unresolved_calls</code> increase in <code>coverage_losses</code>. Run <code>check --output json</code> on the new revision to find <code>implicit_operation</code> in <code>coverage.unresolved_sites</code>. Changing the receiver type to <code>str</code> removes the path without a coverage loss.</p>
 <p>Use <code>--fail-on-coverage-loss</code> to gate losses, or commit the following setting. The policy applies if enabled on either side. Existing gaps shared by both scans do not fail it.</p>
 <pre><code class="language-toml">[tool.strato.diff]
 fail_on_coverage_loss = true
 </code></pre>
 <h2 id="choose-a-policy"><a class="header" href="#choose-a-policy">Choose a policy</a></h2>
-<p>Start with <code>strato check . --severity warning -v</code> to review findings without failing on them under the default policy. Check <a href="./known-limitations-scope-boundaries.html">coverage</a> before enabling a gate.</p>
+<p>Start with <code>strato check . --severity warning -v</code> to review findings without failing on them under the default policy. Check <a href="./supporting-systems.html#inspect-coverage">coverage</a> before enabling a gate.</p>
 <p>Use <code>--strict</code> to reject analysis warnings and unresolved calls. To set individual checks or a finding budget for the project, use the <a href="./appendix-d-configuration-schema.html#core-settings">policy settings</a> in <code>pyproject.toml</code>. For example, this configuration counts warning-level findings and rejects analysis warnings.</p>
 <pre><code class="language-toml">[tool.strato]
 fail_on = "warning"
@@ -331,8 +331,6 @@ fail_on_warning = true
 
         <!-- Custom JS scripts -->
         <script src="theme/shortcuts-9daa05c5.js"></script>
-        <script src="theme/mermaid-9b5293fd.min.js"></script>
-        <script src="theme/mermaid-init-9890479c.js"></script>
 
 
 

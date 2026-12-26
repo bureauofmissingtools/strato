@@ -28,7 +28,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/strato-7549d293.css">
+        <link rel="stylesheet" href="theme/strato-274020bf.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
+            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53897417.js"></script>
+        <script src="toc-d39dc26e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -205,7 +205,7 @@ strato record -- python main.py
 <p>The check exits <strong>1</strong> and shows the chain <code>preview → load → time.sleep</code>. The recording exits <strong>0</strong>. Look for one call to <code>time.sleep</code> at <code>main.py:6</code> taking roughly 50 ms. Timing varies with system load and profiling overhead.</p>
 <p>On Python 3.9 or newer, replace <code>load()</code> inside <code>preview</code> with <code>await asyncio.to_thread(load)</code>. Repeat both commands. The check now exits <strong>0</strong> and the sleep runs in a worker thread, outside the probe. The request still waits for the result, but the loop can run other tasks during that wait.</p>
 <h2 id="interpret-a-recording"><a class="header" href="#interpret-a-recording">Interpret a recording</a></h2>
-<p>Strato prints loop coverage, timer lag and up to three sites ranked by total elapsed time to stderr after a successful run. The program keeps stdout. Each recording replaces <code>strato-runtime.json</code> by default. Choose separate filenames with <a href="./supporting-systems.html#record-options"><code>--output FILE</code></a> to compare runs.</p>
+<p>Strato prints loop coverage, timer lag and up to three sites ranked by total elapsed time to stderr after a successful run. The program keeps stdout. Each recording replaces <code>strato-runtime.json</code> by default. Choose separate filenames with <code>--output FILE</code> to compare runs.</p>
 <p>Open the JSON file to see all <code>observations</code>. Each entry gives a project-relative file and line when known, the operation, call count, total and maximum milliseconds, and number of calls at or above <code>threshold_ms</code> (10 by default). Short calls still contribute to the count and total. Times from concurrent workers can add up to more than the elapsed time of the job.</p>
 <p>The timer measures how late an asyncio callback runs, scheduled at 10 ms intervals. A delayed callback can reflect blocking work, scheduling pressure or profiling overhead. Strato measures <code>timer_lag</code> separately from call times. A short loop run can end before the first tick.</p>
 <p>Compare throughput or latency under the same load without profiling to verify a change.</p>
@@ -289,8 +289,6 @@ strato record -- python main.py
 
         <!-- Custom JS scripts -->
         <script src="theme/shortcuts-9daa05c5.js"></script>
-        <script src="theme/mermaid-9b5293fd.min.js"></script>
-        <script src="theme/mermaid-init-9890479c.js"></script>
 
 
 

@@ -28,7 +28,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/strato-7549d293.css">
+        <link rel="stylesheet" href="theme/strato-274020bf.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
+            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53897417.js"></script>
+        <script src="toc-d39dc26e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -189,17 +189,6 @@
 <li><strong>Finding</strong> — a reported intervention paired with a terminal site. A displayed group can represent several findings.</li>
 <li><strong>Analysis warning</strong> — a problem encountered during analysis, separate from a blocking finding with warning severity.</li>
 </ul>
-<h2 id="reading-the-implementation"><a class="header" href="#reading-the-implementation">Reading the implementation</a></h2>
-<ul>
-<li><strong>First-party source</strong> — project code analyzed for executable bodies. External symbols can supply metadata through stubs or the blocking database.</li>
-<li><strong>Call graph</strong> — callable nodes joined by edges that represent explicit or implicit calls.</li>
-<li><strong>Phantom node</strong> — an external symbol represented without an analyzed body.</li>
-<li><strong>Executor boundary</strong> — a wrapper call where Strato treats the selected callback as offloaded.</li>
-<li><strong>Propagation</strong> — inferring which callers can reach a known blocking root.</li>
-<li><strong>Strongly connected component (SCC)</strong> — a maximal set of nodes that can all reach one another. Collapsing each component produces a directed acyclic condensation graph.</li>
-<li><strong>ty</strong> — the Python type checker in the Ruff repository. Its Salsa database memoizes queries within a run.</li>
-<li><strong>StratoTyFacade</strong> — the adapter that exposes normalized semantic facts to the core.</li>
-</ul>
 
                     </main>
 
@@ -209,9 +198,6 @@
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
-                            <a rel="next prefetch" href="architecture-overview.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
-                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
-                            </a>
 
                         <div style="clear: both"></div>
                     </nav>
@@ -223,9 +209,6 @@
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 
-                    <a rel="next prefetch" href="architecture-overview.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
-                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
-                    </a>
             </nav>
 
         </div>
@@ -253,8 +236,6 @@
 
         <!-- Custom JS scripts -->
         <script src="theme/shortcuts-9daa05c5.js"></script>
-        <script src="theme/mermaid-9b5293fd.min.js"></script>
-        <script src="theme/mermaid-init-9890479c.js"></script>
 
 
 

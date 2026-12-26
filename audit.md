@@ -30,7 +30,7 @@ Write for a maintainer who knows this project but is new to Strato. Aim for unde
 
    Show the most consequential application call chains as a compact text tree. Merge shared prefixes and include project-relative `file:line` references at blocking operations. Omit the tree when it adds no information.
 
-   Briefly explain the counts and flag material coverage gaps. For a clean scan, summarize [what zero findings means](https://missingtools.dev/strato/docs/known-limitations-scope-boundaries.html) instead of showing an empty table.
+   Briefly explain the counts and flag material coverage gaps. For a clean scan, summarize [what zero findings means](https://missingtools.dev/strato/docs/supporting-systems.html#inspect-coverage) instead of showing an empty table.
 
 3. **Recommendations.** Rank up to three fixes by likely impact, effort and risk. Link the change point. Explain the trigger, consequence, smallest safe change and how to verify it. Check thread safety before suggesting offloading. When impact is uncertain, say what to measure first. Explain why prominent findings can wait. Keep benchmark-only advice separate.
 

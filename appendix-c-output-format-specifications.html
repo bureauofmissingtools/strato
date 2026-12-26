@@ -28,7 +28,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/strato-7549d293.css">
+        <link rel="stylesheet" href="theme/strato-274020bf.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
+            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53897417.js"></script>
+        <script src="toc-d39dc26e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -198,7 +198,7 @@
 </div>
 <p>Fatal setup failures can precede serialization. A write failure can leave partial data. Check for a complete document before parsing. Use <a href="./supporting-systems.html#exit-codes">the CLI reference</a> for policy semantics.</p>
 <h2 id="json-format"><a class="header" href="#json-format">JSON format</a></h2>
-<p>The CLI emits one object with <code>version</code> (currently the string <code>"2.0"</code>), <code>diagnostics</code>, <code>warnings</code>, <code>scan</code>, <code>summary</code>, <code>coverage</code> and integer <code>exit_code</code>. The <a href="./architecture-overview.html#public-api-contract-strato_core">Rust report</a> supplies only the first three. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.</p>
+<p>The CLI emits one object with <code>version</code> (currently the string <code>"2.0"</code>), <code>diagnostics</code>, <code>warnings</code>, <code>scan</code>, <code>summary</code>, <code>coverage</code> and integer <code>exit_code</code>. Pin a tested version during alpha, check the schema version and tolerate extra fields. Use codes and structured locations for comparisons. Human wording can change.</p>
 <h3 id="scan-and-summary"><a class="header" href="#scan-and-summary">Scan and summary</a></h3>
 <p>Since version 0.2.0, <code>scan</code> records the Strato version, full-project selection, path expansion, baseline and public API settings and a configuration fingerprint. <a href="./ci.html#compare-two-revisions">Diff</a> checks compatibility before comparing callers.</p>
 <p><code>summary.paths</code> equals <code>coverage.findings</code>. <code>summary.sites</code> counts distinct terminal positions. <code>origins</code> gives both counts for each source category present. A shared site can appear in multiple categories. <code>candidates</code> contains the full <a href="./error-reporting-diagnostics.html#choose-what-to-review">ranked list</a>, including tests and examples. Each candidate supplies an example terminal location and context, the function to review, category, operations, counts of paths, application paths and sites, and review guidance.</p>
@@ -553,8 +553,6 @@
 
         <!-- Custom JS scripts -->
         <script src="theme/shortcuts-9daa05c5.js"></script>
-        <script src="theme/mermaid-9b5293fd.min.js"></script>
-        <script src="theme/mermaid-init-9890479c.js"></script>
 
 
 

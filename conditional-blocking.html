@@ -28,7 +28,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/strato-7549d293.css">
+        <link rel="stylesheet" href="theme/strato-274020bf.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
+            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53897417.js"></script>
+        <script src="toc-d39dc26e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -197,7 +197,7 @@ async def dynamic(q: Queue, wait: bool):
     return take(q, wait)
 </code></pre>
 <p>Expect exit 1 and two STRATO002 paths. The default in <code>consume</code> allows a wait. The value in <code>dynamic</code> is unknown, so the finding is conditional. The call in <code>poll</code> asks for an immediate result. Use <code>--all-paths</code> to see the two callers separately when locations coincide.</p>
-<p>Strato follows literal arguments through supported positional and keyword calls, defaults, forwarding and simple negation. It uses branch conditions including equality with literals, early returns and <a href="./call-graph-type-resolution.html#guards-on-helper-arguments">type guards</a>. Unknown unpacking or mutation can prevent a decision. Unresolved calls supply no speculative target.</p>
+<p>Strato follows literal arguments through supported positional and keyword calls, defaults, forwarding and simple negation. It uses branch conditions including equality with literals, early returns and type guards. Unknown unpacking or mutation can prevent a decision. Unresolved calls supply no speculative target.</p>
 <p>The parameter matters. Passing zero as the item in <code>q.put(0)</code> can still wait. A zero timeout in <code>event.wait(0)</code>, <code>lock.acquire(timeout=0)</code> or <code>future.result(timeout=0)</code> rules out that wait. It leaves unrelated work in the same helper visible.</p>
 <h2 id="project-rules"><a class="header" href="#project-rules">Project rules</a></h2>
 <p>For an opaque operation, supply the smallest rule that describes the API. Save the following files as <code>pyproject.toml</code> and <code>sdk.py</code> in a new directory.</p>
@@ -293,8 +293,6 @@ reason = "May wait for a message"
 
         <!-- Custom JS scripts -->
         <script src="theme/shortcuts-9daa05c5.js"></script>
-        <script src="theme/mermaid-9b5293fd.min.js"></script>
-        <script src="theme/mermaid-init-9890479c.js"></script>
 
 
 

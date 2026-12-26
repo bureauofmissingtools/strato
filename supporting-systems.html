@@ -28,7 +28,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/strato-7549d293.css">
+        <link rel="stylesheet" href="theme/strato-274020bf.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
+            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53897417.js"></script>
+        <script src="toc-d39dc26e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -179,96 +179,26 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="cli-and-exit-codes"><a class="header" href="#cli-and-exit-codes">CLI and exit codes</a></h1>
-<p>This manual follows <code>main</code>. Use Strato 0.5.0 or later for Git comparisons, automatic coverage advice and fix projections.</p>
-<h2 id="cli-interface"><a class="header" href="#cli-interface">CLI interface</a></h2>
-<p>Use <code>strato -h</code> for the main commands and <code>strato check -h</code> for everyday options. Use <code>strato check --help</code> for the full list of options grouped by purpose.</p>
-<p>Pass files or directories that belong to one project. File arguments with a project boundary pull in surrounding source for the call graph. The CLI reports chains touching selected files. See <a href="./appendix-d-configuration-schema.html#source-selection-and-python-version">source selection</a> for directory and loose-file behavior.</p>
-<p>Use <code>strato check</code> to report blocking calls and enforce a finding budget. Use <a href="#inspect-coverage"><code>--explain-coverage</code></a> to investigate coverage, <a href="./impact.html"><code>--impact</code></a> to compare fixes and <a href="./ci.html#compare-two-revisions"><code>diff</code></a> to catch new paths. To measure a trusted Python workload, see <a href="./runtime.html"><code>record</code></a>.</p>
-<h2 id="interactive-and-scripted-use"><a class="header" href="#interactive-and-scripted-use">Interactive and scripted use</a></h2>
-<p>On <code>main</code>, an ordinary <code>strato check</code> opens the <a href="./error-reporting-diagnostics.html#review-in-the-terminal">interactive review</a> when Strato recognizes a foreground command from an interactive shell. It also recognizes common <code>uvx</code> and <code>uv run</code> launches. All three standard streams must be terminals and the window must be at least 30 columns by 8 rows.</p>
-<p>Automatic review stays off for pipes, redirected input or output, CI, detected coding agents, <code>NO_COLOR</code>, <code>NONINTERACTIVE</code>, dumb terminals and unfamiliar launchers. Detection is best effort. <strong>Use <code>--output text</code> in scripts that inherit a terminal</strong>, especially those that emulate interactive shells. Explicit output formats, quiet or verbose output, <code>--details</code>, <code>--all-paths</code>, baseline writing, coverage and impact reports stay non-interactive. Configured JSON and SARIF reports also stay non-interactive.</p>
-<h2 id="check-options"><a class="header" href="#check-options">Check options</a></h2>
-<pre><code class="language-text">strato check [PATHS...] [OPTIONS]
-</code></pre>
+<p>Run <code>strato check .</code> from your project root. Pass files or directories to <a href="./appendix-d-configuration-schema.html#source-selection-and-python-version">limit the report</a>. Use <code>strato check --help</code> for all options.</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Option</th><th>Behavior</th></tr>
+<tr><th>Task</th><th>Command</th></tr>
 </thead>
 <tbody>
-<tr><td><code>--config PATH</code></td><td>Use an explicit TOML configuration file.</td></tr>
-<tr><td><code>--output FORMAT</code></td><td>Request non-interactive <code>text</code>, <code>json</code> or <code>sarif</code>.</td></tr>
-<tr><td><code>--tui</code></td><td>Explicitly request review in a usable foreground terminal, including an unrecognized shell.</td></tr>
-<tr><td><code>--severity LEVEL</code></td><td>Choose <code>error</code> (default) or <code>warning</code>. Warning findings are advisory by default.</td></tr>
-<tr><td><code>--strict</code></td><td>Activate both analysis coverage checks.</td></tr>
-<tr><td><code>--write-baseline PATH</code></td><td>Record accepted interventions in a versioned JSON file.</td></tr>
-<tr><td><code>--baseline PATH</code></td><td>Report interventions absent from this file.</td></tr>
-<tr><td><code>--public-api</code></td><td>Treat <a href="#public-api-entry-points">public async functions and methods</a> in application code as independent entry points.</td></tr>
-<tr><td><code>--no-gitignore</code></td><td>Include Git-ignored sources.</td></tr>
-<tr><td><code>--no-cache</code></td><td>Skip both the live session and the disk cache.</td></tr>
-<tr><td><code>--site-packages DIR</code></td><td>Supply <a href="./library-overrides.html#how-selection-works">installed library metadata</a>. Repeat to combine directories.</td></tr>
-<tr><td><code>--python-version VER</code></td><td>Target Python 3.7 through 3.15. Defaults to the lowest compatible minor in <code>project.requires-python</code>, falling back to 3.9.</td></tr>
-<tr><td><code>--impact</code></td><td>Compare <a href="#impact-options">helper fixes</a> without applying the finding budget.</td></tr>
-<tr><td><code>--explain-coverage</code></td><td>Show only the <a href="#inspect-coverage">coverage report</a>. Only coverage gates apply.</td></tr>
-<tr><td><code>--details</code></td><td>Print every grouped diagnostic and warning in text.</td></tr>
-<tr><td><code>--all-paths</code></td><td>Expand grouped findings to show each selected async entry path.</td></tr>
-<tr><td><code>-q</code>, <code>--quiet</code></td><td>Keep the shortlist and warning cap. Show compact locations and chains. Use <code>--details</code> or <code>--all-paths</code> for more results. Machine output is unchanged.</td></tr>
-<tr><td><code>-v</code>, <code>--verbose</code></td><td>Print input paths, source file count, unresolved call count and analysis warning count to stderr. Repeat as <code>-vv</code> for target version, roots and skipped paths.</td></tr>
+<tr><td>Print <a href="./error-reporting-diagnostics.html">diagnostics</a> in a script</td><td><code>strato check . --output text</code></td></tr>
+<tr><td>Show every group</td><td><code>strato check . --details</code></td></tr>
+<tr><td>Write a <a href="./appendix-c-output-format-specifications.html">machine-readable report</a> to stdout</td><td><code>strato check . --output json</code> or <code>--output sarif</code></td></tr>
+<tr><td><a href="./impact.html">Compare potential fixes</a></td><td><code>strato check . --impact</code></td></tr>
+<tr><td><a href="./ci.html#compare-two-revisions">Check local changes against HEAD</a></td><td><code>strato diff</code></td></tr>
+<tr><td><a href="./runtime.html">Measure a trusted workload</a></td><td><code>strato record -- python app.py</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>The CLI defaults to the current directory. Use <code>strato --version</code> to inspect the installed binary and <code>strato check --help</code> for the full option list.</p>
-<p>In text, JSON and SARIF, the CLI groups paths with the same diagnostic code, primary site, terminal site, root cause and execution context. Each group shows a representative shortest chain and counts other paths. Two different terminal calls within the same getter remain separate.</p>
-<p>The default text report shows up to three <a href="./error-reporting-diagnostics.html">fix candidates</a> and three warnings. Use <code>--details</code> to see every group in text or <code>--all-paths</code> to inspect individual async callers. Neither flag changes the finding budget. Each caller still uses shortest paths to distinct terminal calls. Strato does not enumerate every possible route through cycles.</p>
-<p>Set the finding budget and individual coverage checks in <a href="./appendix-d-configuration-schema.html#core-settings">project configuration</a>. Use <code>--strict</code> for both coverage checks on one run.</p>
-<h2 id="public-api-entry-points"><a class="header" href="#public-api-entry-points">Public API entry points</a></h2>
-<p>Use <code>--public-api</code> when callers outside the project can invoke an async function with arguments that local callers never supply. Save this as <code>app.py</code> in an empty directory.</p>
-<pre><code class="language-python">import time
-
-async def send(slow=True):
-    if slow:
-        time.sleep(1)
-
-async def fast():
-    await send(False)
-</code></pre>
-<p><code>strato check .</code> follows the call from <code>fast</code>. Its argument rules out the blocking branch, so the check exits 0. Run <code>strato check . --public-api</code> and expect exit 1. Strato now also considers <code>send</code> on its own and reports the path to <code>time.sleep</code>.</p>
-<p>The function and any enclosing classes must have names without leading underscores. Functions nested inside other functions do not qualify. Public application functions already remain independent when their only callers are tests or examples. The option extends this behavior to callers in application code. It applies to ordinary checks and both report modes. Use the same setting for both sides of a <a href="./ci.html#compare-two-revisions">comparison</a>.</p>
-<p><a id="doctor-options"></a></p>
+<p>An interactive shell may open <a href="./error-reporting-diagnostics.html#review-in-the-terminal">terminal review</a>. Use <code>--tui</code> to request it explicitly. Only <code>record</code> runs your command.</p>
 <h2 id="inspect-coverage"><a class="header" href="#inspect-coverage">Inspect coverage</a></h2>
-<p>When a file fails analysis, a local definition is omitted or an import is missing, <code>strato check</code> suggests what to fix in its text output. For unresolved calls, it shows the count and adds advice with a sample location at 10 or more calls, or when the unresolved-call gate fails. These hints leave exit codes unchanged. Quiet mode, JSON and SARIF omit the extra text.</p>
-<p>Run <code>strato check . --explain-coverage</code> with the same project, environment and selection to inspect the scan even when there are no findings. Check the project root, configuration, Python target and source roots first. Then look for skipped files, missing imports and unresolved calls.</p>
-<p>This mode counts findings but only enforces coverage gates. Use it separately from finding policies, baseline creation and display options such as <code>--details</code>.</p>
-<p>Compare <strong>Import site-packages</strong> with <strong>Metadata</strong> if Strato appears to use the wrong dependency version. <code>--site-packages DIR</code> selects installed version metadata for <a href="./library-overrides.html#how-selection-works">library overrides</a>. Import resolution still uses the Python environment. The catalog lists reviewed versions for the target even when Strato detected no installed version.</p>
-<p>The default format is text. Use <code>--output json</code> for scan settings, <code>environment</code>, <code>catalog</code>, <a href="./appendix-c-output-format-specifications.html#warnings-and-coverage"><code>coverage</code></a>, <code>warnings</code>, <code>advice</code> and <code>exit_code</code>. Compare <code>environment.site_packages</code> with <code>environment.metadata_directories</code> and inspect <code>coverage.library_overrides</code> for detected versions. Review local paths before sharing the report.</p>
-<p>For example, run these commands from the root of a Strato checkout.</p>
-<pre><code class="language-bash">strato check tests/fixtures/a51_unresolved_import_precision
-strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage --strict --output json
-</code></pre>
-<p>The first command exits 0 and shows the missing import from <code>does_not_exist</code> and suggests checking the active environment, dependencies and import roots. The second exits 1 because <code>--strict</code> rejects the import warning, even though <code>coverage.unresolved_calls</code> is zero.</p>
-<h2 id="impact-options"><a class="header" href="#impact-options">Impact options</a></h2>
-<pre><code class="language-text">strato check [PATHS...] --impact [--fix FILE:LINE]... [--output text|json]
-</code></pre>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Option</th><th>Behavior</th></tr>
-</thead>
-<tbody>
-<tr><td><code>--fix FILE:LINE</code></td><td>Simulate offloading a synchronous project helper. Copy the project-relative definition location, including the column when shown. Repeat in migration order.</td></tr>
-<tr><td><code>--output FORMAT</code></td><td>Choose <code>text</code> (default) or <a href="./appendix-c-output-format-specifications.html#impact-json"><code>json</code></a>, independently of the configured check format.</td></tr>
-</tbody>
-</table>
-</div>
-<p>Ordinary text checks <a href="./impact.html">estimate the impact of competing helper fixes</a> automatically. Use <code>--impact</code> for the separate planning report. Keep the same selection, environment, baseline and coverage gates. The report counts findings without failing on them. It cannot be combined with <code>--explain-coverage</code>, finding policies, baseline creation or diagnostic display options. A plan never edits source files.</p>
-<h2 id="diff-options"><a class="header" href="#diff-options">Diff options</a></h2>
-<pre><code class="language-text">strato diff [BASE|BASE...HEAD] [--staged] [--fail-on-coverage-loss] [--output text|json|github]
-</code></pre>
-<p>Run from the project root. Compare local edits with HEAD, pass <code>--staged</code> for index changes only, or name a target branch to include committed work since the merge base. Use <code>BASE...HEAD</code> for committed changes alone. <code>--staged</code> and a revision are mutually exclusive. Use <code>--output github</code> for annotations and a job summary. See <a href="./ci.html#compare-two-revisions">Git comparisons</a> and <a href="./ci.html#github-actions">the GitHub Action</a>.</p>
-<h2 id="record-options"><a class="header" href="#record-options">Record options</a></h2>
-<pre><code class="language-text">strato record [--output FILE] [--root DIR] [--threshold-ms MS] -- python ...
-</code></pre>
-<p><code>record</code> <strong>executes the command</strong> following <code>--</code>. The recording defaults to <code>strato-runtime.json</code>, the project root to the current directory and the threshold to 10 ms. Supply a positive finite threshold. The summary goes to stderr on success. The workload keeps stdout. See <a href="./runtime.html">recordings and worker coverage</a>.</p>
+<p>A check can pass even when Strato skips calls it cannot resolve. Run <code>strato check . --explain-coverage</code> with the same paths and environment. Check the source roots, skipped files, missing imports and unresolved calls.</p>
+<p>Use <code>--strict</code> to fail on analysis warnings or unresolved calls. Add <code>--public-api</code> to check public async functions and methods independently when external callers may pass different arguments.</p>
 <h2 id="exit-codes"><a class="header" href="#exit-codes">Exit codes</a></h2>
 <div class="table-wrapper">
 <table>
@@ -276,17 +206,15 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 <tr><th>Code</th><th>Meaning</th></tr>
 </thead>
 <tbody>
-<tr><td>0</td><td>Policy passed. Advisory findings and analysis warnings may still be present.</td></tr>
-<tr><td>1</td><td>A coverage gate failed, <code>check</code> exceeded its finding budget, or <code>diff</code> rejected new exposures.</td></tr>
-<tr><td>2</td><td>Invalid arguments, invalid configuration or fatal setup, I/O or reporting failure.</td></tr>
+<tr><td>0</td><td>Policy passed. Advisory findings and warnings may remain.</td></tr>
+<tr><td>1</td><td>A coverage gate failed, <code>check</code> exceeded its <a href="./appendix-d-configuration-schema.html#core-settings">finding budget</a>, or <code>diff</code> rejected new exposures.</td></tr>
+<tr><td>2</td><td>Invalid arguments or configuration, or a setup, I/O or reporting failure.</td></tr>
 <tr><td>3</td><td>No usable selected sources, including when all selected files fail to parse.</td></tr>
 </tbody>
 </table>
 </div>
-<p><code>check --impact</code> and <code>check --explain-coverage</code> return 0 with findings when the coverage policy passes. Use <code>--strict</code> to reject analysis warnings and unresolved calls. Unknown, ambiguous or repeated fix selectors exit with 2.</p>
-<p><code>diff</code> exits 0 for coverage losses alone unless the coverage-loss gate is enabled. Missing history, incompatible scans and unusable snapshots exit 2. <code>record</code> preserves a failing child command’s status, which can fall outside this table. If the child succeeds but recording fails, <code>record</code> exits 2.</p>
-<p>A clean result is limited to the paths Strato could resolve. Syntax errors, unresolved imports and recoverable adapter failures produce warnings. Unknown call targets are skipped. Use <code>strato check -v</code> to inspect analysis coverage, particularly after changing import paths.</p>
-<p>See <a href="./ci.html">policy and baselines</a>, <a href="./appendix-c-output-format-specifications.html">machine-readable reports</a> and <a href="./validation.html#performance-regression-checks">performance regression checks</a>.</p>
+<p><code>--impact</code> and <code>--explain-coverage</code> enforce only coverage gates. For <code>diff</code>, enable <code>--fail-on-coverage-loss</code> to reject coverage losses.</p>
+<p><code>record</code> preserves a failing command’s exit status. If the command succeeds but recording fails, it exits 2.</p>
 
                     </main>
 
@@ -340,8 +268,6 @@ strato check tests/fixtures/a51_unresolved_import_precision --explain-coverage -
 
         <!-- Custom JS scripts -->
         <script src="theme/shortcuts-9daa05c5.js"></script>
-        <script src="theme/mermaid-9b5293fd.min.js"></script>
-        <script src="theme/mermaid-init-9890479c.js"></script>
 
 
 

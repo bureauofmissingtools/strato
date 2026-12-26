@@ -28,7 +28,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/strato-7549d293.css">
+        <link rel="stylesheet" href="theme/strato-274020bf.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
+            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53897417.js"></script>
+        <script src="toc-d39dc26e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -194,7 +194,7 @@
 <h2 id="respond-to-a-warning"><a class="header" href="#respond-to-a-warning">Respond to a warning</a></h2>
 <p>An unreviewed installed version produces a <code>library_override</code> warning. It does not fail a run, even under <code>--strict</code>. Other coverage problems and findings still count. Inspect <a href="./appendix-c-output-format-specifications.html#warnings-and-coverage">JSON coverage</a> for the selected versions, platform and catalog revision.</p>
 <p>Scans never contact an update server. After upgrading Strato, rerun the same check in the same environment to see whether support changed.</p>
-<p>If coverage is still missing, <a href="./appendix-e-repository-structure-implementation-plan.html#report-a-problem">request a review</a> with the installed version and a small example. For multiple versions, select the intended environment first.</p>
+<p>If coverage is still missing, <a href="https://github.com/bureauofmissingtools/strato/issues/new?template=analysis.yml">request a review</a> with the installed version and a small example. For multiple versions, select the intended environment first.</p>
 <h2 id="review-an-upgrade"><a class="header" href="#review-an-upgrade">Review an upgrade</a></h2>
 <p>Run the first command in the environment with the old pins. Install the upgraded dependencies in the environment you want to compare, then run the second command against the same source. Use the same Strato binary and Python target. Run the <a href="https://github.com/bureauofmissingtools/strato/blob/main/scripts/review_overrides.py">review script</a> from a Strato checkout with the paths to both saved reports.</p>
 <pre><code class="language-bash">strato check . --explain-coverage --output json &gt; before.json
@@ -207,7 +207,6 @@ python scripts/review_overrides.py before.json after.json
 <p>Before changing the selector, check the new release’s <code>aiohttp/cookiejar.py</code> and the public <code>CookieJar</code> export. In 3.14.5, <code>save</code> calls <code>open</code> on line 242 and <code>load</code> uses <code>Path.open</code> on lines 267 and 275. Record the new source locations, confirm the calls still run synchronously, and test an offloaded call as a control. The script leaves selectors and project dispatch settings unchanged.</p>
 <h2 id="conditional-behavior"><a class="header" href="#conditional-behavior">Conditional behavior</a></h2>
 <p>An installed version alone cannot tell Strato which subclass a registry selects at runtime. If you can verify that mapping, configure a <a href="./appendix-d-configuration-schema.html#runtime-property-dispatch">property dispatch rule</a>. Recheck the mapping after an upgrade.</p>
-<p>See <a href="./appendix-e-repository-structure-implementation-plan.html#update-library-rules">updating the catalog</a> to contribute a correction.</p>
 
                     </main>
 
@@ -261,8 +260,6 @@ python scripts/review_overrides.py before.json after.json
 
         <!-- Custom JS scripts -->
         <script src="theme/shortcuts-9daa05c5.js"></script>
-        <script src="theme/mermaid-9b5293fd.min.js"></script>
-        <script src="theme/mermaid-init-9890479c.js"></script>
 
 
 

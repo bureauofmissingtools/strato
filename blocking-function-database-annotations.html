@@ -28,7 +28,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/strato-7549d293.css">
+        <link rel="stylesheet" href="theme/strato-274020bf.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
+            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53897417.js"></script>
+        <script src="toc-d39dc26e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -244,7 +244,7 @@ async def handler():
 </code></pre>
 <p>Run <code>strato check .</code>. Expect STRATO001 for <code>slow()</code>. A stub supplies metadata. Strato analyzes a matching selected <code>.py</code> body and associates annotations by resolved module, member and accessor role. Stub paths add import search locations without adding first-party source roots.</p>
 <h2 id="override-precedence"><a class="header" href="#override-precedence">Override precedence</a></h2>
-<p>For a resolved function, <code>@non_blocking</code> takes priority over <code>@blocking</code>, which takes priority over custom rules, followed by built-ins. Built-in rules target external symbols. You can explicitly name a first-party function in configuration. A rule cannot repair <a href="./known-limitations-scope-boundaries.html">a missing call edge</a>.</p>
+<p>For a resolved function, <code>@non_blocking</code> takes priority over <code>@blocking</code>, which takes priority over custom rules, followed by built-ins. Built-in rules target external symbols. You can explicitly name a first-party function in configuration. A rule cannot repair <a href="./supporting-systems.html#inspect-coverage">a missing call edge</a>.</p>
 
                     </main>
 
@@ -298,8 +298,6 @@ async def handler():
 
         <!-- Custom JS scripts -->
         <script src="theme/shortcuts-9daa05c5.js"></script>
-        <script src="theme/mermaid-9b5293fd.min.js"></script>
-        <script src="theme/mermaid-init-9890479c.js"></script>
 
 
 

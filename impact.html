@@ -28,7 +28,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/strato-7549d293.css">
+        <link rel="stylesheet" href="theme/strato-274020bf.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
+            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53897417.js"></script>
+        <script src="toc-d39dc26e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -274,7 +274,7 @@ async def dashboard() -&gt; str:
 <p>Start with the whole project. <a href="./appendix-d-configuration-schema.html#source-selection-and-python-version">Selecting files</a> limits the findings to paths touching those files. <a href="./suppressions.html">Waivers and baselines</a> can hide additional blockers. A cleared entry has no remaining findings <strong>within this analysis</strong>. Unknown targets, omitted dependencies or a partial selection can leave work invisible.</p>
 <p>Check the coverage line and use <code>strato check . --impact --strict</code> to fail on warnings or unresolved calls.</p>
 <p>An async function can also call a blocker directly, leaving a finding even when no helper appears in the ranking. Inspect such calls with <code>strato check . --all-paths</code>. Review module initialization separately. A first import may perform I/O once during startup, while another helper runs on every request. Counts measure reachability. Profile the application to measure frequency and latency.</p>
-<p>See <a href="./supporting-systems.html#impact-options">impact options and exits</a> and the <a href="./appendix-c-output-format-specifications.html#impact-json">JSON fields</a>.</p>
+<p>See <a href="./supporting-systems.html#exit-codes">exit codes</a> and the <a href="./appendix-c-output-format-specifications.html#impact-json">JSON fields</a>.</p>
 
                     </main>
 
@@ -328,8 +328,6 @@ async def dashboard() -&gt; str:
 
         <!-- Custom JS scripts -->
         <script src="theme/shortcuts-9daa05c5.js"></script>
-        <script src="theme/mermaid-9b5293fd.min.js"></script>
-        <script src="theme/mermaid-init-9890479c.js"></script>
 
 
 

@@ -28,7 +28,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/strato-7549d293.css">
+        <link rel="stylesheet" href="theme/strato-274020bf.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1c35bc7a.js";
+            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53897417.js"></script>
+        <script src="toc-d39dc26e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="strato"><a class="header" href="#strato">Strato</a></h1>
-<p><a href="https://missingtools.dev/strato/">Strato</a> is a <a href="./validation.html#performance-regression-checks">fast static analyzer</a> for blocking calls in async Python. It traces calls through chains of synchronous helpers across files without running your app. You can see where one slow request could stall other tasks on the same <code>asyncio</code> event loop.</p>
+<p><a href="https://missingtools.dev/strato/">Strato</a> is a fast static analyzer for blocking calls in async Python. It traces calls through chains of synchronous helpers across files without running your app. You can see where one slow request could stall other tasks on the same <code>asyncio</code> event loop.</p>
 <pre><code class="language-python">import time
 
 async def handler():
@@ -198,7 +198,7 @@ def helper():
 </code></pre>
 </div>
 
-<p>Strato shows the file, line, and call chain for each finding. Here, <code>STRATO002</code> on line 7 traces <code>handler → helper → time.sleep</code> and the check exits with code 1. A <a href="./known-limitations-scope-boundaries.html">clean run</a> covers only the calls Strato could resolve.</p>
+<p>Strato shows the file, line, and call chain for each finding. Here, <code>STRATO002</code> on line 7 traces <code>handler → helper → time.sleep</code> and the check exits with code 1. A <a href="./supporting-systems.html#inspect-coverage">clean run</a> covers only the calls Strato could resolve.</p>
 <p>On <code>main</code>, the <a href="./error-reporting-diagnostics.html#review-in-the-terminal">interactive review</a> opens in supported terminals. Press <strong>q</strong> to exit or use <code>--output text</code> for plain output.</p>
 <h3 id="advanced"><a class="header" href="#advanced">Advanced</a></h3>
 <p><a href="./installation.html">Run the unstable version or build from source</a>.</p>
@@ -249,8 +249,6 @@ def helper():
 
         <!-- Custom JS scripts -->
         <script src="theme/shortcuts-9daa05c5.js"></script>
-        <script src="theme/mermaid-9b5293fd.min.js"></script>
-        <script src="theme/mermaid-init-9890479c.js"></script>
 
 
 
