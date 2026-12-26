@@ -1,6 +1,7 @@
 # Strato performance benchmarks
 
-See the [peak memory comparison](memory-2026-12-26.md),
+See the [ty inference results](inference-2026-12-26.md),
+[earlier peak memory comparison](memory-2026-12-26.md),
 [installed-package benchmarks](performance-2026-12-26-fresh.md) and
 [earlier Linux results](performance-2026-12-26.md) for release comparisons,
 async-doctor measurements and profile-guided builds.
