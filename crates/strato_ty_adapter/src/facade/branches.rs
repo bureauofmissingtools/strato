@@ -125,25 +125,32 @@ impl SemanticCollector<'_, '_> {
         };
         // Parameter paths already track straight-line copies into fields,
         // including scoped invalidation when the receiver is mutated.
-        let key = self.parameter_path(name).or_else(|| {
-            // A closure reads the outer argument only when ty identifies
-            // that parameter as its sole reaching definition.
-            let def = self.local_definition(name)?;
-            let db = self.model.db();
-            let scope = def.scope(db);
-            if !def.kind(db).is_parameter_def()
-                || self.model.scope(name.into()) == Some(scope.file_scope_id(db))
-            {
-                return None;
-            }
-            let module = self.facade.load_module(self.model.file());
-            let outer = scope.node(db).as_function()?.node(&module);
-            Some(format!(
-                "<{}>{}",
-                u32::from(outer.start()),
-                name.as_name_expr()?.id
-            ))
-        })?;
+        let key = self
+            .parameter_path(name)
+            .or_else(|| {
+                (suffix == " is None")
+                    .then(|| self.optional_path(name))
+                    .flatten()
+            })
+            .or_else(|| {
+                // A closure reads the outer argument only when ty identifies
+                // that parameter as its sole reaching definition.
+                let def = self.local_definition(name)?;
+                let db = self.model.db();
+                let scope = def.scope(db);
+                if !def.kind(db).is_parameter_def()
+                    || self.model.scope(name.into()) == Some(scope.file_scope_id(db))
+                {
+                    return None;
+                }
+                let module = self.facade.load_module(self.model.file());
+                let outer = scope.node(db).as_function()?.node(&module);
+                Some(format!(
+                    "<{}>{}",
+                    u32::from(outer.start()),
+                    name.as_name_expr()?.id
+                ))
+            })?;
         Some((format!("{key}{suffix}"), expected))
     }
 
@@ -572,6 +579,63 @@ impl SemanticCollector<'_, '_> {
         }
     }
 
+    // A functools cache is a descriptor at runtime, even when ty
+    // exposes the wrapper rather than a bound method. The first
+    // explicit argument belongs after self, never in its place.
+    fn cached_method(
+        &self,
+        call: &ast::ExprCall,
+        f: &ast::StmtFunctionDef,
+        def: Option<Definition<'_>>,
+    ) -> bool {
+        let db = self.model.db();
+        if let [decorator] = f.decorator_list.as_slice()
+            && let Some(def) = def
+            && matches!(call.func.as_ref(), Expr::Attribute(a)
+                if a.value.as_name_expr().is_some_and(|n| n.id == "self"))
+        {
+            let model = SemanticModel::new(db, def.program_file(db));
+            let d = &decorator.expression;
+            let func = d.as_call_expr().map_or(d, |c| &*c.func);
+            matches!(
+                super::imported_symbol(&model, func, false).as_deref(),
+                Some("functools.lru_cache" | "functools.cache")
+            )
+        } else {
+            false
+        }
+    }
+
+    fn bind_receiver(
+        &self,
+        call: &ast::ExprCall,
+        f: &ast::StmtFunctionDef,
+        def: Option<Definition<'_>>,
+        out: &mut Arguments,
+    ) {
+        if let Expr::Attribute(attr) = &*call.func
+            && let Some(receiver) = f.parameters.iter_non_variadic_params().next()
+        {
+            let name = receiver.name().as_str();
+            let before = (out.known.len(), out.forwarded.len());
+            self.argument_facts(name, &attr.value, out);
+            self.forward_optional(&attr.value, name, out);
+            if before.1 == out.forwarded.len()
+                && !out.known[before.0..]
+                    .iter()
+                    .any(|(key, _)| predicates::exact(key).is_some())
+                && let Some(method) = def
+                && self
+                    .facade
+                    .project
+                    .contains_raw_file(method.file(self.model.db()))
+                && let Some(class) = classes::inherited_receiver(self, &attr.value, method)
+            {
+                out.known.push(predicates::dispatch_class(name, &class));
+            }
+        }
+    }
+
     pub(super) fn argument_bindings(
         &self,
         call: &ast::ExprCall,
@@ -614,15 +678,12 @@ impl SemanticCollector<'_, '_> {
         } else {
             return out;
         };
-        let bound = matches!(ty, Some(Type::BoundMethod(_) | Type::ClassLiteral(_)));
+        let cached = self.cached_method(call, f, def);
+        let bound = cached || matches!(ty, Some(Type::BoundMethod(_) | Type::ClassLiteral(_)));
         // An explicit instance access can bind self. Never infer a concrete
         // receiver from a method declaration alone, since subclasses inherit it.
-        if matches!(ty, Some(Type::BoundMethod(_)))
-            && f.decorator_list.is_empty()
-            && let Expr::Attribute(attr) = &*call.func
-            && let Some(receiver) = f.parameters.iter_non_variadic_params().next()
-        {
-            self.argument_facts(receiver.name().as_str(), &attr.value, &mut out);
+        if cached || (matches!(ty, Some(Type::BoundMethod(_))) && f.decorator_list.is_empty()) {
+            self.bind_receiver(call, f, def, &mut out);
         }
         if call.arguments.keywords.iter().any(|kw| kw.arg.is_none())
             && def.is_some_and(|d| self.facade.project.contains_raw_file(d.file(db)))
@@ -664,7 +725,50 @@ impl SemanticCollector<'_, '_> {
                 }
             }
         }
+        if !spread
+            && f.name.as_str() == "__init__"
+            && let Some(def) = def.or_else(|| classes::definition(self.model, &call.func))
+            && self.facade.project.contains_raw_file(def.file(db))
+        {
+            self.empty_mapping_defaults(def, call, f, &mut out);
+        }
         out
+    }
+
+    // A callback in a comprehension over an omitted empty mapping cannot
+    // mutate the receiver. Supply this extra condition only for a unique,
+    // local empty dictionary default. Never infer emptiness from its name.
+    fn empty_mapping_defaults(
+        &self,
+        def: Definition<'_>,
+        call: &ast::ExprCall,
+        f: &ast::StmtFunctionDef,
+        out: &mut Arguments,
+    ) {
+        let db = self.model.db();
+        let model = SemanticModel::new(db, def.program_file(db));
+        for (i, p) in f.parameters.iter_non_variadic_params().enumerate().skip(1) {
+            if let Some(Expr::Name(n)) = p.default()
+                && call.arguments.find_keyword(p.name().as_str()).is_none()
+                && i > call.arguments.args.len()
+                && let Some(r) = model.reaching_definitions(n)
+                && r.identifies_all_bindings()
+                && let [d] = r.definitions()
+                && d.file(db) == def.file(db)
+                && let Some(Expr::Dict(dict)) =
+                    d.kind(db).value(&self.facade.load_module(def.file(db)))
+                && dict.items.is_empty()
+            {
+                let facts = out
+                    .known
+                    .iter()
+                    .filter(|(key, yes)| *yes && key.ends_with(" is None"))
+                    .map(|(key, _)| (format!("<empty:{}>{key}", p.name()), true))
+                    .collect::<Vec<_>>();
+                out.known.extend(facts);
+                break;
+            }
+        }
     }
 }
 

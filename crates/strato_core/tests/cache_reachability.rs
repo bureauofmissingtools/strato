@@ -241,3 +241,95 @@ async def async_from_config_dict(hass: HomeAssistant):
         ]
     );
 }
+
+#[test]
+fn first_use_prefers_completed_receiver_await_but_keeps_independent_routes() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("pool.py"),
+        r"from contextlib import nullcontext
+import time
+
+def acquire():
+    time.sleep(1)
+    return object()
+
+class Pool:
+    def __init__(self):
+        self.slot = None
+    async def query(self, enabled=True):
+        if enabled:
+            if self.slot is None:
+                self.slot = acquire()
+        return [1]
+    async def load(self):
+        with nullcontext():
+            values = await self.query()
+        return values
+    async def names(self):
+        return await self.load()
+    async def listed(self):
+        for item in await self.names():
+            await self.load()
+    async def projected(self):
+        items = [x for x in await self.load()]
+        await self.query()
+    async def conditional(self, flag):
+        if flag:
+            await self.load()
+        await self.query()
+    async def independent(self, other: 'Pool'):
+        await other.load()
+        await self.query()
+    async def disabled(self):
+        return await self.query(False)
+    async def fallback(self):
+        await self.disabled()
+        await self.query()
+    async def cleared(self):
+        await self.load()
+        self.slot = None
+        await self.query()
+    async def rebound(self, other: 'Pool'):
+        await self.load()
+        self = other
+        await self.query()
+",
+    )
+    .unwrap();
+    let opts = AnalysisOptions {
+        public_api: true,
+        group_by_site: false,
+        ..AnalysisOptions::defaults()
+    };
+    let report = analyze_path_with_options(dir.path(), &opts).unwrap().report;
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let mut routes = report
+        .diagnostics
+        .into_iter()
+        .map(|d| {
+            d.chain
+                .iter()
+                .take_while(|step| step.function.starts_with("Pool."))
+                .map(|step| step.function.trim_start_matches("Pool."))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>();
+    routes.sort();
+    assert_eq!(
+        routes,
+        [
+            "cleared query",
+            "conditional query",
+            "fallback query",
+            "independent query",
+            "listed names load query",
+            "load query",
+            "names load query",
+            "projected load query",
+            "query",
+            "rebound query",
+        ]
+    );
+}

@@ -960,3 +960,59 @@ async def replaced(jobs: list[Future], g: Future):
         &["consuming", "delayed", "other", "replaced"],
     );
 }
+
+#[test]
+fn optional_receiver_fields_survive_only_unrelated_updates() {
+    assert_handlers(
+        r"
+import time
+REGISTRY = {}
+HOOKS = {}
+class Record:
+    def __init__(self, owner):
+        self.owner = owner
+def register(owner):
+    owner.index = 1
+    REGISTRY['current'] = owner
+class Reader:
+    def __init__(self, path=None, hooks=HOOKS, *, modify=False):
+        self.source = path
+        self.record = Record(self)
+        if modify:
+            self.mode = 'rw'
+        self.plugins = {name: hook(self) for name, hook in hooks.items()}
+        self.start()
+    def start(self):
+        register(self)
+        self.read()
+    def read(self):
+        self.status = 'reading'
+        if self.source is not None:
+            time.sleep(1)
+class Changed:
+    def __init__(self, path=None, modify=False):
+        self.path = path
+        if modify:
+            self.path = 'out'
+        self.read()
+    def read(self):
+        if self.path is not None:
+            time.sleep(2)
+class Escaped:
+    def __init__(self, hook, path=None):
+        self.path = path
+        hook(self)
+        self.read()
+    def read(self):
+        if self.path is not None:
+            time.sleep(3)
+async def default(): Reader()
+async def explicit(): Reader('out')
+async def override(hooks): Reader(hooks=hooks)
+async def spread(**kw): Reader(**kw)
+async def mutated(): Changed(modify=True)
+async def escaped(fn): Escaped(fn)
+",
+        &["escaped", "explicit", "mutated", "override", "spread"],
+    );
+}

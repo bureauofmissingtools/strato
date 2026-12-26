@@ -198,7 +198,15 @@ pub(crate) fn propagate_for_project(
             // Every enclosing scope must be a public class. A local coroutine
             // inside another function cannot be invoked as a module API.
             let name = function.qualified_name.as_str();
-            let public = name.split('.').all(|part| !part.starts_with('_'))
+            // Public managers expose both hooks through Python's async-with
+            // protocol even when an in-package caller uses that same API.
+            let public_name = match name.rsplit_once('.') {
+                Some((class, "__aenter__" | "__aexit__")) if graph.implicit_async.contains(&id) => {
+                    class
+                }
+                _ => name,
+            };
+            let public = public_name.split('.').all(|part| !part.starts_with('_'))
                 && name
                     .match_indices('.')
                     .all(|(end, _)| classes.contains(&name[..end]));
@@ -389,6 +397,27 @@ fn callee_facts<'g>(edge: &'g CallEdge, incoming: &[(String, bool)]) -> Facts<'g
     next
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ExecutionContext {
+    on_home_loop: bool,
+    primed: bool,
+}
+
+impl ExecutionContext {
+    // A bare property read in __init__ forces resolution. On subsequent
+    // accesses, don't speculate that a cached registry must rebuild it.
+    // Keep all explicit calls, including operations in the getter itself.
+    fn enter(self, graph: &CallGraph, edge: &CallEdge) -> Self {
+        let primed = self.primed
+            || (edge.kind == EdgeKind::PropertyAccess
+                && graph.primed.contains(&edge.to)
+                && !graph.nodes()[edge.from.0]
+                    .qualified_name
+                    .ends_with(".__init__"));
+        Self { primed, ..self }
+    }
+}
+
 /// One predecessor per (callable, async intervention, parameter context).
 /// A second sync call in the same coroutine is a separate intervention.
 /// Reconverging paths beyond it still share the shortest explanation.
@@ -396,7 +425,7 @@ struct Trace<'g> {
     node: NodeId,
     facts: Facts<'g>,
     widened: bool,
-    on_home_loop: bool,
+    context: ExecutionContext,
     warm: u64,
     // A shorter path entirely outside the selection must not hide a
     // longer path through a selected file that reaches the same target.
@@ -406,10 +435,20 @@ struct Trace<'g> {
 
 impl Trace<'_> {
     fn rules_out(&self, edge: &CallEdge) -> bool {
-        (self.on_home_loop
-            && edge.conditions.iter().any(|(key, expected)| {
-                !expected && key == strato_ty_adapter::predicates::HOME_ASSISTANT_LOOP
-            }))
+        (self.parent.is_some()
+            && edge
+                .conditions
+                .iter()
+                .any(|(key, _)| key == strato_ty_adapter::predicates::ENTRY_ONLY))
+            || (self.context.primed
+                && edge
+                    .conditions
+                    .iter()
+                    .any(|(key, _)| key == strato_ty_adapter::predicates::COLD_FACTORY))
+            || (self.context.on_home_loop
+                && edge.conditions.iter().any(|(key, expected)| {
+                    !expected && key == strato_ty_adapter::predicates::HOME_ASSISTANT_LOOP
+                }))
             || contradicts(&self.facts, &edge.conditions)
     }
 
@@ -418,7 +457,10 @@ impl Trace<'_> {
             node,
             facts: Facts::default(),
             widened: false,
-            on_home_loop: graph.home_assistant_entries.contains(&node),
+            context: ExecutionContext {
+                primed: false,
+                on_home_loop: graph.home_assistant_entries.contains(&node),
+            },
             warm: graph.caches.entry(node),
             in_selection,
             parent: None,
@@ -508,6 +550,17 @@ fn callback_boundary(graph: &CallGraph, edge: &CallEdge) -> Option<Site> {
     (!graph.nodes()[edge.to.0].is_async).then_some(invocation)
 }
 
+fn edge_priority(graph: &CallGraph, edge: &CallEdge) -> usize {
+    if graph
+        .repeats
+        .contains(&(edge.from, edge.location.start, edge.to))
+    {
+        3
+    } else {
+        1
+    }
+}
+
 fn trace_routes<'a>(
     graph: &CallGraph,
     outgoing: &[Vec<&CallEdge>],
@@ -560,7 +613,7 @@ fn trace_routes<'a>(
                 if !visited.insert((
                     node,
                     trace.in_selection,
-                    trace.on_home_loop,
+                    trace.context,
                     trace.warm,
                     trace.facts.clone(),
                 )) {
@@ -600,12 +653,16 @@ fn trace_routes<'a>(
                             visit(entry, reason);
                         }
                     } else {
+                        // A completed forwarder takes one extra hop. Visit it
+                        // first even on ties, retaining the direct path when
+                        // guards, selection or exclusions rule that route out.
+                        let step = edge_priority(graph, edge);
                         pending
-                            .entry((boundary, depth + 1))
+                            .entry((boundary, depth + step))
                             .or_default()
                             .push(Trace {
                                 node: edge.to,
-                                on_home_loop: queue[cursor].on_home_loop,
+                                context: queue[cursor].context.enter(graph, edge),
                                 warm,
                                 facts: callee_facts(edge, &queue[cursor].facts),
                                 widened: queue[cursor].widened,

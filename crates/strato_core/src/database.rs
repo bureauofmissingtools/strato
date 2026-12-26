@@ -72,9 +72,27 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
         BlockingCategory::FileIo,
     ),
     (
+        "codecs",
+        "open",
+        "Offload opening and using the encoded file to a worker thread",
+        BlockingCategory::FileIo,
+    ),
+    (
         "glob",
         "glob iglob",
         "Use run_in_executor",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "grp",
+        "getgrnam",
+        "Offload the group lookup",
+        BlockingCategory::Other,
+    ),
+    (
+        "importlib",
+        "reload",
+        "Reload modules outside the event loop",
         BlockingCategory::FileIo,
     ),
     (
@@ -175,6 +193,12 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
         BlockingCategory::FileIo,
     ),
     (
+        "mailbox.Maildir",
+        "add",
+        "Offload the mailbox write",
+        BlockingCategory::FileIo,
+    ),
+    (
         "pwd",
         "getpwnam",
         "Offload the user account lookup",
@@ -184,6 +208,12 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
         "shutil",
         "chown copy copy2 copyfile copyfileobj copymode copystat copytree disk_usage make_archive move rmtree unpack_archive which",
         "Use run_in_executor",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "ssl",
+        "create_default_context",
+        "Create the TLS context before starting the event loop or offload certificate loading",
         BlockingCategory::FileIo,
     ),
     (
@@ -199,6 +229,12 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
         BlockingCategory::FileIo,
     ),
     (
+        "zipfile",
+        "ZipFile",
+        "Offload opening the archive",
+        BlockingCategory::FileIo,
+    ),
+    (
         "zipfile.ZipFile",
         "extract extractall",
         "Offload archive extraction",
@@ -206,7 +242,7 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     ),
     (
         "tempfile._TemporaryFileWrapper",
-        "flush write",
+        "close flush write",
         "Offload the file operation",
         BlockingCategory::FileIo,
     ),
@@ -550,6 +586,13 @@ pub(crate) fn is_nonblocking(
     use strato_ty_adapter::predicates::BUFFERED_INPUT;
     if call.nonblocking_socket || uses_only_in_memory_ca_data(names, &call.arguments) {
         return true;
+    }
+    // Both constructors also accept inputs that do not imply disk I/O.
+    if names.contains("ssl.create_default_context") || names.contains("zipfile.ZipFile") {
+        return !call
+            .bindings
+            .iter()
+            .any(|(key, yes)| key == strato_ty_adapter::predicates::DISK_PATH && *yes);
     }
     if let Some((pos, kw)) = parser_stream(names) {
         return !requires_stream(conditions, call, &[pos, kw], "file");

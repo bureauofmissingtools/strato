@@ -186,6 +186,33 @@ impl<'db> SemanticCollector<'_, 'db> {
         def.kind(self.model.db()).is_function_def().then_some(*def)
     }
 
+    fn disk_path(&self, arg: &Expr) -> bool {
+        let path = |value: &Expr| {
+            value.is_string_literal_expr()
+                || value.is_f_string_expr()
+                || matches!(value, Expr::Call(c) if matches!(self.target(&c.func),
+                    ResolvedTarget::ExternalQualifiedNames(names) if names.iter().any(|n|
+                        matches!(n.as_str(), "pathlib.Path" | "pathlib.PosixPath" | "pathlib.WindowsPath" | "builtins.str"))))
+        };
+        if path(arg) {
+            return true;
+        }
+        let Some(def) = self.local_definition(arg) else {
+            return false;
+        };
+        let module = self.facade.load_module(def.file(self.model.db()));
+        match def.kind(self.model.db()) {
+            DefinitionKind::Assignment(a) if a.unpack().is_none() => path(a.value(&module)),
+            DefinitionKind::WithItem(item)
+                if !item.is_async() && item.target(&module).is_name_expr() =>
+            {
+                matches!(item.context_expr(&module), Expr::Call(c) if matches!(self.target(&c.func),
+                    ResolvedTarget::ExternalQualifiedNames(names) if names.contains("dask.utils.tmpfile")))
+            }
+            _ => false,
+        }
+    }
+
     fn call_inputs(
         &self,
         call: &ast::ExprCall,
@@ -204,6 +231,23 @@ impl<'db> SemanticCollector<'_, 'db> {
             bindings.known.extend_from_slice(&snapshot.fields);
         }
         if external {
+            if let ResolvedTarget::ExternalQualifiedNames(names) = target
+                && ((names.contains("zipfile.ZipFile")
+                    && call
+                        .arguments
+                        .find_argument_value("file", 0)
+                        .is_some_and(|file| self.disk_path(file)))
+                    || (names.contains("ssl.create_default_context")
+                        && ["cafile", "capath"].iter().any(|key| {
+                            call.arguments
+                                .find_keyword(key)
+                                .is_some_and(|arg| self.disk_path(&arg.value))
+                        })))
+            {
+                bindings
+                    .known
+                    .push((crate::predicates::DISK_PATH.into(), true));
+            }
             if let Expr::Attribute(attr) = call.func.as_ref()
                 && matches!(
                     super::HasType::inferred_type(&*attr.value, self.model),
@@ -299,6 +343,32 @@ impl<'db> SemanticCollector<'_, 'db> {
             .collect()
     }
 
+    fn unknown_call(&mut self, call: &ast::ExprCall, kind: Kind, usage: Use) {
+        if let Expr::Attribute(attr) = &*call.func {
+            self.connection_target(call, attr);
+            let index = self.calls.len();
+            self.emit_member(
+                &attr.value,
+                attr.attr.as_str(),
+                call.range(),
+                ResolvedTarget::Unknown,
+            );
+            let resolved = self.calls.len() > index;
+            if resolved {
+                self.calls[index].kind = kind;
+            }
+            self.member_site(attr, index, Some((call, usage)));
+            if resolved {
+                return;
+            }
+        } else if usage == Use::Value && call.func.is_name_expr() {
+            self.registry_invocation(call);
+        }
+        self.unresolved_sites.push(super::UnresolvedSite::explicit(
+            super::SourceLocation::from_range(call.range()),
+        ));
+    }
+
     pub(super) fn emit_call(
         &mut self,
         call: &ast::ExprCall,
@@ -337,6 +407,12 @@ impl<'db> SemanticCollector<'_, 'db> {
                 target = self.facade.definition_target(def);
             }
         } else if matches!(&target, ResolvedTarget::ExternalQualifiedNames(names)
+             if names.contains("dask.utils.tmpfile"))
+        {
+            if usage != Use::Context {
+                return;
+            }
+        } else if matches!(&target, ResolvedTarget::ExternalQualifiedNames(names)
              if crate::nonblocking::lazy_iterator(names, self.facade.project.python_version()))
         {
             if usage != Use::Iterate {
@@ -345,24 +421,15 @@ impl<'db> SemanticCollector<'_, 'db> {
         } else if resumed {
             return;
         }
+        if target.is_unknown()
+            && let Some(mapped) = self.mapped_call(call)
+        {
+            target = mapped;
+        }
         let kind = self.call_kind(call);
+        self.offloaded_stream(call, &mut target);
         if target.is_unknown() {
-            if let Expr::Attribute(attr) = &*call.func {
-                self.connection_target(call, attr);
-                let index = self.calls.len();
-                self.emit_member(&attr.value, attr.attr.as_str(), call.range(), target);
-                if let Some(fact) = self.calls.get_mut(index) {
-                    fact.kind = kind;
-                    self.member_site(attr, index, Some((call, usage)));
-                    return;
-                }
-            }
-            if let Expr::Attribute(attr) = &*call.func {
-                self.member_site(attr, self.calls.len(), Some((call, usage)));
-            }
-            self.unresolved_sites.push(super::UnresolvedSite::explicit(
-                super::SourceLocation::from_range(call.range()),
-            ));
+            self.unknown_call(call, kind, usage);
             return;
         }
         self.bind_local_arguments(call, &target);
@@ -533,29 +600,40 @@ impl<'db> SemanticCollector<'_, 'db> {
             }
         }
         let project_call = target.definition().is_some();
+        let pipe_wait = matches!(&target, ResolvedTarget::ExternalQualifiedNames(names)
+            if names.contains("subprocess.Popen.wait"));
         self.emit_call(call, target, usage, false);
         for keyword in &call.arguments.keywords {
             self.visit_expr(&keyword.value);
         }
         if let Expr::Attribute(attr) = &*call.func {
             self.visit_expr(&attr.value);
+            if attr.value.is_name_expr()
+                && !pipe_wait
+                && !(project_call && self.preserves_receiver(&call.func))
+            {
+                self.escape(&attr.value);
+            }
         } else {
             self.visit_expr(&call.func);
-        }
-        if let Expr::Attribute(attr) = &*call.func
-            && attr.value.is_name_expr()
-            && !(project_call && self.preserves_receiver(&call.func))
-        {
-            self.escape(&attr.value);
         }
         if type_check {
             return;
         }
-        for arg in &call.arguments.args {
-            self.escape(arg);
+        self.escape_arguments(call);
+    }
+
+    fn escape_arguments(&mut self, call: &ast::ExprCall) {
+        for (index, arg) in call.arguments.args.iter().enumerate() {
+            self.escape_argument(arg, call, index, None);
         }
         for kw in &call.arguments.keywords {
-            self.escape(&kw.value);
+            self.escape_argument(
+                &kw.value,
+                call,
+                0,
+                kw.arg.as_ref().map(ast::Identifier::as_str),
+            );
         }
     }
 

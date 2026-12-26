@@ -7,7 +7,8 @@
       [416, 410, "_io.BufferedWriter.write", ["distributed.core.Server.upload_file.func"], "distributed/core.py"],
       [416, 411, "_io.BufferedWriter.flush", ["distributed.core.Server.upload_file.func"], "distributed/core.py"],
       [416, 412, "os.fsync", ["distributed.core.Server.upload_file.func"], "distributed/core.py"],
-      [422, 1129, "os.remove", ["distributed.utils.import_file"], "distributed/utils.py"]
+      [422, 1129, "os.remove", ["distributed.utils.import_file"], "distributed/utils.py"],
+      [422, 1146, "importlib.reload", ["distributed.utils.import_file"], "distributed/utils.py"]
     ]
   },
   {
@@ -25,7 +26,9 @@
     "paths": [
       [962, 1002, "builtins.open", ["distributed.diagnostics.plugin._extract_data"], "distributed/diagnostics/plugin.py"],
       [962, 1003, "_io.BufferedWriter.write", ["distributed.diagnostics.plugin._extract_data"], "distributed/diagnostics/plugin.py"],
-      [962, 1008, "zipfile.ZipFile.extractall", ["distributed.diagnostics.plugin._extract_data"], "distributed/diagnostics/plugin.py"]
+      [962, 1008, "zipfile.ZipFile.extractall", ["distributed.diagnostics.plugin._extract_data"], "distributed/diagnostics/plugin.py"],
+      [962, 1001, "dask.utils.tmpfile", ["distributed.diagnostics.plugin._extract_data"], "distributed/diagnostics/plugin.py"],
+      [962, 1007, "zipfile.ZipFile", ["distributed.diagnostics.plugin._extract_data"], "distributed/diagnostics/plugin.py"]
     ]
   },
   {"module": "distributed/deploy/subprocess.py", "entry": "SubprocessWorker._start", "paths": []}

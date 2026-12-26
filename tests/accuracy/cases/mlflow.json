@@ -38,7 +38,83 @@
         "mlflow.tracking._tracking_service.utils._get_store",
         "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry.get_store",
         "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry._get_store_with_resolved_uri"
-      ], "mlflow/tracking/_tracking_service/registry.py", "STRATO004"]
+      ], "mlflow/tracking/_tracking_service/registry.py", "STRATO004"],
+      [31, 247, "codecs.open", [
+        "mlflow.anthropic.autolog.TracingSession.__init__",
+        "mlflow.tracking.client.MlflowClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.store",
+        "mlflow.tracking._tracking_service.utils._get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry.get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry._get_store_with_resolved_uri",
+        "mlflow.tracking._tracking_service.utils._get_file_store",
+        "mlflow.store.tracking.file_store.FileStore.__init__",
+        "mlflow.store.tracking.file_store.FileStore._create_default_experiment",
+        "mlflow.store.tracking.file_store.FileStore._create_experiment_with_id",
+        "mlflow.utils.file_utils.write_yaml"
+      ], "mlflow/utils/file_utils.py", "STRATO004"],
+      [31, 248, "yaml.dump", [
+        "mlflow.anthropic.autolog.TracingSession.__init__",
+        "mlflow.tracking.client.MlflowClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.store",
+        "mlflow.tracking._tracking_service.utils._get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry.get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry._get_store_with_resolved_uri",
+        "mlflow.tracking._tracking_service.utils._get_file_store",
+        "mlflow.store.tracking.file_store.FileStore.__init__",
+        "mlflow.store.tracking.file_store.FileStore._create_default_experiment",
+        "mlflow.store.tracking.file_store.FileStore._create_experiment_with_id",
+        "mlflow.utils.file_utils.write_yaml"
+      ], "mlflow/utils/file_utils.py", "STRATO004"],
+      [31, 129, "os.path.exists", [
+        "mlflow.anthropic.autolog.TracingSession.__init__",
+        "mlflow.tracking.client.MlflowClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.store",
+        "mlflow.tracking._tracking_service.utils._get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry.get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry._get_store_with_resolved_uri",
+        "mlflow.tracking._tracking_service.utils._get_file_store",
+        "mlflow.store.tracking.file_store.FileStore.__init__",
+        "mlflow.utils.file_utils.exists"
+      ], "mlflow/utils/file_utils.py", "STRATO004"],
+      [31, 208, "os.makedirs", [
+        "mlflow.anthropic.autolog.TracingSession.__init__",
+        "mlflow.tracking.client.MlflowClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.store",
+        "mlflow.tracking._tracking_service.utils._get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry.get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry._get_store_with_resolved_uri",
+        "mlflow.tracking._tracking_service.utils._get_file_store",
+        "mlflow.store.tracking.file_store.FileStore.__init__",
+        "mlflow.utils.file_utils.mkdir"
+      ], "mlflow/utils/file_utils.py", "STRATO004"],
+      [31, 210, "os.path.isdir", [
+        "mlflow.anthropic.autolog.TracingSession.__init__",
+        "mlflow.tracking.client.MlflowClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.store",
+        "mlflow.tracking._tracking_service.utils._get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry.get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry._get_store_with_resolved_uri",
+        "mlflow.tracking._tracking_service.utils._get_file_store",
+        "mlflow.store.tracking.file_store.FileStore.__init__",
+        "mlflow.utils.file_utils.mkdir"
+      ], "mlflow/utils/file_utils.py", "STRATO004"],
+      [31, 256, "time.sleep", [
+        "mlflow.anthropic.autolog.TracingSession.__init__",
+        "mlflow.tracking.client.MlflowClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.__init__",
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.store",
+        "mlflow.tracking._tracking_service.utils._get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry.get_store",
+        "mlflow.tracking._tracking_service.registry.TrackingStoreRegistry._get_store_with_resolved_uri",
+        "mlflow.tracking._tracking_service.utils._get_sqlalchemy_store",
+        "mlflow.store.tracking.sqlalchemy_store.SqlAlchemyStore.__init__",
+        "mlflow.store.db.utils.create_sqlalchemy_engine_with_retry"
+      ], "mlflow/store/db/utils.py", "STRATO004"]
     ]
   },
   {

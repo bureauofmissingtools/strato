@@ -32,7 +32,43 @@ impl Caches {
 }
 
 impl CallGraph {
+    // A direct await can be shorter by one hop than a preceding await
+    // forwarding to that same method. Restrict the preference to first-use
+    // initializers and their immediate wrappers on the same receiver.
+    fn index_repeats(&mut self, facts: &SemanticFacts) {
+        let files = &facts.caches;
+        let setup: BTreeSet<_> = files.values().flat_map(|f| &f.initializers).collect();
+        if setup.is_empty() {
+            return;
+        }
+        let forwards: BTreeSet<_> = files
+            .values()
+            .flat_map(|f| &f.forwards)
+            .map(|(a, b)| (a, b))
+            .collect();
+        let wrappers: BTreeSet<_> = forwards
+            .iter()
+            .filter_map(|&(a, b)| setup.contains(b).then_some(a))
+            .collect();
+        for (owner, previous, start, target) in files.values().flat_map(|f| &f.repeats) {
+            if (setup.contains(target) || wrappers.contains(target))
+                && forwards.contains(&(previous, target))
+                && let Some(from) = self.node_id(owner.as_str())
+                && let Some(to) = self.node_id(target.as_str())
+            {
+                self.repeats.insert((from, *start, to));
+            }
+        }
+    }
+
     pub(crate) fn index_caches(&mut self, facts: &SemanticFacts) {
+        self.index_repeats(facts);
+        self.primed = facts
+            .caches
+            .values()
+            .flat_map(|file| &file.primed)
+            .filter_map(|key| self.node_id(key.as_str()))
+            .collect();
         let files = &facts.caches;
         let mut eligible = BTreeSet::new();
         for file in files.values() {

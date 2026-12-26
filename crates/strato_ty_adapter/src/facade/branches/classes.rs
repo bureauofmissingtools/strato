@@ -184,10 +184,7 @@ pub(super) fn exact_test(
     Some(predicates::exact_test(&param, &class))
 }
 
-pub(in crate::facade) fn constructor(
-    model: &SemanticModel<'_>,
-    expr: &Expr,
-) -> Option<Vec<String>> {
+fn constructed_class<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Option<Definition<'db>> {
     let Expr::Call(call) = expr else {
         return None;
     };
@@ -203,7 +200,79 @@ pub(in crate::facade) fn constructor(
     if class != result {
         return None;
     }
-    ancestry(model, class)
+    Some(class)
+}
+
+pub(in crate::facade) fn constructor(
+    model: &SemanticModel<'_>,
+    expr: &Expr,
+) -> Option<Vec<String>> {
+    ancestry(model, constructed_class(model, expr)?)
+}
+
+// An external base can preclude a full nominal proof. A concrete
+// subclass can still override calls in an inherited project method.
+// Require a single, unmodified project chain down to that method.
+pub(super) fn inherited_receiver(
+    collector: &SemanticCollector<'_, '_>,
+    receiver: &Expr,
+    method: Definition<'_>,
+) -> Option<String> {
+    let model = collector.model;
+    let db = model.db();
+    let source = collector.facade.load_module(model.file());
+    let mut def = constructed_class(model, collector.origin(&source, receiver)?)?;
+    let mut key = None;
+    let mut inherited = false;
+    for _ in 0..8 {
+        let file = def.file(db);
+        if !collector.facade.project.contains_raw_file(file)
+            || file.is_stub(db)
+            || !def.scope(db).file_scope_id(db).is_global()
+        {
+            return None;
+        }
+        let DefinitionKind::Class(c) = def.kind(db) else {
+            return None;
+        };
+        let parsed = collector.facade.load_module(file);
+        let class = c.node(&parsed);
+        let [base] = class.bases() else { return None };
+        let source = source_text(db, file);
+        let text = &source.as_str()[class.range()];
+        if !class.decorator_list.is_empty()
+            || !class.keywords().is_empty()
+            || ["__new__", "__getattribute__", "__init_subclass__"]
+                .iter()
+                .any(|name| text.contains(name))
+            || (text.contains("__class__")
+                && class
+                    .body
+                    .iter()
+                    .filter_map(ruff_python_ast::Stmt::as_function_def_stmt)
+                    .any(|f| super::changes_class(f, source.as_str())))
+        {
+            return None;
+        }
+        if method.file(db) == file
+            && let DefinitionKind::Function(function) = method.kind(db)
+            && class.range().contains_range(function.node(&parsed).range())
+        {
+            key.as_ref()?;
+            inherited = true;
+        }
+        key.get_or_insert_with(|| class_key(file.path(db).as_ref(), class));
+        let owner = SemanticModel::new(db, def.program_file(db));
+        let Some(parent) = definition(&owner, base) else {
+            return if inherited && super::super::imported_symbol(&owner, base, false).is_some() {
+                key
+            } else {
+                None
+            };
+        };
+        def = parent;
+    }
+    None
 }
 
 pub(in crate::facade) fn literal(expr: &Expr) -> Option<Vec<String>> {

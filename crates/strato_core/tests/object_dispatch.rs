@@ -382,3 +382,162 @@ async def enabled(): request(Optional())
     );
     assert_eq!(paths(&dir), ["active time.sleep", "enabled time.sleep"]);
 }
+
+#[test]
+fn inherited_abstract_hook_only_applies_to_the_inherited_entry() {
+    let dir = project(
+        r"
+from abc import ABC, abstractmethod
+import time
+class Reader(ABC):
+    async def read(self): self.load()
+    @abstractmethod
+    def load(self): ...
+class File(Reader):
+    def load(self): time.sleep(1)
+class Memory(Reader):
+    def load(self): pass
+class Replaced(Reader):
+    async def read(self): pass
+    def load(self): time.sleep(2)
+async def safe(): await Memory().read()
+async def unknown(r: Reader): await r.read()
+",
+    );
+    let mut opts = options();
+    opts.public_api = true;
+    let output = analyze_path_with_options(dir.path(), &opts).unwrap();
+    let paths = output
+        .report
+        .diagnostics
+        .iter()
+        .map(|d| {
+            d.chain
+                .iter()
+                .map(|s| s.function.as_str())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(paths, [vec!["Reader.read", "File.load", "time.sleep"]]);
+}
+
+#[test]
+fn fallback_requires_missing_field_and_binds_literal_name() {
+    let dir = project(
+        r"
+import time
+class Config:
+    flag = False
+    def __init__(self): self.cache = {}
+    def __getattr__(self, name):
+        if name != 'safe': time.sleep(1)
+async def missing(): return Config().option
+async def guarded(): return Config().safe
+async def present(): return Config().flag
+async def instance(): return Config().cache
+async def assigned(x):
+    c = Config()
+    c.option = x
+    return c.option
+async def unknown(c): return c.option
+",
+    );
+    assert_eq!(paths(&dir), ["missing time.sleep"]);
+}
+
+#[test]
+fn inherited_async_method_uses_the_subclass_initializer() {
+    let dir = project(
+        r"
+try:
+    import redis
+except ImportError:
+    redis = None
+class Source:
+    def __init__(self): self.client = None
+    async def sizes(self, keys):
+        return sum(self.client.llen(k) for k in keys)
+class Remote(Source):
+    def __init__(self):
+        super().__init__()
+        self.client = self.make()
+    def make(self):
+        return redis.Redis()
+class Local(Source):
+    def __init__(self):
+        self.client = self.make()
+        self.client = []
+    def make(self):
+        return redis.Redis()
+async def other(keys): return await Local().sizes(keys)
+",
+    );
+    let mut opts = options();
+    opts.public_api = true;
+    let output = analyze_path_with_options(dir.path(), &opts).unwrap();
+    let paths = output
+        .report
+        .diagnostics
+        .iter()
+        .map(|d| {
+            d.chain
+                .iter()
+                .map(|s| s.function.as_str())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(paths, [vec!["Source.sizes", "redis.Redis.llen"]]);
+}
+
+#[test]
+fn external_ancestor_keeps_concrete_inherited_dispatch_separate_from_ancestry() {
+    let dir = project(
+        r"
+import time
+from plugin_base import Plugin
+class Parent(Plugin):
+    def check(self): time.sleep(1)
+    async def run(self): self.check()
+class Middle(Parent): pass
+class Safe(Middle):
+    def check(self): pass
+class Unsafe(Middle):
+    def check(self): open('local')
+class Magic(Middle):
+    def __new__(cls): return Middle()
+    def check(self): pass
+async def direct(): await Parent().run()
+async def safe():
+    obj = Safe()
+    await obj.run()
+async def unsafe(): await Unsafe().run()
+async def dynamic(): await Magic().run()
+async def annotated(obj: Safe): await obj.run()
+",
+    );
+    let report = analyze_path_with_options(dir.path(), &options())
+        .unwrap()
+        .report;
+    assert_eq!(report.warnings.len(), 1);
+    assert!(report.warnings[0].message.contains("plugin_base"));
+    let mut found: Vec<_> = report
+        .diagnostics
+        .iter()
+        .map(|d| {
+            (
+                d.chain[0].function.as_str(),
+                d.chain.last().unwrap().function.as_str(),
+            )
+        })
+        .collect();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            ("annotated", "time.sleep"),
+            ("direct", "time.sleep"),
+            ("dynamic", "time.sleep"),
+            ("unsafe", "builtins.open"),
+        ]
+    );
+}

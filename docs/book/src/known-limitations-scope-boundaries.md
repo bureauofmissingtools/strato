@@ -34,6 +34,14 @@ For otherwise clean inputs under the default policy, these are separate situatio
 
 Use [the fixture index](./appendix-b-acceptance-test-cases.md) to reproduce A31 and A51. Default checks of both fixtures exit 0.
 
+## Check the path before acting
+
+For a factory registered at startup, Strato can connect a lookup on the same registry to the registered function. A dynamic key can admit several possible implementations. Check which one your configuration selects. Plugins imported by name at runtime can remain invisible.
+
+For `async with`, Strato can follow both hooks on a directly constructed project class with a known class hierarchy. A type annotation alone does not establish which hooks run. Abstract bases, custom construction and decorated methods can prevent this inference.
+
+A cached lookup can appear on several paths. Strato prefers the first setup call it can identify and recognizes some properties evaluated in a constructor. It can miss later cache eviction or report work that a previous call already completed. Check the first invocation and any changes to the key.
+
 ## Give the analyzer the missing fact
 
 - **Unknown receiver.** Use a truthful type annotation, construct a known implementation or narrow a union with `isinstance`. An abstract file interface may also represent an in-memory stream.

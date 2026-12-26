@@ -1,6 +1,10 @@
 # Blocking functions
 
-The 366 general entries come from [the standard library rules](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Run `strato check --explain-coverage` for reviewed versions. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
+The 376 general entries come from [the standard library rules](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Run `strato check --explain-coverage` for reviewed versions. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
+
+For `zipfile.ZipFile`, Strato looks for a filesystem path. An in-memory archive or an unknown stream does not trigger the constructor rule. Extraction has a separate rule. For `ssl.create_default_context`, Strato needs a recognizable path passed as `cafile` or `capath`. A dynamically assembled trust configuration may escape detection.
+
+A worker can open a file and return it to the event loop. A later inline read or close can still block. The same applies to reading a synchronous subprocess pipe after waiting for the child. Strato checks for evidence of a pipe on that stream.
 
 JSON and YAML stream operations require evidence of a file-backed stream. Strato can follow a file opened in binary mode through a helper to a generic read. A cast to a buffered reader alone cannot prove that an in-memory stream supports `peek`.
 
@@ -153,9 +157,13 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | Public name | Suggested fix |
 |---|---|
 | `builtins.open` | Use aiofiles.open() |
+| `codecs.open` | Offload opening and using the encoded file to a worker thread |
+| `dagster_shared.yaml_utils.load_yaml_from_globs` | Offload YAML file discovery and loading |
+| `dask.utils.tmpfile` | Offload temporary file management |
 | `glob.glob` | Use run_in_executor |
 | `glob.iglob` | Use run_in_executor |
 | `importlib.machinery.SourceFileLoader.exec_module` | Load the module before starting the event loop or offload the import |
+| `importlib.reload` | Reload modules outside the event loop |
 | `io.BufferedRandom.flush` | Offload the file operation |
 | `io.BufferedRandom.read` | Offload the file operation |
 | `io.BufferedRandom.readinto` | Offload the file operation |
@@ -189,6 +197,7 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `io.open` | Use aiofiles.open() |
 | `json.dump` | Offload the file operation |
 | `json.load` | Offload the file operation |
+| `mailbox.Maildir.add` | Offload the mailbox write |
 | `os.access` | Use run_in_executor |
 | `os.chdir` | Use run_in_executor |
 | `os.chmod` | Use run_in_executor |
@@ -284,9 +293,11 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `shutil.which` | Use run_in_executor |
 | `ssl.SSLContext.load_cert_chain` | Load certificates before starting the event loop or offload the file access |
 | `ssl.SSLContext.load_verify_locations` | Load CA files before starting the event loop or offload the file access |
+| `ssl.create_default_context` | Create the TLS context before starting the event loop or offload certificate loading |
 | `tempfile.NamedTemporaryFile` | Offload file creation and access |
 | `tempfile.TemporaryDirectory` | Offload file creation and access |
 | `tempfile.TemporaryFile` | Offload file creation and access |
+| `tempfile._TemporaryFileWrapper.close` | Offload the file operation |
 | `tempfile._TemporaryFileWrapper.flush` | Offload the file operation |
 | `tempfile._TemporaryFileWrapper.write` | Offload the file operation |
 | `tempfile.mkdtemp` | Offload file creation and access |
@@ -295,6 +306,7 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `yaml.load` | Offload the file operation |
 | `yaml.safe_dump` | Offload the file operation |
 | `yaml.safe_load` | Offload the file operation |
+| `zipfile.ZipFile` | Offload opening the archive |
 | `zipfile.ZipFile.extract` | Offload archive extraction |
 | `zipfile.ZipFile.extractall` | Offload archive extraction |
 
@@ -302,6 +314,7 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 
 | Public name | Suggested fix |
 |---|---|
+| `dagster_shared.ipc.open_ipc_subprocess` | Start the subprocess outside the event loop |
 | `os.popen` | Use asyncio.create_subprocess_shell() |
 | `os.system` | Use asyncio.create_subprocess_shell() |
 | `os.wait` | Wait for the child process asynchronously |
@@ -396,6 +409,7 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `concurrent.futures.Future.result` | Use await asyncio.wrap_future(future) |
 | `concurrent.futures.as_completed` | Await wrapped futures with asyncio.wait |
 | `concurrent.futures.wait` | Await wrapped futures with asyncio.wait |
+| `grp.getgrnam` | Offload the group lookup |
 | `oscrypto.asymmetric.generate_pair` | Offload key generation |
 | `pwd.getpwnam` | Offload the user account lookup |
 | `queue.LifoQueue.get` | Use asyncio.Queue for async coordination |

@@ -50,7 +50,8 @@ import heavy as h
 ",
             ),
         ],
-        &["explicit", "reloaded"],
+        // The reload reads the source and then runs the module's sleep.
+        &["explicit", "reloaded", "reloaded"],
     );
 }
 

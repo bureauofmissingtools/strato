@@ -68,7 +68,9 @@ impl SemanticCollector<'_, '_> {
             let position = match name.as_str() {
                 "builtins.open" | "io.open" | "_io.open" | "os.fdopen" => 1,
                 "pathlib.Path.open" => 0,
-                "tempfile.NamedTemporaryFile" | "tempfile.TemporaryFile" => return Some(false),
+                "codecs.open" | "tempfile.NamedTemporaryFile" | "tempfile.TemporaryFile" => {
+                    return Some(false);
+                }
                 _ => continue,
             };
             let args = &call.arguments;
@@ -100,7 +102,13 @@ impl SemanticCollector<'_, '_> {
             "read"
                 if (!attr.value.is_attribute_expr() || call.arguments.is_empty())
                     && names.contains("typing.IO.read")
-                    && names.iter().all(|name| name.starts_with("typing.")) =>
+                    && names.iter().all(|name| {
+                        name.starts_with("typing.")
+                            || matches!(
+                                name.as_str(),
+                                "subprocess.Popen.stdout.read" | "subprocess.Popen.stderr.read"
+                            )
+                    }) =>
             {
                 names.insert("io.BufferedReader.read".into());
                 attr.value.as_ref()
@@ -130,5 +138,139 @@ impl SemanticCollector<'_, '_> {
             .known
             .push((predicates::BUFFERED_INPUT.to_owned(), true));
         self.argument_facts(predicates::BUFFERED_INPUT, source, bindings);
+    }
+}
+
+impl SemanticCollector<'_, '_> {
+    /// Only a PIPE produces a readable stream, and only the default binary
+    /// buffering gives us a `BufferedReader`. Never infer this from `IO` alone.
+    pub(super) fn popen_pipes(&self, call: &ExprCall) -> Option<Vec<&'static str>> {
+        let args = &call.arguments;
+        if args.args.len() > 1
+            || args.keywords.is_empty()
+            || !args.keywords.iter().any(|kw| {
+                kw.arg
+                    .as_ref()
+                    .is_some_and(|n| matches!(n.as_str(), "stdout" | "stderr"))
+            })
+            || args.keywords.iter().any(|kw| {
+                kw.arg.as_ref().is_none_or(|n| {
+                    matches!(
+                        n.as_str(),
+                        "text" | "encoding" | "errors" | "universal_newlines" | "bufsize"
+                    )
+                })
+            })
+            || !matches!(self.target(&call.func), ResolvedTarget::ExternalQualifiedNames(names)
+                if names.contains("subprocess.Popen"))
+        {
+            return None;
+        }
+        let pipes: Vec<_> = ["stdout", "stderr"]
+            .into_iter()
+            .filter(|name| {
+                args.find_keyword(name).is_some_and(|kw| {
+                    super::imported_symbol(self.model, &kw.value, false).as_deref()
+                        == Some("subprocess.PIPE")
+                })
+            })
+            .collect();
+        (!pipes.is_empty()).then_some(pipes)
+    }
+
+    /// A worker opens the file, but operating on the returned stream is
+    /// synchronous. At a join a real file on one reachable arm suffices.
+    pub(super) fn offloaded_stream(&self, call: &ExprCall, target: &mut ResolvedTarget) {
+        let Some(attr) = call.func.as_attribute_expr() else {
+            return;
+        };
+        let op = attr.attr.as_str();
+        if !matches!(op, "read" | "close")
+            || !(target.is_unknown()
+                || matches!(target, ResolvedTarget::ExternalQualifiedNames(names)
+                if names.iter().all(|n| n.starts_with("typing."))))
+        {
+            return;
+        }
+        let Some(name) = attr.value.as_name_expr() else {
+            return;
+        };
+        let Some(defs) = self.model.reaching_definitions(name) else {
+            return;
+        };
+        let db = self.model.db();
+        let module = self.facade.load_module(self.model.file());
+        for def in defs.definitions() {
+            if def.file(db) != self.model.file()
+                || matches!(def.kind(db), ty_python_core::definition::DefinitionKind::Assignment(a) if a.unpack().is_some())
+            {
+                continue;
+            }
+            if let Some(Expr::Await(wait)) = def.kind(db).value(&module)
+                && let Some(job) = wait.value.as_call_expr()
+                && self.opens_in_worker(job)
+            {
+                *target = super::external(format!("io.BufferedReader.{op}"));
+                return;
+            }
+        }
+    }
+
+    fn opens_in_worker(&self, job: &ExprCall) -> bool {
+        let args = &job.arguments;
+        if !args.keywords.is_empty() {
+            return false;
+        }
+        let [func, _, Expr::StringLiteral(mode)] = (match args.args.as_ref() {
+            [Expr::NoneLiteral(_), tail @ ..] => tail,
+            args => args,
+        }) else {
+            return false;
+        };
+        if !matches!(mode.value.to_str(), "rb" | "br")
+            || !matches!(self.target(func), ResolvedTarget::ExternalQualifiedNames(names)
+                if names.contains("builtins.open") || names.contains("io.open"))
+        {
+            return false;
+        }
+        let target = self.target(&job.func);
+        if args.args.len() == 4 {
+            return super::is_executor(&target);
+        }
+        if let ResolvedTarget::ExternalQualifiedNames(names) = target {
+            return names.contains("asyncio.to_thread")
+                || names.contains("asyncio.threads.to_thread");
+        }
+        let db = self.model.db();
+        let Some(def) = crate::callbacks::callable(self.model, &job.func) else {
+            return false;
+        };
+        let ty_python_core::definition::DefinitionKind::Function(function) = def.kind(db) else {
+            return false;
+        };
+        let module = self.facade.load_module(def.file(db));
+        let f = function.node(&module);
+        if !job.func.is_attribute_expr()
+            || f.is_async
+            || f.parameters.iter_non_variadic_params().count() != 2
+        {
+            return false;
+        }
+        let Some(rest) = f.parameters.vararg.as_ref() else {
+            return false;
+        };
+        let model = ty_python_semantic::SemanticModel::new(db, def.program_file(db));
+        super::caches::forwards_job(f, |call| {
+            let parameter = |expr: &Expr| {
+                expr.as_name_expr().is_some_and(|name| {
+                    model.reaching_definitions(name).is_some_and(|defs|
+                    matches!(defs.definitions(), [def] if def.kind(db).is_parameter_def()))
+                })
+            };
+            matches!(call.arguments.args.as_ref(), [_, callback, Expr::Starred(tail)]
+                if parameter(callback) && parameter(&tail.value)
+                && tail.value.as_name_expr().is_some_and(|n| n.id.as_str() == rest.name.as_str()))
+                && super::is_executor(&self.facade.reference(&model, &call.func))
+        })
     }
 }

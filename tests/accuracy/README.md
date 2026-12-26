@@ -20,7 +20,7 @@ Each scan uses `check . --public-api --all-paths --no-cache --python-version 3.1
 
 ## Application cases
 
-The 20 added projects cover 13,770 Python files. Five reviewers compared the output with source, grouping repeated paths by operation and checking callers, guards and worker boundaries. The JSON cases check 172 paths and 43 quiet entries. Some quiet entries exercise unknown dispatch. Silence there does not prove safety.
+The 20 added projects cover 13,770 Python files. Five reviewers compared the output with source, grouping repeated paths by operation and checking callers, guards and worker boundaries. The JSON cases check 186 paths and 43 quiet entries. Some quiet entries exercise unknown dispatch. Silence there does not prove safety.
 
 A second Home Assistant scan adds a temporary [caller](reviews.py) outside the framework. Its call to the same frame helper must still reach the cross-thread future wait. Both scans require the template worker join and check the same in-package callers. They also check every path ending at the three environment probes. Seven public entries can each reach three filesystem checks during YAML package loading. Four paths through system information can race with the executor warming the caches. Any other caller reaching those probes fails the check.
 

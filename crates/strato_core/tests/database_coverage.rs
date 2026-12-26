@@ -178,6 +178,10 @@ fn every_documented_builtin_resolves_from_its_public_spelling() {
             } else {
                 format!("{name}(stream)")
             }
+        } else if name == "ssl.create_default_context" {
+            format!("{name}(cafile='ca.pem')")
+        } else if name == "zipfile.ZipFile" {
+            format!("{name}('archive.zip')")
         } else if owner == "boto3.client" {
             format!("{owner}('s3').{member}()")
         } else if matches!(owner, "socket.socket" | "sqlalchemy.orm.scoped_session")
@@ -187,7 +191,9 @@ fn every_documented_builtin_resolves_from_its_public_spelling() {
         } else {
             format!("{name}()")
         };
-        if matches!(
+        if name == "dask.utils.tmpfile" {
+            writeln!(source, "    with {invocation}: pass").unwrap();
+        } else if matches!(
             member,
             "as_completed" | "iterdir" | "walk" | "fwalk" | "rglob" | "glob"
         ) {
@@ -460,7 +466,10 @@ async def safe(other):
         .map(|d| (d.intervention_location.line, d.terminal_location.line))
         .collect();
     lines.sort_unstable();
-    assert_eq!(lines, [4, 5, 6, 7, 9, 10, 11, 13].map(|line| (14, line)));
+    assert_eq!(
+        lines,
+        [4, 5, 6, 7, 9, 10, 11, 12, 13].map(|line| (14, line))
+    );
 }
 
 #[test]
@@ -496,4 +505,36 @@ async def safe(unknown):
         .map(|d| d.primary_location.line)
         .collect();
     assert_eq!(lines, (6..=15).collect::<Vec<_>>());
+}
+
+#[test]
+fn context_and_iteration_require_execution_and_file_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"import asyncio, dask.utils, io, os, ssl, zipfile
+async def run(other):
+    ssl.create_default_context()
+    ssl.create_default_context(cafile=None, cadata='cert')
+    ssl.create_default_context(capath='certs')
+    zipfile.ZipFile(io.BytesIO())
+    zipfile.ZipFile(other)
+    dask.utils.tmpfile()
+    with dask.utils.tmpfile(extension='zip') as name:
+        zipfile.ZipFile(file=name)
+    ignored = os.walk('.')
+    other.extend(ignored)
+    names = (m for m in os.walk('path'))
+    ssl.create_default_context(cafile=other)
+    list(names)
+    await asyncio.to_thread(ssl.create_default_context, cafile='worker.pem')
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let mut lines: Vec<_> = result
+        .report
+        .diagnostics
+        .iter()
+        .map(|d| d.terminal_location.line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [5, 9, 10, 13]);
 }

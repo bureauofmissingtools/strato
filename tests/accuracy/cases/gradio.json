@@ -36,7 +36,9 @@
     "entry": "GradioMultiPartParser.parse",
     "paths": [
       [705, 705, "os.stat"],
-      [720, 720, "pathlib.Path.unlink"]
+      [720, 720, "pathlib.Path.unlink"],
+      [695, 647, "tempfile.NamedTemporaryFile", ["gradio.route_utils.GradioMultiPartParser.on_headers_finished"], "gradio/route_utils.py"],
+      [719, 719, "tempfile._TemporaryFileWrapper.close"]
     ]
   }
 ]

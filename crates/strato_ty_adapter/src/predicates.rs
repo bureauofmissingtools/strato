@@ -7,6 +7,11 @@
 const TYPES: &str = " types ";
 const TEST: &str = " isinstance ";
 const EXACT: &str = " type is ";
+/// A concrete subclass inherits this async entry. An explicit call must
+/// use only the receiver provided by that invocation.
+pub const ENTRY_ONLY: &str = " inherited entry";
+/// A registered callback in a memoized lookup needs evidence of first use.
+pub const COLD_FACTORY: &str = " cold factory";
 pub(crate) const CURRENT_THREAD: &str = " current thread";
 /// Ambient fact supplied only for Home Assistant event-loop entries.
 pub const HOME_ASSISTANT_LOOP: &str = " homeassistant loop";
@@ -14,6 +19,8 @@ pub const HOME_ASSISTANT_LOOP: &str = " homeassistant loop";
 pub const FUTURE_READY: &str = " future ready";
 /// This invocation only inspects or changes local SQLite state.
 pub const SQLITE_LOCAL: &str = " sqlite local";
+/// The argument identifies a filesystem path.
+pub const DISK_PATH: &str = " disk path";
 /// Receiver of a generic read or cast that requires proven file backing.
 pub const BUFFERED_INPUT: &str = " buffered input";
 const OPAQUE: &str = " opaque";
@@ -67,6 +74,16 @@ pub(crate) fn stable_guard(key: &str) -> String {
 // Field paths are local to a single argument. Bound their depth so that
 // recursive wrapping (f(Box(x))) has a finite set of traversal states.
 pub(crate) const MAX_FIELDS: usize = 3;
+
+// Inherited dispatch can be known even when the full ancestry is not.
+// Never use a dispatch-only fact for type tests or coverage reconciliation.
+pub(crate) fn dispatch_class(parameter: &str, class: &str) -> (String, bool) {
+    (format!("{parameter} receiver direct:{class}"), true)
+}
+
+pub(crate) fn receiver(key: &str) -> Option<(&str, &str)> {
+    exact(key).or_else(|| key.split_once(" receiver "))
+}
 
 pub(crate) fn exact(key: &str) -> Option<(&str, &str)> {
     let (path, types) = key.split_once(TYPES)?;
@@ -153,7 +170,7 @@ pub fn entails(facts: &[(String, bool)], conditions: &[(String, bool)]) -> bool 
         if let Some((path, class)) = key.strip_prefix(DISPATCH).and_then(|s| s.split_once(' ')) {
             return facts
                 .iter()
-                .filter_map(|(k, _)| exact(k))
+                .filter_map(|(k, _)| receiver(k))
                 .any(|(p, ty)| p == path && (ty == class) == *expected);
         }
         contradicts_one(facts, key, !*expected)
@@ -184,7 +201,7 @@ fn contradicts_one(facts: &[(String, bool)], key: &str, expected: bool) -> bool 
         return false;
     }
     if let Some(pair) = key.strip_prefix(DISPATCH).and_then(|s| s.split_once(' ')) {
-        return expected != facts.iter().any(|(k, _)| exact(k) == Some(pair));
+        return expected != facts.iter().any(|(k, _)| receiver(k) == Some(pair));
     }
     if key.starts_with(" init ") {
         return key.rsplit_once(' ').is_some_and(|(init, param)| {

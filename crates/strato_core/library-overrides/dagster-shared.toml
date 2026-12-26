@@ -1,0 +1,13 @@
+module = "dagster_shared"
+
+[[base.blocking]]
+owner = "dagster_shared.yaml_utils"
+members = ["load_yaml_from_globs"]
+category = "file-io"
+help = "Offload YAML file discovery and loading"
+
+[[base.blocking]]
+owner = "dagster_shared.ipc"
+members = ["open_ipc_subprocess"]
+category = "subprocess"
+help = "Start the subprocess outside the event loop"

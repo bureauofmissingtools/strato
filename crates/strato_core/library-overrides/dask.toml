@@ -1,0 +1,7 @@
+module = "dask"
+
+[[base.blocking]]
+owner = "dask.utils"
+members = ["tmpfile"]
+category = "file-io"
+help = "Offload temporary file management"

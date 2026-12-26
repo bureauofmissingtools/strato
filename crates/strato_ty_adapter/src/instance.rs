@@ -12,7 +12,7 @@ use ty_python_semantic::{
     types::{Type, TypeDefinition},
 };
 
-use crate::facade::{StratoTyFacade, imported_symbol, module_name};
+use crate::facade::{StratoTyFacade, imported_symbol, member_types, module_name};
 
 /// A path component obtained from an unannotated helper can leave the type of
 /// the whole join unknown. Accept a single, straight-line return of a string.
@@ -66,8 +66,11 @@ pub(crate) fn joined_path<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Optio
     for _ in 0..8 {
         if let Expr::Name(name) = current {
             let reaching = model.reaching_definitions(name)?;
-            let [def] = reaching.definitions() else {
-                return None;
+            let def = match reaching.definitions() {
+                [def] => def,
+                [a, b] if path_variant(model, *a, *b) => a,
+                [a, b] if path_variant(model, *b, *a) => b,
+                _ => return None,
             };
             if !reaching.identifies_all_bindings() || def.file(db) != model.file() {
                 return None;
@@ -87,6 +90,11 @@ pub(crate) fn joined_path<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Optio
         }
         string_component(model, &join.right)?;
         current = &join.left;
+        if let Expr::Attribute(field) = current
+            && let Some(path) = property_type(model, field)
+        {
+            return Some(path);
+        }
         let ty = current.inferred_type(model)?;
         if let Type::NominalInstance(_) = ty
             && let Some(TypeDefinition::StaticClass(class)) =
@@ -104,7 +112,10 @@ pub(crate) fn joined_path<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Optio
     None
 }
 
-fn named_definition<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Option<Definition<'db>> {
+pub(crate) fn named_definition<'db>(
+    model: &SemanticModel<'db>,
+    expr: &Expr,
+) -> Option<Definition<'db>> {
     let name = expr.as_name_expr()?;
     let defs = definitions_for_name(
         model,
@@ -278,4 +289,182 @@ pub(crate) fn instance_alias(
         _ => return None,
     };
     Some(format!("{receiver}.{}", attr.attr))
+}
+
+// An optional reassignment such as p = p.with_suffix(ext) preserves a
+// concrete Path only when the receiver reaches the very same initial binding.
+fn path_variant<'db>(
+    model: &SemanticModel<'db>,
+    initial: Definition<'db>,
+    update: Definition<'db>,
+) -> bool {
+    let db = model.db();
+    let DefinitionKind::Assignment(a) = update.kind(db) else {
+        return false;
+    };
+    if a.unpack().is_some() || update.file(db) != model.file() {
+        return false;
+    }
+    let module = parsed_module(db, update.python_file(db)).load(db);
+    let Some(method) = a
+        .value(&module)
+        .as_call_expr()
+        .and_then(|call| call.func.as_attribute_expr())
+    else {
+        return false;
+    };
+    matches!(
+        method.attr.as_str(),
+        "with_suffix" | "with_name" | "with_stem"
+    ) && method
+        .value
+        .as_name_expr()
+        .and_then(|name| model.reaching_definitions(name))
+        .is_some_and(|defs| defs.identifies_all_bindings() && defs.definitions() == [initial])
+}
+
+/// Limit return inference to unresolved operations on path-valued properties.
+/// A single synchronous return is enough to ask ty for the type in its own module.
+pub(crate) fn property_path<'db>(
+    model: &SemanticModel<'db>,
+    attr: &ruff_python_ast::ExprAttribute,
+) -> Option<Type<'db>> {
+    let field = attr.value.as_attribute_expr()?;
+    if !matches!(
+        attr.attr.as_str(),
+        "read_text"
+            | "write_text"
+            | "read_bytes"
+            | "write_bytes"
+            | "open"
+            | "exists"
+            | "is_file"
+            | "is_dir"
+            | "mkdir"
+            | "unlink"
+            | "stat"
+            | "touch"
+    ) {
+        return None;
+    }
+    property_type(model, field)
+}
+
+fn property_type<'db>(
+    model: &SemanticModel<'db>,
+    field: &ruff_python_ast::ExprAttribute,
+) -> Option<Type<'db>> {
+    let db = model.db();
+    let env = model.program_environment();
+    if matches!(
+        field.value.inferred_type(model),
+        Some(Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_))
+    ) {
+        return None;
+    }
+    let member =
+        ty_python_semantic::types::ide_support::static_member_type_for_attribute(model, field)
+            .filter(|t| matches!(t, Type::PropertyInstance(_)))
+            .or_else(|| {
+                let name = field.value.as_name_expr()?;
+                let defs = model.reaching_definitions(name)?;
+                let [def] = defs.definitions() else {
+                    return None;
+                };
+                let DefinitionKind::Assignment(a) = def.kind(db) else {
+                    return None;
+                };
+                if a.unpack().is_some() || def.file(db) != model.file() {
+                    return None;
+                }
+                let parsed = parsed_module(db, def.python_file(db)).load(db);
+                let method =
+                    crate::callbacks::callable(model, &a.value(&parsed).as_call_expr()?.func)?;
+                let mut ty = returned_type(model, method, false)?;
+                if let Type::Union(union) = ty {
+                    let mut items = union.elements(db).iter().filter(|t| !t.is_none(db));
+                    ty = *items.next()?;
+                    if items.next().is_some() {
+                        return None;
+                    }
+                }
+                if !matches!(ty, Type::NominalInstance(_)) {
+                    return None;
+                }
+                let TypeDefinition::StaticClass(class) = ty.definition(db, &env)? else {
+                    return None;
+                };
+                let DefinitionKind::Class(c) = class.kind(db) else {
+                    return None;
+                };
+                let parsed = parsed_module(db, class.python_file(db)).load(db);
+                let class_ty = c
+                    .node(&parsed)
+                    .inferred_type(&SemanticModel::new(db, class.program_file(db)))?;
+                member_types(db, model.program(), class_ty)
+                    .get(field.attr.as_str())
+                    .copied()
+            })?;
+    let Type::PropertyInstance(property) = member else {
+        return None;
+    };
+    let TypeDefinition::Function(getter) = property.getter(db)?.definition(db, &env)? else {
+        return None;
+    };
+    let ty = returned_type(model, getter, true)?;
+    let TypeDefinition::StaticClass(class) = ty.definition(db, &env)? else {
+        return None;
+    };
+    (matches!(ty, Type::NominalInstance(_))
+        && class.file(db).path(db).is_vendored_path()
+        && class.name(db)? == "Path"
+        && module_name(db, class.program_file(db))? == "pathlib")
+        .then_some(ty)
+}
+
+fn returned_type<'db>(
+    model: &SemanticModel<'db>,
+    def: Definition<'db>,
+    property: bool,
+) -> Option<Type<'db>> {
+    let db = model.db();
+    let DefinitionKind::Function(f) = def.kind(db) else {
+        return None;
+    };
+    let parsed = parsed_module(db, def.python_file(db)).load(db);
+    let f = f.node(&parsed);
+    let (last, body) = f.body.split_last()?;
+    let model = SemanticModel::new(db, def.program_file(db));
+    if f.returns.is_some()
+        || f.is_async
+        || !body.iter().all(|s| {
+            matches!(s, Stmt::Import(_) | Stmt::ImportFrom(_))
+                || matches!(s, Stmt::Expr(e) if e.value.is_string_literal_expr())
+        })
+    {
+        return None;
+    }
+    let [decorator] = f.decorator_list.as_slice() else {
+        return None;
+    };
+    let TypeDefinition::StaticClass(kind) = decorator
+        .expression
+        .inferred_type(&model)?
+        .definition(db, &model.program_environment())?
+    else {
+        return None;
+    };
+    if !kind.file(db).path(db).is_vendored_path()
+        || module_name(db, kind.program_file(db))? != "builtins"
+        || !matches!(
+            (property, kind.name(db)?.as_ref()),
+            (true, "property") | (false, "staticmethod" | "classmethod")
+        )
+    {
+        return None;
+    }
+    last.as_return_stmt()?
+        .value
+        .as_deref()?
+        .inferred_type(&model)
 }

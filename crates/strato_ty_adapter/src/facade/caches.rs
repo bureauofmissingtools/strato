@@ -1,5 +1,7 @@
 //! Successful calls in the outer suite dominate subsequent statements.
 //! Never infer ordering from the relative offsets of nested expressions.
+mod receiver;
+
 use super::{ResolvedTarget, SemanticCollector, module_name};
 use crate::{
     callbacks::{self, Use},
@@ -12,6 +14,14 @@ use std::collections::BTreeSet;
 /// Only run-local evidence. A definition key includes both file and offset.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CacheFacts {
+    /// Getter explicitly evaluated for its side effects in a constructor.
+    pub primed: BTreeSet<DefinitionKey>,
+    /// Methods with guarded first-use assignment to a receiver field.
+    pub initializers: BTreeSet<DefinitionKey>,
+    /// Unconditional await of another method on the same receiver.
+    pub forwards: Vec<(DefinitionKey, DefinitionKey)>,
+    /// Caller, earlier completed receiver method, later receiver call offset and target.
+    pub repeats: Vec<(DefinitionKey, DefinitionKey, u32, DefinitionKey)>,
     /// Module-level, synchronous, single-key functools caches.
     pub cached: BTreeSet<DefinitionKey>,
     /// Any observed invalidation prevents reuse of the affected cache.
@@ -60,11 +70,65 @@ impl SemanticCollector<'_, '_> {
         DefinitionKey::new(format!("{}:{scope}", self.model.file_path()))
     }
 
+    fn factory_evidence(&mut self, f: &StmtFunctionDef, first: usize) {
+        if f.name.as_str() == "__init__" && f.decorator_list.is_empty() {
+            for target in f
+                .body
+                .iter()
+                .take_while(|stmt| value(stmt).is_some())
+                .filter_map(|stmt| {
+                    let Stmt::Expr(e) = stmt else { return None };
+                    let attr = e.value.as_attribute_expr()?;
+                    if attr.value.as_name_expr()?.id.as_str() != "self" {
+                        return None;
+                    }
+                    self.calls[first..]
+                        .iter()
+                        .find(|call| {
+                            call.location.start == u32::from(attr.attr.start())
+                                && matches!(
+                                    call.kind,
+                                    AdapterCallKind::DescriptorRead
+                                        | AdapterCallKind::AttributeRead
+                                )
+                        })?
+                        .target
+                        .definition()
+                })
+            {
+                self.caches.primed.insert(target.clone());
+            }
+        }
+        if let [decorator] = f.decorator_list.as_slice()
+            && let Some(deco) = decorator.expression.as_call_expr()
+            && api(&self.target(&deco.func), "functools.lru_cache")
+            && match deco.arguments.find_argument_value("maxsize", 0) {
+                None | Some(Expr::NoneLiteral(_)) => true,
+                Some(Expr::NumberLiteral(lit)) => {
+                    matches!(&lit.value, ruff_python_ast::Number::Int(n) if n.as_usize().is_some_and(|v|v>0))
+                }
+                _ => false,
+            }
+        {
+            self.guard_cached_factories(first);
+        }
+    }
+
     pub(super) fn cache_evidence(&mut self, f: &StmtFunctionDef, first: usize) {
+        self.factory_evidence(f, first);
         let Some(scope) = self.scope.as_deref() else {
             return;
         };
         let top = !scope.contains('.');
+        if !top && f.is_async && f.decorator_list.is_empty() {
+            receiver::collect(
+                &mut self.caches,
+                f,
+                &self.calls[first..],
+                self.model.file_path(),
+                scope,
+            );
+        }
         if top
             && !f.is_async
             && f.parameters.is_empty()
@@ -77,7 +141,10 @@ impl SemanticCollector<'_, '_> {
         if scope.starts_with("HomeAssistant.async_add_executor_job@")
             && module_name(self.model.db(), self.model.program_file()).as_deref()
                 == Some("homeassistant.core")
-            && forwards_job(f, &self.calls[first..])
+            && forwards_job(f, |call| {
+                resolved(&self.calls[first..], call)
+                    .is_some_and(|c| c.is_event_loop_run_in_executor)
+            })
         {
             self.caches.executor = Some(DefinitionKey::new(format!(
                 "{}:{scope}",
@@ -179,7 +246,7 @@ fn worker<'a>(call: &ExprCall, fact: &'a AdapterCallSemantic) -> Option<&'a Defi
 
 // The application job launcher must actually forward the callback and
 // return the future that gather waits for. A lookalike no-op is insufficient.
-fn forwards_job(f: &StmtFunctionDef, calls: &[AdapterCallSemantic]) -> bool {
+pub(super) fn forwards_job(f: &StmtFunctionDef, executor: impl Fn(&ExprCall) -> bool) -> bool {
     let Some(callback) = f.parameters.iter_non_variadic_params().nth(1) else {
         return false;
     };
@@ -195,7 +262,7 @@ fn forwards_job(f: &StmtFunctionDef, calls: &[AdapterCallSemantic]) -> bool {
         };
         matches!(call.arguments.args.as_ref(), [Expr::NoneLiteral(_),Expr::Name(target),..]
             if target.id.as_str() == callback.name().as_str())
-            && resolved(calls, call).is_some_and(|c| c.is_event_loop_run_in_executor)
+            && executor(call)
     };
     if submitted(result) {
         return true;

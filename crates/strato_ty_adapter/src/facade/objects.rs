@@ -2,6 +2,7 @@
 //! construction and copies from proven parameters. A declared annotation
 //! never constitutes evidence that a particular override was selected.
 mod dispatch;
+mod optional;
 
 use super::{
     SemanticCollector,
@@ -143,6 +144,7 @@ pub(super) struct ContextCall {
 
 #[derive(Default, Clone)]
 pub(super) struct Locals {
+    optional: optional::OptionalFields,
     values: BTreeMap<Root, Object>,
     reads: BTreeMap<TextSize, Option<Object>>,
     pub(super) type_mutation: bool,
@@ -202,6 +204,18 @@ impl<'db> SemanticCollector<'_, 'db> {
             Expr::Call(call) => {
                 if let Some(buffered_reader) = self.file_open_mode(call) {
                     return Some(Object::new(Source::File { buffered_reader }));
+                }
+                if let Some(pipes) = self.popen_pipes(call) {
+                    let mut child = Object::new(Source::Exact(vec!["subprocess.Popen".into()]));
+                    for pipe in pipes {
+                        child.fields.insert(
+                            pipe.into(),
+                            Object::new(Source::File {
+                                buffered_reader: true,
+                            }),
+                        );
+                    }
+                    return Some(child);
                 }
                 let types = classes::constructor(self.model, origin)?;
                 let mut result = Object::new(Source::Exact(types));
@@ -502,6 +516,10 @@ impl<'db> SemanticCollector<'_, 'db> {
         let Some(mut owner) = self.object(&attr.value) else {
             return;
         };
+        if matches!(&root,Root::Parameter(name) if name=="self") {
+            self.load_optional(&attr.value);
+            self.objects.optional.write(attr);
+        }
         if self.objects.depth != 1 || self.facade.property_accessor(self.model, attr).is_some() {
             owner.invalidate();
         } else {
@@ -518,10 +536,24 @@ impl<'db> SemanticCollector<'_, 'db> {
     }
 
     pub(super) fn escape(&mut self, expr: &Expr) {
+        self.invalidate_object(expr, None);
+    }
+    fn invalidate_object(
+        &mut self,
+        expr: &Expr,
+        argument: Option<(&ast::ExprCall, usize, Option<&str>)>,
+    ) {
         if !expr.is_name_expr() {
             return;
         }
         let Some(root) = self.root(expr) else { return };
+        if matches!(&root,Root::Parameter(name) if name=="self") {
+            if let Some((call, index, kw)) = argument {
+                self.register_receiver(expr, call, index, kw);
+            } else {
+                self.objects.optional.clear();
+            }
+        }
         if let Some(mut obj) = self.object(expr) {
             obj.invalidate();
             self.objects.values.insert(root, obj);

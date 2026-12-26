@@ -162,3 +162,124 @@ async def memory(): return apply(json.load, io.StringIO())
     );
     assert!(hits.is_empty(), "{hits:?}");
 }
+
+#[test]
+fn only_unmodified_subprocess_pipes_are_buffered_readers() {
+    let hits = operations(
+        r"import io, subprocess
+from subprocess import Popen, PIPE
+async def worker(command):
+    child = Popen(command, stdout=PIPE, stderr=subprocess.PIPE)
+    child.wait()
+    child.stdout.read()
+    child.stderr.read(0)
+    child.stderr.read()
+    child.stdout = io.BytesIO()
+    child.stdout.read()
+    subprocess.Popen(command).stdout.read()
+    child = Popen(command, stdout=PIPE, bufsize=0)
+    child.stdout.read()
+",
+    );
+    let reads = hits
+        .iter()
+        .filter(|(_, name)| {
+            name.rsplit_once('.')
+                .is_some_and(|(_, method)| method == "read")
+        })
+        .map(|h| h.0)
+        .collect::<Vec<_>>();
+    assert_eq!(reads, [6, 8], "{hits:?}");
+}
+
+#[test]
+fn closing_the_result_of_an_offloaded_open_runs_inline() {
+    let hits = operations(
+        r"import asyncio, io
+from typing import IO, cast, Callable
+class Scheduler:
+    loop: asyncio.AbstractEventLoop
+    def run(self, fn: Callable, *args) -> asyncio.Future:
+        task = self.loop.run_in_executor(None, fn, *args)
+        return task
+    def ignore(self, fn: Callable, *args) -> asyncio.Future:
+        return self.loop.run_in_executor(None, io.BytesIO)
+async def task(pool: Scheduler, cond, name):
+    reader: IO[bytes]
+    if cond:
+        reader = await pool.run(open, name, 'rb')
+    else:
+        reader = cast(IO[bytes], io.BytesIO())
+    reader.close()
+    other = await pool.ignore(open, name, 'rb')
+    other.close()
+    data = await asyncio.to_thread(open, name, 'rb')
+    data.close()
+",
+    );
+    assert_eq!(
+        hits,
+        [
+            (16, "io.BufferedReader.close".into()),
+            (20, "io.BufferedReader.close".into())
+        ]
+    );
+}
+
+#[test]
+fn path_properties_follow_a_single_lookup_but_not_arbitrary_methods() {
+    let hits = operations(
+        r"from pathlib import Path
+class Root:
+    @property
+    def directory(self):
+        return Path('data')
+class Item(Root):
+    @classmethod
+    def find(cls, key):
+        return items.get(key)
+class Virtual:
+    def mkdir(self): pass
+class Other(Root):
+    @property
+    def directory(self):
+        return Virtual()
+items: dict[str, Item] = {}
+async def run(item: Item, other: Other):
+    item.directory.mkdir()
+    other.directory.mkdir()
+    result = Item.find('key')
+    if result:
+        result.directory.mkdir()
+",
+    );
+    assert_eq!(
+        hits,
+        [
+            (18, "pathlib.Path.mkdir".into()),
+            (22, "pathlib.Path.mkdir".into())
+        ]
+    );
+}
+
+#[test]
+fn path_join_accepts_only_a_variant_of_the_same_path() {
+    let hits = operations(
+        r"from pathlib import Path
+class Item:
+    @property
+    def directory(self):
+        return Path('data')
+async def inspect(item: Item, other, flag):
+    entry = item.directory / 'record'
+    if flag:
+        entry = entry.with_suffix('.json')
+    entry.stat()
+    entry = item.directory / 'new'
+    if flag:
+        entry = other.with_suffix('.yaml')
+    entry.stat()
+",
+    );
+    assert_eq!(hits, [(10, "pathlib.Path.stat".into())]);
+}

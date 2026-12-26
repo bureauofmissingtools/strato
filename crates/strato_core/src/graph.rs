@@ -121,6 +121,9 @@ pub struct CallEdge {
 pub struct CallGraph {
     imports: imports::Imports,
     pub(crate) caches: caches::Caches,
+    pub(crate) primed: std::collections::BTreeSet<NodeId>,
+    // Later direct receiver calls preceded by a first-use forwarder.
+    pub(super) repeats: std::collections::BTreeSet<(NodeId, u32, NodeId)>,
     nodes: Vec<CallGraphNode>,
     // Lookup only. The nodes vector defines output order.
     node_by_identity: HashMap<String, NodeId>,
@@ -131,6 +134,7 @@ pub struct CallGraph {
     // Only the entry determines the ambient loop. Calling into framework
     // code from another application does not change threads.
     pub(crate) home_assistant_entries: std::collections::BTreeSet<NodeId>,
+    pub(crate) implicit_async: std::collections::BTreeSet<NodeId>,
     pub(crate) submitted: std::collections::BTreeSet<NodeId>,
     pub(crate) dependencies: std::collections::BTreeSet<NodeId>,
 }

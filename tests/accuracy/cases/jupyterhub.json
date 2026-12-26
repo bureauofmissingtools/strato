@@ -5,7 +5,11 @@
     "paths": [
       [1173, 1233, "subprocess.Popen", ["jupyterhub.auth.LocalAuthenticator.add_system_user"], "jupyterhub/auth.py"],
       [1173, 1234, "subprocess.Popen.wait", ["jupyterhub.auth.LocalAuthenticator.add_system_user"], "jupyterhub/auth.py"],
-      [1170, 1199, "pwd.getpwnam", ["jupyterhub.auth.LocalAuthenticator.system_user_exists", "jupyterhub.auth.LocalAuthenticator._getpwnam"], "jupyterhub/auth.py"]
+      [1170, 1199, "pwd.getpwnam", [
+        "jupyterhub.auth.LocalAuthenticator.system_user_exists",
+        "jupyterhub.auth.LocalAuthenticator._getpwnam"
+      ], "jupyterhub/auth.py"],
+      [1173, 1236, "io.BufferedReader.read", ["jupyterhub.auth.LocalAuthenticator.add_system_user"], "jupyterhub/auth.py"]
     ]
   },
   {

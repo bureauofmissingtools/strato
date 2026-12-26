@@ -268,6 +268,9 @@ impl<'a> GraphBuilder<'a> {
         let Some(kind) = edge_kind(call.kind, self.graph.nodes()[to.0].kind) else {
             return;
         };
+        if call.kind == SemanticCallKind::ImplicitDunder && self.graph.nodes()[to.0].is_async {
+            self.graph.implicit_async.insert(to);
+        }
         if self.graph.nodes()[to.0].blocking_status != BlockingStatus::KnownNonBlocking {
             for invocation in &call.invoked {
                 let selector = &invocation.selector;

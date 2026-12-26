@@ -54,6 +54,32 @@ impl SemanticCollector<'_, '_> {
     /// Only invoke known synchronous callbacks. Calling an async function here
     /// produces a discarded coroutine, not execution of its body.
     pub(super) fn consumer(&mut self, call: &ast::ExprCall, names: &BTreeSet<String>, usage: Use) {
+        // Feeding a multipart stream can invoke these registered callbacks
+        // synchronously. Construction and finalization alone do not dispatch.
+        if names.iter().any(|name| {
+            matches!(
+                name.as_str(),
+                "python_multipart.multipart.MultipartParser.write"
+                    | "python_multipart.MultipartParser.write"
+                    | "multipart.multipart.MultipartParser.write"
+            )
+        }) && matches!(call.arguments.args.as_ref(), [data] if !matches!(data, Expr::BytesLiteral(b) if b.value.is_empty()))
+        {
+            self.registered_callbacks(
+                call,
+                &[
+                    "on_part_begin",
+                    "on_part_data",
+                    "on_part_end",
+                    "on_header_begin",
+                    "on_header_field",
+                    "on_header_value",
+                    "on_header_end",
+                    "on_headers_finished",
+                    "on_end",
+                ],
+            );
+        }
         let callback = names.iter().find_map(|name| match name.as_str() {
             "builtins.sorted" | "builtins.max" | "builtins.min" | "builtins.list.sort" => {
                 if (call.arguments.args.len() == 1 && empty(&call.arguments.args[0]))
@@ -160,7 +186,7 @@ pub(super) fn empty(expr: &Expr) -> bool {
     }
 }
 
-fn suspended(model: &SemanticModel<'_>, arg: &Expr) -> bool {
+pub(super) fn suspended(model: &SemanticModel<'_>, arg: &Expr) -> bool {
     let Some(def) = callbacks::callable(model, arg) else {
         return false;
     };

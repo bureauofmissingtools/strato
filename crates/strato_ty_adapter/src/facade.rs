@@ -10,6 +10,7 @@ mod enrollment;
 pub(crate) use enrollment::FactMemo;
 pub use enrollment::{Dependency, Enrollment, ProjectSemantics};
 mod execution;
+mod hooks;
 mod imports;
 mod members;
 pub(crate) mod objects;
@@ -286,6 +287,7 @@ impl StratoTyFacade {
                 bindings: BTreeMap::new(),
                 deferred: Vec::new(),
             };
+            collector.index_registries(parsed.suite());
             collector.visit_body(parsed.suite());
             collector.finish();
             // Only the working copy can grow during receiver dispatch.
@@ -443,6 +445,15 @@ impl StratoTyFacade {
             && let Some(alias) = crate::instance::task_method(self, model, expr)
         {
             return external(alias);
+        }
+        if resolved.is_unknown()
+            && let Expr::Attribute(attr) = expr
+            && let Some(path) = crate::instance::property_path(model, attr)
+            && let Some(TypeDefinition::Function(method)) = member_types(db, model.program(), path)
+                .get(attr.attr.as_str())
+                .and_then(|member| member.definition(db, &model.program_environment()))
+        {
+            return self.definition_target(method);
         }
         // Typeshed exposes inherited methods via the private C base for
         // inferred contexts, but via SSLContext for annotated receivers.
@@ -604,7 +615,7 @@ impl StratoTyFacade {
 // project membership and target classification outside the tracked query:
 // they can change during enrollment even within one Salsa revision.
 #[salsa::tracked(returns(ref), no_eq)]
-fn member_types<'db>(
+pub(crate) fn member_types<'db>(
     db: &'db dyn ty_python_semantic::Db,
     program: ty_python_semantic::Program<'db>,
     receiver: Type<'db>,
@@ -1060,6 +1071,7 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                                 self.visit_expr(target);
                             }
                             if w.is_async {
+                                self.async_context_hooks(&item.context_expr);
                                 continue;
                             }
                             for member in ["__enter__", "__exit__"] {

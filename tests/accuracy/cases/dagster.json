@@ -53,7 +53,20 @@
       [97, 85, "yaml.dump", [
         "dagster._grpc.client.ephemeral_grpc_api_client",
         "dagster._core.instance_for_test.instance_for_test"
-      ], "dagster/_core/instance_for_test.py"]
+      ], "dagster/_core/instance_for_test.py"],
+      [97, 62, "dagster_shared.yaml_utils.load_yaml_from_globs", [
+        "dagster._grpc.client.ephemeral_grpc_api_client",
+        "dagster._core.instance_for_test.instance_for_test",
+        "dagster._core.instance.DagsterInstance.from_config",
+        "dagster._core.instance.ref.InstanceRef.from_dir",
+        "dagster._core.instance.config.dagster_instance_config"
+      ], "dagster/_core/instance/config.py"],
+      [97, 1482, "dagster_shared.ipc.open_ipc_subprocess", [
+        "dagster._grpc.client.ephemeral_grpc_api_client",
+        "dagster._grpc.server.GrpcServerProcess.__init__",
+        "dagster._grpc.server.GrpcServerProcess.start_server_process",
+        "dagster._grpc.server.open_server_process"
+      ], "dagster/_grpc/server.py", "STRATO004"]
     ]
   },
   {

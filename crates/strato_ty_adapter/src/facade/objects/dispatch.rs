@@ -3,6 +3,9 @@
 //! on each individual route, including when simulating a migration.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
+mod fallback;
+mod inherited;
+mod registries;
 mod resources;
 
 use super::{Arguments, Object, SemanticCollector, Source, classes};
@@ -26,6 +29,7 @@ pub(crate) struct Dispatch {
     sites: Arc<Vec<Site>>,
     sqlite_apis: bool,
     resources: resources::Resources,
+    registries: registries::Registries,
 }
 
 impl Dispatch {
@@ -40,6 +44,9 @@ impl Dispatch {
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 struct Class {
     parent: Option<String>,
+    local_parent: bool,
+    inherited: inherited::Hooks,
+    fallback: Option<BTreeSet<String>>,
     // A shadowing attribute, including an unsupported decorator, must
     // never expose the inherited implementation.
     members: BTreeMap<String, Option<Member>>,
@@ -58,6 +65,7 @@ struct Site {
     index: usize,
     conditions: usize,
     receiver: Object,
+    inherited_only: bool,
     member: String,
     usage: Option<Use>,
     args: Vec<(usize, Arguments)>,
@@ -78,6 +86,7 @@ impl SemanticCollector<'_, '_> {
             && self.facade.project.contains_raw_file(parent.file(db))
         {
             let parsed = self.facade.load_module(parent.file(db));
+            entry.local_parent = parent.file(db) == self.model.file();
             entry.parent = Some(classes::class_key(
                 parent.file(db).path(db).as_ref(),
                 c.node(&parsed),
@@ -160,6 +169,8 @@ impl SemanticCollector<'_, '_> {
             }
         }
         let key = classes::class_key(self.model.file_path().as_ref(), class);
+        entry.index_fallback(class);
+        entry.inherited = self.inherited_hooks(class, &entry);
         self.index_resources(class, &entry);
         self.dispatch.classes.insert(key, Arc::new(entry));
     }
@@ -170,7 +181,17 @@ impl SemanticCollector<'_, '_> {
         index: usize,
         method: Option<(&ast::ExprCall, Use)>,
     ) {
-        let Some(receiver) = self.object(&attr.value) else {
+        if method.is_some() {
+            self.registry_receiver(attr, index);
+        }
+        let (receiver, inherited_only) = if let Some(obj) = self.object(&attr.value) {
+            (obj, false)
+        } else if !self.resuming.is_empty()
+            && method.is_some()
+            && let Some(path) = self.inherited_field(&attr.value)
+        {
+            (Object::new(Source::Parameter(path)), true)
+        } else {
             return;
         };
         let mut args = Vec::new();
@@ -222,6 +243,7 @@ impl SemanticCollector<'_, '_> {
             index,
             conditions: self.calls[index].conditions.len(),
             receiver,
+            inherited_only,
             member: attr.attr.to_string(),
             usage,
             args,
@@ -236,6 +258,11 @@ fn lookup<'a>(
     mut class: &'a str,
     name: &str,
 ) -> Option<&'a Member> {
+    // An incomplete base hierarchy proves only overrides declared
+    // on the actual receiver. Do not select a different inherited body.
+    if let Some(key) = class.strip_prefix("direct:") {
+        return classes.get(key)?.members.get(name)?.as_ref();
+    }
     for _ in 0..32 {
         let entry = classes.get(class)?;
         if let Some(member) = entry.members.get(name) {
@@ -345,8 +372,8 @@ impl Flow {
             return;
         };
         for (key, _) in &call.bindings {
-            if let Some((path, class)) = predicates::exact(key)
-                && class.starts_with("class:")
+            if let Some((path, class)) = predicates::receiver(key)
+                && (class.starts_with("class:") || class.starts_with("direct:class:"))
             {
                 self.send(target.as_str(), path, class);
             }
@@ -388,7 +415,9 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
             }
         }
     }
+    registries::resolve(files);
     resources::resolve(files, &classes);
+    inherited::resolve(files, &classes, &flow);
     for ((i, j), class) in direct {
         let file = &mut *files[i];
         let site = &file.dispatch.sites[j];
@@ -409,6 +438,10 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
                 }
                 *original = site.specialize(original, member, None);
             }
+        } else if let Some(entry) = classes.get(&class)
+            && let Some(call) = site.fallback(entry, &file.calls[site.index])
+        {
+            file.calls[site.index] = call;
         }
     }
     // With no parameter-dependent sites, evidence propagation cannot add
@@ -436,7 +469,9 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
         for (i, j) in flow.uses[&caller].sites.clone() {
             let file = &mut *files[i];
             let site = &file.dispatch.sites[j];
-            if !matches!(&site.receiver.source,Source::Parameter(name) if name==path) {
+            if site.inherited_only
+                || !matches!(&site.receiver.source,Source::Parameter(name) if name==path)
+            {
                 continue;
             }
             let Some(member) = lookup(&classes, class, &site.member) else {
@@ -493,7 +528,8 @@ fn reconcile_coverage(
             let Source::Parameter(receiver) = &site.receiver.source else {
                 continue;
             };
-            if site.usage.is_some()
+            if !site.inherited_only
+                && site.usage.is_some()
                 && call.target.is_unknown()
                 && inputs.iter().all(|&(f, c)| {
                     files[f].calls[c].bindings.iter().any(|(key, _)| {
