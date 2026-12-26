@@ -160,6 +160,84 @@ impl StratoProject {
         Ok(fresh)
     }
 
+    /// Check the resolver's external inputs, including missing imports.
+    /// The caller must separately validate the entire discovery manifest.
+    #[must_use]
+    pub fn external_inputs_valid(&self) -> bool {
+        use ruff_db::Db as _;
+        use ty_project::Db as _;
+        let Some(system) = self
+            .db
+            .system()
+            .as_any()
+            .downcast_ref::<crate::snapshot::SnapshotSystem>()
+        else {
+            return false;
+        };
+        // An ignore-file change could expose a previously unindexed script.
+        system
+            .sources
+            .values()
+            .all(|text| !text.contains("/// script"))
+            && self
+                .db
+                .project()
+                .script_files(&self.db)
+                .iter()
+                .next()
+                .is_none()
+            && system
+                .observations
+                .as_ref()
+                .is_some_and(|log| log.valid(&system.os))
+            && self
+                .all_scripts_accounted_for(&system.sources)
+                .unwrap_or(false)
+    }
+
+    // Prove a fresh ty index would still contain no PEP 723 scripts. A
+    // changed or omitted Python file (e.g. an ignored .pyw) forces the full
+    // index comparison in resume. Only skip ty default excluded directories.
+    fn all_scripts_accounted_for(
+        &self,
+        sources: &BTreeMap<Utf8PathBuf, Arc<String>>,
+    ) -> std::io::Result<bool> {
+        let mut dirs = vec![self.root.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir)? {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                let path = entry.path();
+                if kind.is_dir() {
+                    if !matches!(
+                        path.file_name().and_then(|s| s.to_str()),
+                        Some(
+                            ".venv"
+                                | "venv"
+                                | ".git"
+                                | ".hg"
+                                | ".svn"
+                                | ".tox"
+                                | ".nox"
+                                | "node_modules"
+                        )
+                    ) {
+                        dirs.push(path);
+                    }
+                } else if matches!(
+                    path.extension().and_then(|s| s.to_str()),
+                    Some("py" | "pyi" | "pyw")
+                ) && !path
+                    .to_str()
+                    .is_some_and(|p| sources.contains_key(camino::Utf8Path::new(p)))
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     fn refresh(&mut self, sources: &BTreeMap<Utf8PathBuf, Arc<String>>) -> bool {
         use crate::snapshot::SnapshotSystem;
         use ruff_db::Db as _;

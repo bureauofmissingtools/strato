@@ -300,10 +300,82 @@ struct ProjectGraph {
 }
 
 /// Incremental in-memory state for sequential checks in one environment.
-/// Every request repeats discovery, policy, graph construction and reporting.
+/// Every request repeats discovery. A validated, unchanged request can reuse
+/// the previous response. A miss rebuilds the graph and report.
 #[derive(Default)]
 pub struct AnalysisSession {
     project: Option<strato_ty_adapter::project::StratoProject>,
+    inputs: Option<CheckInputs>,
+}
+
+struct CheckInputs {
+    manifest: types::FileManifest,
+    options: AnalysisOptions,
+    dependencies: dependencies::Inputs,
+    libraries: BTreeMap<String, overrides::Selection>,
+    roots: Vec<Utf8PathBuf>,
+}
+
+impl AnalysisSession {
+    fn begin(
+        &mut self,
+        manifest: &types::FileManifest,
+        options: &AnalysisOptions,
+    ) -> Option<types::FileManifest> {
+        self.inputs = None;
+        (!options.no_cache
+            && manifest.config.session_enabled
+            && options.baseline.is_none()
+            && manifest.config.baseline.is_none()
+            && options.write_baseline.is_none()
+            && manifest.config.blocking.libraries.is_empty())
+        .then(|| manifest.clone())
+    }
+
+    /// Rediscover a fixed command's inputs. On a miss pass this same snapshot
+    /// to analysis, so an edit never requires two reads of the project.
+    pub fn rediscover(
+        &self,
+        paths: &[impl AsRef<std::path::Path>],
+        options: &AnalysisOptions,
+    ) -> Result<(types::FileManifest, bool), discovery::DiscoverError> {
+        let previous = self
+            .inputs
+            .as_ref()
+            .map_or(&[][..], |i| i.manifest.files.as_slice());
+        let manifest = discovery::rediscover(paths, options, previous)?;
+        let valid = self.unchanged(&manifest, options);
+        Ok((manifest, valid))
+    }
+
+    fn unchanged(&self, manifest: &types::FileManifest, options: &AnalysisOptions) -> bool {
+        let (Some(inputs), Some(project)) = (&self.inputs, &self.project) else {
+            return false;
+        };
+        if inputs.options != *options
+            || inputs.manifest != *manifest
+            || !inputs.dependencies.valid()
+            || !project.external_inputs_valid()
+        {
+            return false;
+        }
+        let mut facade = strato_ty_adapter::facade::StratoTyFacade::new(project.clone());
+        if manifest.config.cache_enabled && !parser::cache_complete(&facade, manifest) {
+            return false;
+        }
+        let mut current = manifest.clone();
+        let mut warnings = Vec::new();
+        apply_overrides(&mut current.config, options).is_ok()
+            && overrides::select(
+                &mut facade,
+                &mut current,
+                options,
+                &mut warnings,
+                &Ok(inputs.roots.clone()),
+            )
+            .is_ok_and(|libs| libs == inputs.libraries)
+            && warnings.is_empty()
+    }
 }
 
 fn prepare_project<'scope>(
@@ -312,9 +384,11 @@ fn prepare_project<'scope>(
     mut manifest: types::FileManifest,
     options: &AnalysisOptions,
 ) -> Result<ProjectGraph, AnalysisError> {
+    let mut session = session;
+    let original = session.as_mut().and_then(|s| s.begin(&manifest, options));
     apply_overrides(&mut manifest.config, options)?;
-    let session = session.filter(|_| !options.no_cache && manifest.config.session_enabled);
-    let mut parsed = if let Some(state) = session {
+    let mut session = session.filter(|_| !options.no_cache && manifest.config.session_enabled);
+    let mut parsed = if let Some(state) = &mut session {
         let parsed = parser::resume(&manifest, state.project.take())?;
         state.project = Some(parsed.facade.project().clone());
         parsed
@@ -375,16 +449,54 @@ fn prepare_project<'scope>(
     coverage.dependency_files = dependencies.loaded;
     coverage.skipped.extend(dependencies.skipped);
     manifest.files.extend(dependencies.files);
+    if let (Some(state), Some(original)) = (session, original)
+        && !warnings.iter().any(|w| {
+            matches!(
+                w,
+                AnalysisWarning::Adapter { .. } | AnalysisWarning::LibraryOverride { .. }
+            )
+        })
+    {
+        state.inputs = Some(CheckInputs {
+            manifest: original,
+            options: options.clone(),
+            dependencies: dependencies.inputs,
+            libraries: libraries.clone(),
+            roots: roots.to_vec(),
+        });
+    }
     coverage.library_overrides = libraries;
     coverage.site_packages = site_packages.ok();
-    let mut graph = graph_builder::build_call_graph(
+    let graph = build_graph(
+        &manifest,
         &parsed.syntax_by_path,
         &semantics,
+        &dependency_paths,
+    )?;
+    Ok(ProjectGraph {
+        filter,
+        manifest,
+        syntax_by_path: parsed.syntax_by_path,
+        graph,
+        warnings,
+        coverage,
+    })
+}
+
+fn build_graph(
+    manifest: &types::FileManifest,
+    syntax: &BTreeMap<Utf8PathBuf, FileSyntax>,
+    semantics: &types::SemanticFacts,
+    dependency_paths: &std::collections::BTreeSet<Utf8PathBuf>,
+) -> Result<graph::CallGraph, AnalysisError> {
+    let mut graph = graph_builder::build_call_graph(
+        syntax,
+        semantics,
         &manifest.blocking_database,
         &manifest.escape_hatch_config.executor_wrappers,
     );
-    for path in &dependency_paths {
-        if let Some(file) = parsed.syntax_by_path.get(path) {
+    for path in dependency_paths {
+        if let Some(file) = syntax.get(path) {
             for f in &file.functions {
                 if let Some(id) = graph.node_id(&types::definition_key(path, f)) {
                     graph.dependencies.insert(id);
@@ -395,19 +507,12 @@ fn prepare_project<'scope>(
     if !manifest.config.property_dispatch.is_empty() {
         graph_builder::apply_property_dispatch(
             &mut graph,
-            &parsed.syntax_by_path,
-            &semantics,
+            syntax,
+            semantics,
             &manifest.config.property_dispatch,
         )?;
     }
-    Ok(ProjectGraph {
-        filter,
-        manifest,
-        syntax_by_path: parsed.syntax_by_path,
-        graph,
-        warnings,
-        coverage,
-    })
+    Ok(graph)
 }
 
 fn with_analysis<T>(

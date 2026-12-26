@@ -17,7 +17,7 @@ impl StratoTyFacade {
             .iter()
             .map(|file| self.project().source_size(file.id()))
             .sum();
-        let workers = (files.len() / 8).max(bytes / (24 * 1024)).min(files.len());
+        let workers = (files.len() / 6).max(bytes / (12 * 1024)).min(files.len());
         let mut order: Vec<_> = (0..files.len()).collect();
         if workers >= 2 {
             order.sort_by_key(|&i| Reverse(self.project().source_size(files[i].id())));

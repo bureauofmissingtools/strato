@@ -141,3 +141,150 @@ fn external_sources_and_new_import_candidates() {
     fs::write(root.join("sdk.py"), "def fetch(): pass\n").unwrap();
     assert_eq!(compare(&mut session, root), 0);
 }
+
+#[test]
+fn response_reuse_tracks_sources_stubs_and_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = root.join("example.py");
+    let options = AnalysisOptions::defaults();
+    let unchanged = |s: &AnalysisSession| s.rediscover(&[root], &options).unwrap().1;
+    let mut session = AnalysisSession::default();
+    fs::write(&source, "async def run(): pass\n").unwrap();
+    assert!(!unchanged(&session));
+    compare(&mut session, root);
+    assert!(unchanged(&session));
+    rewrite(&source, "async def new(): pass\n");
+    assert!(!unchanged(&session));
+    compare(&mut session, root);
+    let stub = root.join("helper.pyi");
+    fs::write(&stub, "def run() -> None: ...\n").unwrap();
+    assert!(!unchanged(&session));
+    compare(&mut session, root);
+    assert!(unchanged(&session));
+    fs::write(
+        root.join("pyproject.toml"),
+        "[tool.strato]\nmax_findings=2\n",
+    )
+    .unwrap();
+    assert!(!unchanged(&session));
+    fs::remove_file(&stub).unwrap();
+    assert!(!unchanged(&session));
+}
+
+#[test]
+fn response_reuse_rejects_new_rules_and_external_rewrites() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let env = root.join(".venv");
+    let sdk = env.join(if cfg!(windows) {
+        "Lib/site-packages/sdk"
+    } else {
+        "lib/python3.11/site-packages/sdk"
+    });
+    fs::create_dir_all(&sdk).unwrap();
+    fs::write(
+        env.join("pyvenv.cfg"),
+        "home = /mock-python/bin\nversion = 3.11.2\ninclude-system-site-packages = false\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.py"),
+        "import sdk\nasync def main(): sdk.fetch()\n",
+    )
+    .unwrap();
+    let module = sdk.join("__init__.py");
+    fs::write(&module, "import time\ndef fetch(): time.sleep(1)\n").unwrap();
+    let options = AnalysisOptions::defaults();
+    let unchanged = |s: &AnalysisSession| s.rediscover(&[root], &options).unwrap().1;
+    let mut session = AnalysisSession::default();
+    assert_eq!(compare(&mut session, root), 1);
+    assert!(unchanged(&session));
+    let sidecar = sdk.join("_strato.toml");
+    fs::write(&sidecar, "invalid = true").unwrap();
+    assert!(!unchanged(&session));
+    fs::remove_file(sidecar).unwrap();
+    rewrite(&module, "import math\ndef fetch(): math.floor(1)\n");
+    assert!(!unchanged(&session));
+    assert_eq!(compare(&mut session, root), 0);
+    fs::write(
+        root.join("excluded.pyw"),
+        "# /// script\n# dependencies = []\n# ///\n",
+    )
+    .unwrap();
+    assert!(!unchanged(&session));
+}
+
+#[test]
+fn missing_cache_and_cycle_edits_require_reanalysis() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("pyproject.toml"),
+        "[tool.strato]\ncache_enabled=true\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.py"),
+        "from lib import work\nasync def main(): work()\n",
+    )
+    .unwrap();
+    let module = root.join("lib.py");
+    let options = AnalysisOptions::defaults();
+    let unchanged = |session: &AnalysisSession| session.rediscover(&[root], &options).unwrap().1;
+    let mut session = AnalysisSession::default();
+    for (body, count) in [
+        ("def work(): pass\n", 0),
+        (
+            "import time\ndef work(): loop()\ndef loop(): work(); time.sleep(1)\n",
+            1,
+        ),
+        ("def work(): pass\n", 0),
+    ] {
+        fs::write(&module, body).unwrap();
+        assert!(!unchanged(&session));
+        assert_eq!(compare(&mut session, root), count);
+        assert!(unchanged(&session));
+    }
+    fs::remove_dir_all(root.join(".strato_cache")).unwrap();
+    assert!(!unchanged(&session));
+    compare(&mut session, root);
+    assert!(unchanged(&session));
+}
+
+#[test]
+fn newly_created_environment_invalidates_a_failed_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("app.py"),
+        "import strato_sdk_demo\nasync def main(): strato_sdk_demo.fetch()\n",
+    )
+    .unwrap();
+    let mut session = AnalysisSession::default();
+    assert_eq!(compare(&mut session, root), 0);
+    let env = root.join(".venv");
+    let site = env.join(if cfg!(windows) {
+        "Lib/site-packages"
+    } else {
+        "lib/python3.11/site-packages"
+    });
+    fs::create_dir_all(&site).unwrap();
+    fs::write(
+        env.join("pyvenv.cfg"),
+        "home = /mock-python/bin\nversion = 3.11.2\ninclude-system-site-packages = false\n",
+    )
+    .unwrap();
+    fs::write(
+        site.join("strato_sdk_demo.py"),
+        "import time\ndef fetch(): time.sleep(1)\n",
+    )
+    .unwrap();
+    assert!(
+        !session
+            .rediscover(&[root], &AnalysisOptions::defaults())
+            .unwrap()
+            .1
+    );
+    assert_eq!(compare(&mut session, root), 1);
+}

@@ -149,9 +149,8 @@ impl Scan<'_> {
             }
             self.load_ignore(parent)?;
         }
-        let mut stack = vec![root.to_owned()];
-        while let Some(path) = stack.pop() {
-            let meta = fs::symlink_metadata(&path)?;
+        let mut stack = vec![(root.to_owned(), fs::symlink_metadata(root)?.file_type())];
+        while let Some((path, meta)) = stack.pop() {
             if !meta.is_dir() && !matches!(path.extension(), Some("py" | "pyi")) {
                 continue;
             }
@@ -160,15 +159,22 @@ impl Scan<'_> {
             }
             if meta.is_dir() {
                 self.load_ignore(&path)?;
-                let mut children = fs::read_dir(&path)?.collect::<Result<Vec<_>, _>>()?;
-                children.sort_by_key(std::fs::DirEntry::file_name);
-                for child in children.into_iter().rev() {
-                    stack.push(Utf8PathBuf::from_path_buf(child.path()).map_err(|path| {
-                        DiscoverError::Config {
-                            message: format!("Path is not valid UTF-8: {}", path.display()),
-                        }
-                    })?);
-                }
+                // The inventory is ordered by path. Keep traversal order
+                // deterministic without allocating names during each comparison.
+                let mut children = fs::read_dir(&path)?
+                    .map(|entry| {
+                        let entry = entry?;
+                        let kind = entry.file_type()?;
+                        let child = Utf8PathBuf::from_path_buf(entry.path()).map_err(|path| {
+                            DiscoverError::Config {
+                                message: format!("Path is not valid UTF-8: {}", path.display()),
+                            }
+                        })?;
+                        Ok::<_, DiscoverError>((child, kind))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                children.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+                stack.extend(children.into_iter().rev());
                 continue;
             }
             if !meta.is_file() {

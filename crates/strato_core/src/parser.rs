@@ -158,6 +158,23 @@ fn parse_project_inner(
     })
 }
 
+// Explicit cache users expect missing entries to be repaired and storage
+// errors to be reported. Leave both cases to the ordinary parser.
+pub(crate) fn cache_complete(facade: &StratoTyFacade, manifest: &FileManifest) -> bool {
+    let storage = CacheStorage::new(manifest.config.cache_dir.clone());
+    let Ok(cache) = SyntaxCache::open(&storage, manifest) else {
+        return false;
+    };
+    cache.previous.as_ref()==Some(&cache.next) && facade.map_files(|_,file|{
+        let path=utf8_path(file.path());
+        let key=StorageKey::new(CacheArtifactKind::Syntax,path.as_str());
+        cache.next.entries.get(&key).is_some_and(|hash| matches!(
+            storage.read(&key),Ok(Some(CacheArtifact::Syntax(cached)))
+            if cached.content_hash == *hash && cached.syntax.path == path && (cached.syntax.kind==FileKind::Stub)==file.is_stub()
+        ))
+    }).into_iter().all(std::convert::identity)
+}
+
 struct SyntaxCache<'a> {
     storage: &'a CacheStorage,
     previous: Option<CacheManifest>,

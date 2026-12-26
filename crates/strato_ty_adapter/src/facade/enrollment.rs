@@ -100,6 +100,8 @@ pub struct Enrollment {
     facade: StratoTyFacade,
     collected: HashMap<usize, Arc<Collected>>,
     prefix: Vec<File>,
+    prepared: HashMap<File, (Vec<File>, Arc<Collected>)>,
+    cold: bool,
 }
 
 /// One dependency, before cross-file dispatch.
@@ -131,6 +133,12 @@ impl StratoTyFacade {
             facade: self.clone(),
             collected: HashMap::new(),
             prefix: Vec::new(),
+            prepared: HashMap::new(),
+            cold: self
+                .project
+                .memo
+                .as_ref()
+                .is_none_or(|memo| memo.state.lock().unwrap().rows.is_empty()),
         };
         if let Some(memo) = &self.project.memo {
             let mut state = memo.state.lock().unwrap();
@@ -248,6 +256,40 @@ impl StratoTyFacade {
 }
 
 impl Enrollment {
+    /// Whether to prepare independent work on a cold frontier.
+    #[must_use]
+    pub fn needs_batch(&self) -> bool {
+        self.cold
+            && self.prepared.is_empty()
+            && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
+    }
+
+    /// Warm ty across candidate files. Give each job only its expected
+    /// membership prefix. Ordered admission may insert a new file ahead of
+    /// a job, in which case its row cannot be used. ty can still reuse
+    /// membership-independent queries. Never publish speculative warnings.
+    pub fn prepare(&mut self, paths: &[Utf8PathBuf]) {
+        if paths.len() < 2 {
+            return;
+        }
+        let order: Vec<_> = (0..paths.len()).collect();
+        let prefix = &self.prefix;
+        let rows = self.facade.map_ordered(&order, paths.len(), |facade, i| {
+            let mut snapshot = facade.clone();
+            let mut members = prefix.clone();
+            let mut last = None;
+            for path in &paths[..=i] {
+                let (id, _) = snapshot.include_dependency(path).ok()?;
+                members.push(snapshot.project.project_file(id)?.raw);
+                last = Some(id);
+            }
+            let id = last?;
+            let row = snapshot.collect_tracked(id, &members, false, false).ok()?;
+            Some((*members.last()?, (members, row)))
+        });
+        self.prepared.extend(rows.into_iter().flatten());
+    }
+
     /// Call only after the resolver root, source type and budgets are checked.
     pub fn include(&mut self, path: &Utf8Path) -> FacadeResult<Dependency<'_>> {
         let (id, source) = self.facade.include_dependency(path)?;
@@ -260,12 +302,16 @@ impl Enrollment {
         );
         let syntax = self.facade.syntax_in_file(id)?;
         let errors = self.facade.syntax_errors_in_file(id)?;
-        let row = self.facade.collect_tracked(
-            id,
-            &self.prefix,
-            source.len() >= 8192 && errors.is_empty(),
-            false,
-        )?;
+        let raw = *self.prefix.last().expect("just admitted");
+        let row = match self.prepared.remove(&raw) {
+            Some((members, row)) if members == self.prefix => row,
+            _ => self.facade.collect_tracked(
+                id,
+                &self.prefix,
+                source.len() >= 8192 && errors.is_empty(),
+                false,
+            )?,
+        };
         let row = self.collected.entry(id.index()).or_insert(row);
         Ok(Dependency {
             source,

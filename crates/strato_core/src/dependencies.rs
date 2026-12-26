@@ -19,9 +19,32 @@ const MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct Dependencies {
+    pub inputs: Inputs,
     pub files: Vec<FileEntry>,
     pub loaded: BTreeSet<String>,
     pub skipped: BTreeMap<String, String>,
+}
+
+/// Filesystem decisions outside ty's own observation log. When package
+/// rules are present we replay admission instead of caching policy decisions.
+#[derive(Default)]
+pub(crate) struct Inputs {
+    files: Vec<(Utf8PathBuf, u64)>,
+    rules: Vec<Utf8PathBuf>,
+    bodies: Vec<(Utf8PathBuf, bool)>,
+    retry: bool,
+}
+
+impl Inputs {
+    pub fn valid(&self) -> bool {
+        !self.retry
+            && self.rules.iter().all(|p| !p.is_file())
+            && self.bodies.iter().all(|(p, exists)| p.is_file() == *exists)
+            && self.files.iter().all(|(p, len)| {
+                p.canonicalize_utf8().is_ok_and(|resolved| resolved == *p)
+                    && p.metadata().is_ok_and(|m| m.is_file() && m.len() == *len)
+            })
+    }
 }
 
 fn candidate(
@@ -92,6 +115,7 @@ fn warning(warnings: &mut Vec<AnalysisWarning>, message: String) {
 }
 
 fn load_rules(
+    inputs: &mut Inputs,
     module: &str,
     root: &Utf8Path,
     roots: &[Utf8PathBuf],
@@ -100,7 +124,10 @@ fn load_rules(
 ) {
     let file = root.join(module).join("_strato.toml");
     let mut libraries = Vec::new();
-    if file.is_file() {
+    let present = file.is_file();
+    inputs.rules.push(file.clone());
+    if present {
+        inputs.retry = true;
         let result = std::fs::symlink_metadata(&file)
             .ok()
             .filter(|m| m.is_file() && m.len() <= 128 * 1024)
@@ -181,6 +208,77 @@ fn load_rules(
     }
 }
 
+impl Dependencies {
+    fn admit(
+        &mut self,
+        path: &Utf8PathBuf,
+        pending: &mut BTreeSet<Utf8PathBuf>,
+        budget: u64,
+        skip: impl Fn(&mut Self, &str),
+    ) -> Option<u64> {
+        let stub = path.extension() == Some("pyi");
+        if stub {
+            let body = path.with_extension("py");
+            let exists = body.is_file();
+            self.inputs.bodies.push((body.clone(), exists));
+            if exists {
+                pending.insert(body);
+            } else {
+                skip(self, "Stub without a Python implementation");
+            }
+        } else if path.extension() != Some("py") {
+            skip(self, "No Python source");
+            return None;
+        }
+        let Ok(metadata) = path.metadata() else {
+            self.inputs.retry = true;
+            skip(self, "Missing implementation");
+            return None;
+        };
+        self.inputs.files.push((path.clone(), metadata.len()));
+        if !metadata.is_file() || metadata.len() > budget || self.files.len() >= MAX_FILES {
+            skip(self, "Dependency analysis budget reached");
+            return None;
+        }
+
+        Some(metadata.len())
+    }
+}
+
+fn prepare_batch(
+    enrollment: &mut Enrollment,
+    path: Utf8PathBuf,
+    pending: &BTreeSet<Utf8PathBuf>,
+    visited: &BTreeSet<Utf8PathBuf>,
+    parsed: &ParsedProject,
+    remaining: usize,
+    mut bytes: u64,
+) {
+    if !pending.is_empty() && enrollment.needs_batch() {
+        let mut batch = vec![path];
+        for next in pending {
+            if batch.len() >= remaining.min(8) {
+                break;
+            }
+            if visited.contains(next)
+                || parsed.syntax_by_path.contains_key(next)
+                || !matches!(next.extension(), Some("py" | "pyi"))
+                || !next.canonicalize_utf8().is_ok_and(|p| p == *next)
+            {
+                continue;
+            }
+            if let Ok(info) = next.metadata()
+                && info.is_file()
+                && info.len() <= bytes
+            {
+                bytes -= info.len();
+                batch.push(next.clone());
+            }
+        }
+        enrollment.prepare(&batch);
+    }
+}
+
 pub(crate) fn load(
     parsed: &mut ParsedProject,
     manifest: &mut FileManifest,
@@ -217,37 +315,34 @@ pub(crate) fn load(
             deps.skipped
                 .insert(format!("site-packages/{label}"), why.into());
         };
-        if !path.canonicalize_utf8().is_ok_and(|p| p.starts_with(root)) {
+        let canonical = path.canonicalize_utf8();
+        if canonical.as_ref().ok() != Some(&path) {
+            deps.inputs.retry = true;
+        }
+        if !canonical.is_ok_and(|p| p.starts_with(root)) {
             skip(&mut deps, "Outside resolver root");
             continue;
         }
         if packages.insert(module.to_owned()) {
-            load_rules(module, root, roots, manifest, warnings);
+            load_rules(&mut deps.inputs, module, root, roots, manifest, warnings);
         }
-        let stub = path.extension() == Some("pyi");
-        if stub {
-            let body = path.with_extension("py");
-            if body.is_file() {
-                pending.insert(body);
-            } else {
-                skip(&mut deps, "Stub without a Python implementation");
-            }
-        } else if path.extension() != Some("py") {
-            skip(&mut deps, "No Python source");
-            continue;
-        }
-        let Ok(metadata) = path.metadata() else {
-            skip(&mut deps, "Missing implementation");
+        let Some(size) = deps.admit(&path, &mut pending, budget, skip) else {
             continue;
         };
-        if !metadata.is_file() || metadata.len() > budget || deps.files.len() >= MAX_FILES {
-            skip(&mut deps, "Dependency analysis budget reached");
-            continue;
-        }
-        budget -= metadata.len();
+        prepare_batch(
+            &mut enrollment,
+            path.clone(),
+            &pending,
+            &visited,
+            parsed,
+            MAX_FILES - deps.files.len(),
+            budget - size,
+        );
+        budget -= size;
         let data = match enrollment.include(&path) {
             Ok(data) => data,
             Err(err) => {
+                deps.inputs.retry = true;
                 warning(warnings, format!("Skipped {label}: {err}"));
                 skip(&mut deps, "Dependency analysis failed");
                 continue;

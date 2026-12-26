@@ -22,7 +22,7 @@ use rustix::{
     process::{getegid, geteuid},
 };
 use sha2::{Digest, Sha256};
-use strato_core::{AnalysisOptions, AnalysisSession, discovery::discover_paths};
+use strato_core::{AnalysisOptions, AnalysisSession};
 
 use super::{View, output::review::Review};
 
@@ -40,9 +40,6 @@ pub(super) fn worker_view() -> Option<bool> {
     }
 }
 
-// Even compact projects can resolve substantial installed dependencies.
-// Keep tiny commands in-process to avoid worker startup and retained memory.
-const MIN_SOURCE_BYTES: usize = 32 * 1024;
 const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 
 fn address(review: bool) -> io::Result<SocketAddr> {
@@ -128,17 +125,6 @@ pub(super) fn check(paths: &[PathBuf], options: &AnalysisOptions, view: View) ->
             .ok()?;
         return receive(stream, view.review());
     }
-    // Avoid resident databases and process creation for small projects.
-    let manifest = discover_paths(paths, options).ok()?;
-    if !manifest.config.session_enabled
-        || manifest.files.iter().map(|f| f.source.len()).sum::<usize>() < MIN_SOURCE_BYTES
-    {
-        return Some(match view.analyze(None, manifest, paths, options) {
-            Ok((analysis, projections)) => view.present(&analysis, &projections),
-            Err(error) => super::handle_error(error),
-        });
-    }
-    drop(manifest);
     let mut child = Command::new("/proc/self/exe")
         .arg0(if view.review() { REVIEW_WORKER } else { WORKER })
         .args(env::args_os().skip(1))
@@ -153,6 +139,12 @@ pub(super) fn check(paths: &[PathBuf], options: &AnalysisOptions, view: View) ->
         let _ = child.wait();
     }
     response
+}
+
+fn send(out: &mut dyn Write, header: &[u8; 9], bytes: &[u8]) -> io::Result<()> {
+    out.write_all(header)?;
+    out.write_all(bytes)?;
+    out.flush()
 }
 
 fn serve(
@@ -170,11 +162,20 @@ fn serve(
         })
         .ok_or_else(|| io::Error::other("worker limit reached"))?;
     let mut session = AnalysisSession::default();
+    let mut reply: Option<([u8; 9], Vec<u8>)> = None;
     let mut respond = |out: &mut dyn Write| -> io::Result<()> {
-        let manifest = discover_paths(paths, options).map_err(io::Error::other)?;
+        let (manifest, unchanged) = session
+            .rediscover(paths, options)
+            .map_err(io::Error::other)?;
         if !manifest.config.session_enabled {
             return Err(io::Error::other("session disabled"));
         }
+        if let Some((header, bytes)) = &reply
+            && unchanged
+        {
+            return send(out, header, bytes);
+        }
+        reply = None;
         let (analysis, projections) = view
             .analyze(Some(&mut session), manifest, paths, options)
             .map_err(io::Error::other)?;
@@ -187,15 +188,17 @@ fn serve(
         if bytes.len() > MAX_RESPONSE {
             return Err(io::Error::other("large response"));
         }
-        out.write_all(&[u8::try_from(analysis.exit_code).map_err(io::Error::other)?])?;
-        out.write_all(
+        let mut header = [0; 9];
+        header[0] = u8::try_from(analysis.exit_code).map_err(io::Error::other)?;
+        header[1..5].copy_from_slice(
             &u32::try_from(bytes.len())
                 .map_err(io::Error::other)?
                 .to_le_bytes(),
-        )?;
-        out.write_all(&review_size.to_le_bytes())?;
-        out.write_all(&bytes)?;
-        out.flush()
+        );
+        header[5..].copy_from_slice(&review_size.to_le_bytes());
+        send(out, &header, &bytes)?;
+        reply = Some((header, bytes));
+        Ok(())
     };
     respond(&mut io::stdout().lock())?;
     // Release the slot promptly if a temporary workspace is removed.

@@ -18,7 +18,7 @@ use crate::{
     database::effective_database,
     types::{
         BlockingCategory, BlockingConfig, BlockingEntry, CallableParam, DiagnosticSeverity,
-        EscapeHatchConfig, ExecutorWrapperConfig, FileEntry, FileManifest, OutputFormat,
+        EscapeHatchConfig, ExecutorWrapperConfig, FileEntry, FileKind, FileManifest, OutputFormat,
         PropertyDispatch, StratoConfig,
     },
 };
@@ -40,6 +40,61 @@ pub enum DiscoverError {
     NoAnalyzableSourceFiles,
 }
 
+type SourceEntry = (Utf8PathBuf, (FileKind, bool));
+
+fn read_sources(entries: &[SourceEntry], previous: &[FileEntry]) -> io::Result<Vec<FileEntry>> {
+    let read = |batch: &[SourceEntry]| {
+        batch
+            .iter()
+            .map(|(path, (kind, is_first_party))| {
+                let source = fs::read_to_string(path)
+                    .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+                if let Ok(i) = previous.binary_search_by(|f| f.path.cmp(path))
+                    && previous[i].source.as_str() == source
+                    && previous[i].kind == *kind
+                    && previous[i].is_first_party == *is_first_party
+                {
+                    return Ok(previous[i].clone());
+                }
+                Ok(FileEntry {
+                    path: path.clone(),
+                    content_hash: strato_cache::sha256_hex(source.as_bytes()),
+                    source: source.into(),
+                    kind: *kind,
+                    is_first_party: *is_first_party,
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()
+    };
+    let workers = (entries.len() / 24)
+        .min(8)
+        .min(std::thread::available_parallelism().map_or(1, usize::from));
+    if workers < 2 {
+        return read(entries);
+    }
+    std::thread::scope(|scope| {
+        let tasks: Vec<_> = entries
+            .chunks(entries.len().div_ceil(workers))
+            .map(|batch| {
+                (
+                    batch,
+                    std::thread::Builder::new().spawn_scoped(scope, move || read(batch)),
+                )
+            })
+            .collect();
+        let mut files = Vec::with_capacity(entries.len());
+        for (batch, task) in tasks {
+            files.extend(match task {
+                Ok(handle) => handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
+                Err(_) => read(batch)?,
+            });
+        }
+        Ok(files)
+    })
+}
+
 /// Discover and classify Python files for one analysis root.
 pub fn discover_project(
     path: impl AsRef<Path>,
@@ -53,6 +108,16 @@ pub fn discover_project(
 pub fn discover_paths(
     paths: &[impl AsRef<Path>],
     options: &AnalysisOptions,
+) -> Result<FileManifest, DiscoverError> {
+    rediscover(paths, options, &[])
+}
+
+// Always read the bytes. Reuse unchanged allocations and their hashes
+// only after an exact comparison, even if the mtime is unchanged.
+pub(crate) fn rediscover(
+    paths: &[impl AsRef<Path>],
+    options: &AnalysisOptions,
+    previous: &[FileEntry],
 ) -> Result<FileManifest, DiscoverError> {
     let (common, selections) = input_paths(paths)?;
     let has_files = selections.iter().any(|selection| selection.is_file());
@@ -84,21 +149,8 @@ pub fn discover_paths(
     )?;
     // Only read selected files. Overlapping selections and stub paths
     // must be reconciled before opening and hashing sources.
-    let files = inventory
-        .files
-        .into_iter()
-        .map(|(path, (kind, is_first_party))| {
-            let source = fs::read_to_string(&path)
-                .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
-            Ok(FileEntry {
-                path,
-                content_hash: strato_cache::sha256_hex(source.as_bytes()),
-                source: source.into(),
-                kind,
-                is_first_party,
-            })
-        })
-        .collect::<io::Result<Vec<_>>>()?;
+    let entries: Vec<_> = inventory.files.into_iter().collect();
+    let files = read_sources(&entries, previous)?;
 
     let blocking_database = effective_database(&config.blocking);
     let escape_hatch_config = EscapeHatchConfig {

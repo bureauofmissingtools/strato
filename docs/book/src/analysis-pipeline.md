@@ -20,15 +20,17 @@ For examples of how argument values and startup dependencies affect individual p
 
 ## Caching strategy
 
-For a large project, run the same `strato check .` command again after editing a file. On Linux, ordinary read-only checks with at least 32 KiB of discovered source can reuse a local worker. The first check starts the worker. Each subsequent check reads current sources and configuration before reusing any work. No files are written by default.
+Run the same `strato check .` command again after editing a file. On Linux, ordinary read-only checks can reuse a local worker. The first check starts the worker. Each subsequent check reads current sources and configuration before reusing any work. No files are written by default.
 
 ### In-memory sessions
 
 The worker keeps the ty database, parsed modules and file-level semantic queries in memory. It accepts only local clients with the same effective user and group. The executable, working directory, command arguments and environment must match. A check sends no source or command to the worker. It receives the ordinary report and exit status.
 
-Strato compares source bytes, including stubs, and updates changed file revisions. Salsa invalidates dependent queries, including those in unchanged callers. Strato checks observed external files, directory listings and failed import probes. Changes to external inputs, project membership or resolver settings trigger a new database. Dependency collection follows the same order and budgets on every check. The graph, propagation, coverage, warnings and diagnostics are rebuilt each time.
+Strato compares source bytes, including stubs, and updates changed file revisions. Salsa invalidates dependent queries, including those in unchanged callers. Strato checks observed external files, directory listings and failed import probes. Changes to external inputs, project membership or resolver settings trigger a new database. The worker can return its last response from memory when the inputs match, including dependency metadata, library selections and configuration. A baseline, a missing syntax cache entry when explicit caching is enabled, or an input that cannot be validated forces a new check. A new check rebuilds the graph, propagation, coverage, warnings and diagnostics.
 
-Each worker exits after 15 seconds idle or 32 checks. Up to three workers per user can retain memory. When a worker is unavailable, Strato checks in the foreground. Other platforms, small projects, verbose runs, baseline writes, diffs, impact and coverage reports use a single invocation. Use `--no-cache` to skip both forms of reuse, or [set `cache_enabled = false`](./appendix-d-configuration-schema.md#core-settings) for the project.
+On a fresh check Strato can resolve several dependency candidates concurrently. It admits files in the usual order within the file and byte budgets. If a newly discovered dependency changes that order, Strato rechecks affected candidates with the correct set of preceding files.
+
+Each worker exits after 15 seconds idle or 32 checks. Up to three workers per user can retain memory. When a worker is unavailable, Strato checks in the foreground. Other platforms, verbose runs, baseline writes, diffs, impact and coverage reports use a single invocation. Use `--no-cache` to skip both forms of reuse, or [set `cache_enabled = false`](./appendix-d-configuration-schema.md#core-settings) for the project.
 
 ### Stored artifacts
 
