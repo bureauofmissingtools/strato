@@ -44,7 +44,7 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 - Long term, help small teams make software faster, slash compute costs and keep those gains with continuous monitoring before and after release and automated patching.
 
 ## Linear roadmap
-- Track planned, active and completed work under the [Strato initiative](https://linear.app/missing-tools/initiative/strato-31dbe28410f4) in the `missing-tools` Linear workspace (team `BUE`). Create missing projects and issues there.
+- Track planned, active and completed work under the [Strato initiative](https://linear.app/missing-tools/initiative/strato-31dbe28410f4). Create missing projects and issues there.
 
 ## Accuracy experiments
 - For each proposed real-world project, pin update or synthetic accuracy case, audit the full report against source once. Check reachability, false positives, missed work and actionability. Track the experiment and fixes together in Linear. Keep only reproducible checks in [tests/accuracy](tests/accuracy/README.md). Never import or execute the pinned projects.
