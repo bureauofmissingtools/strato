@@ -7,6 +7,12 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 
 # Bureau of Missing Tools engineering standards
 
+## Public organization profiles
+
+- [Bureau of Missing Tools website](https://missingtools.dev)
+- [GitHub organization](https://github.com/bureauofmissingtools)
+- [Hugging Face organization](https://huggingface.co/missingtools)
+
 ## Work tracking
 
 - For projects tracked in Linear, search for matching issues and projects before creating records. Track exploration separately from delivery commitments.
