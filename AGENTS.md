@@ -7,15 +7,17 @@ https://github.com/bureauofmissingtools/.github/blob/main/README.md
 
 # Bureau of Missing Tools engineering standards
 
-## Public organization profiles
+## Organization accounts
 
 - [Bureau of Missing Tools website](https://missingtools.dev)
 - [GitHub organization](https://github.com/bureauofmissingtools)
 - [Hugging Face organization](https://huggingface.co/missingtools)
+- [Linear workspace](https://linear.app/missing-tools) · team `BUE`
+- PyPI organization `missingtools` was requested. Confirm approval before using it for releases.
 
 ## Work tracking
 
-- For projects tracked in Linear, search for matching issues and projects before creating records. Track exploration separately from delivery commitments.
+- Use the initiative linked in the repository’s own instructions. Search for matching issues and projects before creating records. Track exploration separately from delivery commitments.
 - Automatically update issue and project statuses, blockers and milestones as work progresses. On completion, record the outcome, date and links to relevant commits, pull requests or experiments. If Linear is unavailable, report what remains to sync.
 
 ## Engineering and interfaces
