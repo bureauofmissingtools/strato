@@ -1,8 +1,6 @@
 name: Sync organization agent instructions
 
 on:
-  schedule:
-    - cron: '21 */6 * * *'
   workflow_dispatch:
 
 permissions: {}
