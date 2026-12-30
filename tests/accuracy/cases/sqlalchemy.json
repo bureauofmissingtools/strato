@@ -1,0 +1,41 @@
+[
+  {
+    "module": "sqlalchemy/ext/asyncio/session.py",
+    "entry": "AsyncSession.execute",
+    "paths": []
+  },
+  {
+    "module": "sqlalchemy/ext/asyncio/engine.py",
+    "entry": "AsyncConnection.start",
+    "paths": []
+  },
+  {
+    "module": "sqlalchemy/dialects/postgresql/asyncpg.py",
+    "entry": "AsyncAdapt_asyncpg_cursor._prepare_and_execute",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "wait_for_item",
+    "paths": [
+      [7, 192, "threading.Condition.wait", ["sqlalchemy.util.queue.Queue.get"], "sqlalchemy/util/queue.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "wait_with_timeout",
+    "paths": [
+      [11, 201, "threading.Condition.wait", ["sqlalchemy.util.queue.Queue.get"], "sqlalchemy/util/queue.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "poll",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "wait_on_worker",
+    "paths": []
+  }
+]

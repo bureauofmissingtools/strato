@@ -1,0 +1,27 @@
+[
+  {
+    "module": "arq/utils.py",
+    "entry": "poll",
+    "paths": []
+  },
+  {
+    "module": "arq/connections.py",
+    "entry": "create_pool",
+    "paths": []
+  },
+  {
+    "module": "arq/jobs.py",
+    "entry": "Job.status",
+    "paths": []
+  },
+  {
+    "module": "arq/worker.py",
+    "entry": "Worker._poll_iteration",
+    "paths": []
+  },
+  {
+    "module": "arq/worker.py",
+    "entry": "Worker._sleep_until_tasks_complete",
+    "paths": []
+  }
+]

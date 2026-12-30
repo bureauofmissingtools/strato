@@ -1,0 +1,37 @@
+[
+  {
+    "module": "strato_caller.py",
+    "entry": "read_settings",
+    "paths": [
+      [12, 71, "pathlib.Path.read_bytes", [
+        "BaseModel.parse_file",
+        "pydantic.deprecated.parse.load_file"
+      ], "pydantic/deprecated/parse.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "read_settings_offloaded",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "read_ports",
+    "paths": [
+      [20, 57, "pathlib.Path.read_bytes", [
+        "pydantic.v1.tools.parse_file_as",
+        "pydantic.v1.parse.load_file"
+      ], "pydantic/v1/parse.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "read_ports_offloaded",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "decode_ports",
+    "paths": []
+  }
+]

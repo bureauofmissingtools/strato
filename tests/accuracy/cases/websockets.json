@@ -1,0 +1,49 @@
+[
+  {
+    "module": "websockets/asyncio/messages.py",
+    "entry": "SimpleQueue.get",
+    "paths": []
+  },
+  {
+    "module": "websockets/asyncio/connection.py",
+    "entry": "Connection.keepalive",
+    "paths": []
+  },
+  {
+    "module": "websockets/asyncio/server.py",
+    "entry": "Server._close",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "receive_inline",
+    "paths": [
+      [7, 87, "_queue.SimpleQueue.get", [
+        "websockets.sync.connection.Connection.recv",
+        "websockets.sync.messages.Assembler.get",
+        "websockets.sync.messages.Assembler.get_next_frame"
+      ], "websockets/sync/messages.py"],
+      [7, 335, "threading.Thread.join", [
+        "websockets.sync.connection.Connection.recv"
+      ], "websockets/sync/connection.py"],
+      [7, 993, "threading.Thread.join", [
+        "websockets.sync.connection.Connection.recv",
+        "websockets.sync.connection.Connection.send_context"
+      ], "websockets/sync/connection.py"],
+      [7, 1011, "threading.Thread.join", [
+        "websockets.sync.connection.Connection.recv",
+        "websockets.sync.connection.Connection.send_context"
+      ], "websockets/sync/connection.py"],
+      [7, 1029, "socket.socket.sendall", [
+        "websockets.sync.connection.Connection.recv",
+        "websockets.sync.connection.Connection.send_context",
+        "websockets.sync.connection.Connection.send_data"
+      ], "websockets/sync/connection.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "receive_in_worker",
+    "paths": []
+  }
+]

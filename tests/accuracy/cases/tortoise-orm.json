@@ -1,0 +1,44 @@
+[
+  {
+    "module": "tortoise/__init__.py",
+    "entry": "Tortoise.init",
+    "paths": [
+      [479, 368, "builtins.open", ["tortoise.Tortoise._get_config_from_config_file"]],
+      [479, 369, "yaml.safe_load", ["tortoise.Tortoise._get_config_from_config_file"]],
+      [479, 371, "builtins.open", ["tortoise.Tortoise._get_config_from_config_file"]],
+      [479, 372, "json.load", ["tortoise.Tortoise._get_config_from_config_file"]]
+    ]
+  },
+  {
+    "module": "tortoise/contrib/fastapi/__init__.py",
+    "entry": "RegisterTortoise.init_orm",
+    "paths": [
+      [479, 368, "builtins.open", ["Tortoise.init", "tortoise.Tortoise._get_config_from_config_file"], "tortoise/__init__.py", "STRATO002", "tortoise/__init__.py"],
+      [479, 369, "yaml.safe_load", ["Tortoise.init", "tortoise.Tortoise._get_config_from_config_file"], "tortoise/__init__.py", "STRATO002", "tortoise/__init__.py"],
+      [479, 371, "builtins.open", ["Tortoise.init", "tortoise.Tortoise._get_config_from_config_file"], "tortoise/__init__.py", "STRATO002", "tortoise/__init__.py"],
+      [479, 372, "json.load", ["Tortoise.init", "tortoise.Tortoise._get_config_from_config_file"], "tortoise/__init__.py", "STRATO002", "tortoise/__init__.py"]
+    ]
+  },
+  {
+    "module": "tortoise/contrib/test/__init__.py",
+    "entry": "IsolatedTestCase._setUpDB",
+    "paths": []
+  },
+  {
+    "module": "tortoise/backends/sqlite/client.py",
+    "entry": "SqliteClient.db_delete",
+    "paths": [
+      [114, 114, "os.remove"]
+    ]
+  },
+  {
+    "module": "tortoise/backends/sqlite/client.py",
+    "entry": "SqliteClient.close",
+    "paths": []
+  },
+  {
+    "module": "tortoise/backends/psycopg/client.py",
+    "entry": "PsycopgClient.create_pool",
+    "paths": []
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "module": "aiobotocore/credentials.py",
+    "entry": "AioProcessProvider._retrieve_credentials_using",
+    "paths": []
+  },
+  {
+    "module": "aiobotocore/response.py",
+    "entry": "StreamingBody.iter_chunks",
+    "paths": []
+  },
+  {
+    "module": "aiobotocore/retries/bucket.py",
+    "entry": "AsyncTokenBucket.acquire",
+    "paths": []
+  },
+  {
+    "module": "aiobotocore/waiter.py",
+    "entry": "AIOWaiter.wait",
+    "paths": []
+  }
+]

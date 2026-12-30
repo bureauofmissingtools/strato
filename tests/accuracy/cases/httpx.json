@@ -1,0 +1,123 @@
+[
+  {
+    "module": "httpx/_client.py",
+    "entry": "AsyncClient.request",
+    "prefix": [
+      "httpx._client.BaseClient.build_request",
+      "httpx._models.Request.__init__",
+      "httpx._content.encode_request",
+      "httpx._content.encode_content"
+    ],
+    "paths": [
+      [1527, 104, "os.fstat", [
+        "httpx._client.BaseClient.build_request",
+        "httpx._models.Request.__init__",
+        "httpx._content.encode_request",
+        "httpx._content.encode_content",
+        "httpx._utils.peek_filelike_length"
+      ], "httpx/_utils.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "httpx/_client.py",
+    "entry": "AsyncClient.stream",
+    "prefix": [
+      "httpx._client.BaseClient.build_request",
+      "httpx._models.Request.__init__",
+      "httpx._content.encode_request",
+      "httpx._content.encode_content"
+    ],
+    "paths": [
+      [1570, 104, "os.fstat", [
+        "httpx._client.BaseClient.build_request",
+        "httpx._models.Request.__init__",
+        "httpx._content.encode_request",
+        "httpx._content.encode_content",
+        "httpx._utils.peek_filelike_length"
+      ], "httpx/_utils.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "httpx/_client.py",
+    "entry": "AsyncClient.post",
+    "prefix": [
+      "AsyncClient.request",
+      "httpx._client.BaseClient.build_request",
+      "httpx._models.Request.__init__",
+      "httpx._content.encode_request",
+      "httpx._content.encode_content"
+    ],
+    "paths": [
+      [1527, 104, "os.fstat", [
+        "AsyncClient.request",
+        "httpx._client.BaseClient.build_request",
+        "httpx._models.Request.__init__",
+        "httpx._content.encode_request",
+        "httpx._content.encode_content",
+        "httpx._utils.peek_filelike_length"
+      ], "httpx/_utils.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "httpx/_client.py",
+    "entry": "AsyncClient.put",
+    "prefix": [
+      "AsyncClient.request",
+      "httpx._client.BaseClient.build_request",
+      "httpx._models.Request.__init__",
+      "httpx._content.encode_request",
+      "httpx._content.encode_content"
+    ],
+    "paths": [
+      [1527, 104, "os.fstat", [
+        "AsyncClient.request",
+        "httpx._client.BaseClient.build_request",
+        "httpx._models.Request.__init__",
+        "httpx._content.encode_request",
+        "httpx._content.encode_content",
+        "httpx._utils.peek_filelike_length"
+      ], "httpx/_utils.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "httpx/_client.py",
+    "entry": "AsyncClient.patch",
+    "prefix": [
+      "AsyncClient.request",
+      "httpx._client.BaseClient.build_request",
+      "httpx._models.Request.__init__",
+      "httpx._content.encode_request",
+      "httpx._content.encode_content"
+    ],
+    "paths": [
+      [1527, 104, "os.fstat", [
+        "AsyncClient.request",
+        "httpx._client.BaseClient.build_request",
+        "httpx._models.Request.__init__",
+        "httpx._content.encode_request",
+        "httpx._content.encode_content",
+        "httpx._utils.peek_filelike_length"
+      ], "httpx/_utils.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "httpx/_client.py",
+    "entry": "AsyncClient.get",
+    "paths": []
+  },
+  {
+    "module": "httpx/_client.py",
+    "entry": "AsyncClient.head",
+    "paths": []
+  },
+  {
+    "module": "httpx/_client.py",
+    "entry": "AsyncClient.delete",
+    "paths": []
+  },
+  {
+    "module": "httpx/_client.py",
+    "entry": "AsyncClient.options",
+    "paths": []
+  }
+]

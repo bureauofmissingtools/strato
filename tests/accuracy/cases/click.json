@@ -1,0 +1,37 @@
+[
+  {
+    "module": "strato_caller.py",
+    "entry": "bash_source",
+    "paths": [
+      [8, 309, "shutil.which", [
+        "click.shell_completion.BashComplete.source",
+        "click.shell_completion.BashComplete._check_version"
+      ], "click/shell_completion.py"],
+      [8, 314, "subprocess.run", [
+        "click.shell_completion.BashComplete.source",
+        "click.shell_completion.BashComplete._check_version"
+      ], "click/shell_completion.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "bash_source_offloaded",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "validate_path",
+    "paths": [
+      [16, 873, "pathlib.Path.resolve", ["click.types.Path.convert"], "click/types.py"],
+      [16, 876, "os.stat", ["click.types.Path.convert"], "click/types.py"],
+      [16, 905, "os.access", ["click.types.Path.convert"], "click/types.py"],
+      [16, 914, "os.access", ["click.types.Path.convert"], "click/types.py"],
+      [16, 923, "os.access", ["click.types.Path.convert"], "click/types.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "validate_path_offloaded",
+    "paths": []
+  }
+]

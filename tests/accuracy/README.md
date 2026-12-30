@@ -8,19 +8,25 @@ python3 -m unittest discover -s tests/accuracy
 python3 tests/accuracy/check.py target/release/strato --fetch
 ```
 
-A successful run prints 35 `OK` lines and exits 0. Repeat `--project NAME` to select a subset. After the first download, omit `--fetch` to use only the local archive cache. The [Linux wheel job](../../.github/workflows/checks.yml) runs the same checks against the installed CLI.
+A successful run checks **45 projects**, prints one `OK` line for each of 64 scans and exits 0. Repeat `--project NAME` to select a subset. After the first download, omit `--fetch` to use only the local archive cache. The [Linux wheel job](../../.github/workflows/checks.yml) runs the same checks against the installed CLI.
 
 For an audit, add `--audit-dir /tmp/strato-before` and repeat with a second binary and a fresh directory. Each project and variant gets an isolated source tree, the full `report.json` and per-scope counts in `scores.json`. A mismatch still exits 1 after checking the remaining cases. Inspect both reports and source before classifying discrepancies. A changed chain can count as both missing and unexpected for a single operation.
 
 ## What is scored
 
-The runner stages all Python files and stubs from each pinned archive in an isolated directory with an empty Python environment. It never installs, imports or runs the projects. The [review pins](pins.json) lock archive hashes and Python source counts. Eight projects share [performance archives](../../benchmark/packages.json). The other 20 use their own wheel URLs, so changing one suite cannot silently change the other.
+The runner stages all Python files and stubs from each pinned archive in an isolated directory with an empty Python environment. It never installs, imports or runs the projects. The [review pins](pins.json) lock archive hashes and Python source counts. All 45 projects use the [performance archives](../../benchmark/packages.json), covering 15,466 Python files plus stubs. The runner rejects an unpaired project or a different archive hash before scanning. Scrapy uses 2.13.2 in both suites.
 
 Each scan uses `check . --public-api --all-paths --no-cache --python-version 3.12 --output json`. Public API mode lets a library entry run with inputs that callers elsewhere in the package may never supply. The [original reviews](reviews.py) and [application cases](cases/) name the async entries or call prefixes being scored. Within those scopes, require the exact chain of function names, intervention file and line, terminal file and line, diagnostic code and multiplicity. Missing, duplicate or unexpected findings fail the check. So do missing reviewed definitions, partial source inventories, suppressions, non-import warnings and inconsistent reports. Missing dependencies can cause import warnings and unresolved calls.
 
 ## Application cases
 
-The 20 added projects cover 13,770 Python files. Five reviewers compared the output with source, grouping repeated paths by operation and checking callers, guards and worker boundaries. The JSON cases check 186 paths and 43 quiet entries. Some quiet entries exercise unknown dispatch. Silence there does not prove safety.
+The 37 JSON case files check 262 expected paths and 102 entries expected to stay quiet. Some quiet entries exercise unknown dispatch. Silence there does not prove safety. The [original eight cases](#original-cases) have separate expectations.
+
+The 17 projects previously covered only by performance benchmarks added 76 path checks and 59 quiet entries to the JSON cases. Reviewers compared all 295 paths from the unmodified archives against source, grouping repeated call chains by operation. They also looked for missed operations, checked guards and worker boundaries, and reviewed the controlled variants. Selected checks cannot estimate precision or recall across the packages. For instance, the aiosqlite findings are in packaged tests, and unresolved calls can hide other work.
+
+Six extra scans stage a [caller](callers/) as `strato_caller.py` beside the original sources. They compare inline and worker calls for APScheduler, Click, Jinja2, Pydantic, SQLAlchemy and websockets. The first scan always uses the original archive. Click and Pydantic have only caller cases, so the original scan requires zero findings. The caller scan repeats any native checks.
+
+Five more [inline controls](reviews.py) turn quiet entries into positive checks. In temporary copies, aiobotocore and ARQ use blocking sleeps, Scrapy replaces a deferred wait with a sleep, and Notebook checks the filesystem directly. FastAPI first dispatches a known file open to a worker and then calls it inline. Every project has at least one expected blocking path across its scans.
 
 A second Home Assistant scan adds a temporary [caller](reviews.py) outside the framework. Its call to the same frame helper must still reach the cross-thread future wait. Both scans require the template worker join and check the same in-package callers. They also check every path ending at the three environment probes. Seven public entries can each reach three filesystem checks during YAML package loading. Four paths through system information can race with the executor warming the caches. Any other caller reaching those probes fails the check.
 
@@ -48,4 +54,4 @@ The eight originals cover 21 positive paths and seven entries expected to have n
 
 ## Adding or updating cases
 
-Audit each new project, synthetic control or changed pin once. Read the source and callers, compare with the full report, and inspect disagreements before editing expectations. Distinguish unreachable chains, genuine blocking, unknown dispatch and low-impact work. Look for missed operations around the same boundaries. Record the experiment, evidence and remaining limitations in Linear. Keep archives and generated reports out of Git. Check the selected cases on both the baseline and the candidate.
+Update [packages.json](../../benchmark/packages.json) and [pins.json](pins.json) together. Audit each new project, synthetic control or changed pin once. Read the source and callers, compare with the full report, and inspect disagreements before editing expectations. Distinguish unreachable chains, genuine blocking, unknown dispatch and low-impact work. Look for missed operations around the same boundaries. Record the experiment, evidence and remaining limitations in Linear. Keep archives and generated reports out of Git. Check the selected cases on both the baseline and the candidate.

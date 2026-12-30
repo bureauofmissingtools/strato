@@ -1,0 +1,42 @@
+[
+  {
+    "module": "aiosqlite/tests/perf.py",
+    "entry": "PerfTest.test_connection_file",
+    "paths": [
+      [88, 88, "tempfile.NamedTemporaryFile"],
+      [90, 90, "tempfile._TemporaryFileWrapper.close"]
+    ]
+  },
+  {
+    "module": "aiosqlite/tests/smoke.py",
+    "entry": "SmokeTest.test_multi_loop_usage",
+    "paths": [
+      [155, 155, "threading.Thread.join"]
+    ]
+  },
+  {
+    "module": "aiosqlite/tests/smoke.py",
+    "entry": "SmokeTest.test_backup_sqlite",
+    "paths": [
+      [450, 450, "sqlite3.connect"],
+      [458, 458, "sqlite3.Connection.execute"],
+      [462, 462, "sqlite3.Connection.execute"],
+      [463, 463, "sqlite3.Cursor.fetchall"]
+    ]
+  },
+  {
+    "module": "aiosqlite/core.py",
+    "entry": "Connection.execute_fetchall",
+    "paths": []
+  },
+  {
+    "module": "aiosqlite/core.py",
+    "entry": "Connection.backup",
+    "paths": []
+  },
+  {
+    "module": "aiosqlite/cursor.py",
+    "entry": "Cursor.fetchall",
+    "paths": []
+  }
+]

@@ -1,0 +1,36 @@
+[
+  {
+    "module": "apscheduler/executors/base.py",
+    "entry": "run_coroutine_job",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "start_foreground",
+    "paths": [
+      [8, 28, "threading.Event.wait", [
+        "apscheduler.schedulers.blocking.BlockingScheduler.start",
+        "apscheduler.schedulers.blocking.BlockingScheduler._main_loop"
+      ], "apscheduler/schedulers/blocking.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "start_foreground_offloaded",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "stop_background",
+    "paths": [
+      [16, 41, "threading.Thread.join", [
+        "apscheduler.schedulers.background.BackgroundScheduler.shutdown"
+      ], "apscheduler/schedulers/background.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "stop_background_offloaded",
+    "paths": []
+  }
+]

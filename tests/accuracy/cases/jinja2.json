@@ -1,0 +1,42 @@
+[
+  {
+    "module": "jinja2/async_utils.py",
+    "entry": "auto_await",
+    "paths": []
+  },
+  {
+    "module": "jinja2/filters.py",
+    "entry": "do_join",
+    "paths": []
+  },
+  {
+    "module": "jinja2/filters.py",
+    "entry": "do_first",
+    "paths": []
+  },
+  {
+    "module": "jinja2/runtime.py",
+    "entry": "AsyncLoopContext.last",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "read_template",
+    "paths": [
+      [7, 204, "os.path.isfile", ["jinja2.loaders.FileSystemLoader.get_source"], "jinja2/loaders.py"],
+      [7, 214, "builtins.open", ["jinja2.loaders.FileSystemLoader.get_source"], "jinja2/loaders.py"],
+      [7, 215, "_io.TextIOWrapper.read", ["jinja2.loaders.FileSystemLoader.get_source"], "jinja2/loaders.py"],
+      [7, 217, "os.path.getmtime", ["jinja2.loaders.FileSystemLoader.get_source"], "jinja2/loaders.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "read_template_offloaded",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "read_in_memory",
+    "paths": []
+  }
+]

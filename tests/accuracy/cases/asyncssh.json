@@ -1,0 +1,77 @@
+[
+  {
+    "module": "asyncssh/channel.py",
+    "entry": "SSHServerChannel._finish_agent_req_request",
+    "paths": [
+      [6709, 6709, "tempfile.TemporaryDirectory", ["SSHServerConnection.create_agent_listener"], "asyncssh/connection.py", "STRATO001", "asyncssh/connection.py"]
+    ]
+  },
+  {
+    "module": "asyncssh/connection.py",
+    "entry": "SSHConnectionOptions.construct",
+    "paths": []
+  },
+  {
+    "module": "asyncssh/sftp.py",
+    "entry": "LocalFS.open",
+    "paths": [
+      [7830, 7830, "builtins.open"]
+    ]
+  },
+  {
+    "module": "asyncssh/sftp.py",
+    "entry": "LocalFS.setstat",
+    "paths": [
+      [7777, 438, "pwd.getpwnam", ["asyncssh.sftp._setstat", "asyncssh.sftp._lookup_uid"]],
+      [7777, 457, "grp.getgrnam", ["asyncssh.sftp._setstat", "asyncssh.sftp._lookup_gid"]],
+      [7777, 583, "os.truncate", ["asyncssh.sftp._setstat"]],
+      [7777, 596, "os.stat", ["asyncssh.sftp._setstat"]],
+      [7777, 606, "os.chown", ["asyncssh.sftp._setstat"]],
+      [7777, 614, "os.chmod", ["asyncssh.sftp._setstat"]],
+      [7777, 621, "os.utime", ["asyncssh.sftp._setstat"]]
+    ]
+  },
+  {
+    "module": "asyncssh/sftp.py",
+    "entry": "SFTPServerFS.exists",
+    "prefix": ["SFTPServerFS._type", "SFTPServerFS.stat", "asyncssh.sftp.SFTPServer.stat"],
+    "paths": [
+      [7905, 7489, "os.stat", ["SFTPServerFS._type", "SFTPServerFS.stat", "asyncssh.sftp.SFTPServer.stat"]]
+    ]
+  },
+  {
+    "module": "asyncssh/sftp.py",
+    "entry": "SFTPServerHandler._process_fsync",
+    "paths": [
+      [6534, 7686, "os.fsync", ["asyncssh.sftp.SFTPServer.fsync"]]
+    ]
+  },
+  {
+    "module": "asyncssh/sftp.py",
+    "entry": "SFTPServerHandler._process_link",
+    "paths": [
+      [6395, 7571, "os.path.realpath", ["asyncssh.sftp.SFTPServer.symlink"]],
+      [6395, 7571, "os.path.realpath", ["asyncssh.sftp.SFTPServer.symlink"]],
+      [6395, 7576, "os.symlink", ["asyncssh.sftp.SFTPServer.symlink"]],
+      [6400, 7596, "os.link", ["asyncssh.sftp.SFTPServer.link"]]
+    ]
+  },
+  {
+    "module": "asyncssh/sftp.py",
+    "entry": "SFTPServerHandler._process_open",
+    "paths": [
+      [5955, 7179, "builtins.open", ["asyncssh.sftp.SFTPServer.open56"]],
+      [5957, 7082, "builtins.open", ["asyncssh.sftp.SFTPServer.open"]]
+    ]
+  },
+  {
+    "module": "asyncssh/sftp.py",
+    "entry": "SFTPServerHandler._process_opendir",
+    "paths": []
+  },
+  {
+    "module": "asyncssh/x11.py",
+    "entry": "_lookup_host",
+    "paths": []
+  }
+]

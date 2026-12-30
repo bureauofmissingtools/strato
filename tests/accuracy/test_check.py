@@ -12,27 +12,91 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import check
-from reviews import INLINE, ORIGINAL, Review, direct
+from reviews import INLINE, Review, direct
 
 
 class AccuracyTests(unittest.TestCase):
     def test_pin_drift_requires_review(self):
         check.check_pins()
-        self.enterContext(
-            patch.dict(check.workloads.PACKAGES["flower"], sha256="0" * 64)
-        )
-        with self.assertRaisesRegex(ValueError, "flower changed"):
-            check.check_pins()
+        for name in ("flower", "scrapy", "fastapi"):
+            with self.subTest(name=name), patch.dict(
+                check.workloads.PACKAGES[name], sha256="0" * 64
+            ):
+                with self.assertRaisesRegex(ValueError, f"{name} changed"):
+                    check.check_pins()
+
+    def test_every_benchmark_archive_has_a_review_and_vice_versa(self):
+        packages = check.workloads.PACKAGES
+        self.assertGreaterEqual(len(check.check_pins()), 45)
+        self.assertLessEqual(check.PROJECTS, set(check.workloads.SUITES["all"]))
+        with patch.dict(packages, unreviewed={}):
+            with self.assertRaisesRegex(ValueError, "inventories differ"):
+                check.check_pins()
+        with patch.dict(packages):
+            del packages["homeassistant"]
+            with self.assertRaisesRegex(ValueError, "inventories differ"):
+                check.check_pins()
+
+    def test_every_project_checks_at_least_one_blocking_path(self):
+        for name in sorted(check.PROJECTS):
+            with self.subTest(name=name):
+                scopes = [r.paths for r in check.project_reviews(name)]
+                if name in INLINE:
+                    scopes.append(INLINE[name].paths)
+                self.assertTrue(any(hits for scope in scopes for hits in scope.values()))
+
+    def test_caller_runs_keep_native_reviews_and_check_the_added_source(self):
+        for name in check.CALLERS:
+            with self.subTest(name=name):
+                original, caller = check.variants(name, {})
+                self.assertEqual(original[:2], ("original", {}))
+                self.assertEqual(caller[0], "caller")
+                self.assertEqual(set(caller[1]), {check.CALLER_MODULE})
+                self.assertEqual(
+                    [r for r in caller[2] if r.module != check.CALLER_MODULE],
+                    original[2],
+                )
+                self.assertGreater(len(caller[2]), len(original[2]))
+                for review in caller[2]:
+                    if review.module == check.CALLER_MODULE:
+                        # The pinned terminal files are available only in the CLI run.
+                        entries = {key: () for key in review.paths}
+                        check.validate_sources(Review(review.module, entries), caller[1])
+
+    def test_caller_and_review_must_match(self):
+        with patch.dict(check.CALLERS, clear=True):
+            with self.assertRaisesRegex(ValueError, "caller and review"):
+                check.project_reviews("click")
+        with patch.dict(check.CALLERS, fastapi=Path("unused")):
+            with self.assertRaisesRegex(ValueError, "caller and review"):
+                check.project_reviews("fastapi")
 
     def test_controls_are_additive_and_preserve_line_numbers(self):
         for project, control in INLINE.items():
-            self.assertLessEqual(control.paths.keys(), ORIGINAL[project].paths.keys())
+            matches = [
+                r for r in check.project_reviews(project)
+                if control.paths.keys() <= r.paths.keys()
+            ]
+            self.assertEqual(len(matches), 1, project)
             for before, after in control.edits:
                 self.assertNotEqual(before, after)
                 self.assertEqual(before.count("\n"), after.count("\n"))
         for src in (b"other", b"x x"):
             with self.assertRaisesRegex(ValueError, "one line-preserving"):
                 check.edit(src, "x", "y")
+
+    def test_worker_and_inline_keep_unrelated_controls(self):
+        before, after = check.WORKER["fastapi"]
+        module = "fastapi/routing.py"
+        files = {module: before.encode()}
+        original, worker, inline = check.variants("fastapi", files)
+        self.assertEqual(worker, ("worker", {module: after.encode()}, original[2]))
+        self.assertEqual(inline[:2], ("inline", {module: b"open(**values)"}))
+        self.assertEqual(
+            [r for r in original[2] if r.module != module],
+            [r for r in inline[2] if r.module != module],
+        )
+        self.assertEqual(files[module], before.encode())
 
     def test_missing_safe_function_is_not_a_pass(self):
         review = Review("app.py", {("Worker.wait",): ()})
@@ -239,6 +303,22 @@ class AccuracyTests(unittest.TestCase):
                 self.assertTrue(
                     check.application_reviews(json.loads(path.read_bytes()))
                 )
+
+    def test_caller_only_project_still_checks_the_original_archive(self):
+        report = {"diagnostics": [{"chain": [{"file": "app.py"}]}]}
+        result = CompletedProcess([], 1, json.dumps(report).encode(), b"")
+        self.enterContext(patch.object(check.subprocess, "run", return_value=result))
+        self.enterContext(patch.object(check, "validate_report"))
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
+            root = Path(tmp) / "source"
+            root.mkdir()
+            args = (Path("strato"), root, {}, [], "demo/original")
+            with self.assertRaisesRegex(ValueError, "unexpected findings"):
+                check.scan(*args, None)
+            audit = Path(tmp) / "audit"
+            self.assertFalse(check.scan(*args, audit))
+            scores = json.loads((audit / "demo/original/scores.json").read_bytes())
+            self.assertEqual(scores[0]["unexpected"], 1)
 
     def test_audit_retains_full_report_and_marks_each_scope(self):
         files = {"app.py": b"async def load(): open('a')\nasync def quiet(): pass\n"}

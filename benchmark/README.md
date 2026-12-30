@@ -6,9 +6,11 @@ See the [ty inference results](inference-2026-12-26.md),
 [earlier Linux results](performance-2026-12-26.md) for release comparisons,
 async-doctor measurements and profile-guided builds.
 
-The [Performance workflow](../.github/workflows/performance.yml) checks **35 workloads**
-on pull requests and pushes to main. Each round times five separate invocations
-of `strato check . --output json`. The runner never installs, imports or runs
+The [Performance workflow](../.github/workflows/performance.yml) checks **52 workloads**
+on pull requests and pushes to main. They include the same 45 pinned projects as the
+[accuracy suite](../tests/accuracy/README.md), six controlled cases and one mixed stack.
+Each round times five separate invocations of `strato check . --output json`.
+The runner never installs, imports or runs
 the projects it scans.
 
 ## How CI decides
@@ -101,7 +103,8 @@ python3 benchmark/run.py --suite applications --fetch
 ```
 
 The default suite is `controlled`. Use `--suite packages` for the 23 library
-cases. `--fetch` permits downloads of missing PyPI wheels and the pinned
+cases or `--suite applications` for the 22 application cases.
+`--fetch` permits downloads of missing PyPI wheels and the pinned
 Tracecat source ZIP from GitHub. Every use checks the SHA-256 digests in [packages.json](packages.json). Only `.py` and
 `.pyi` members are copied into temporary projects. Once populated,
 `benchmark/.wheels/` can be reused offline or removed. Results in
@@ -129,15 +132,32 @@ effect of analyzing imports together.
 
 | Case | Sources | Existing async path edited |
 | --- | --- | --- |
-| `streamlit` | Streamlit 1.45.1 | Web server startup before the runtime starts |
+| `apache-airflow-core` | Apache Airflow Core 3.0.2 | JWT validation key lookup |
+| `bentoml` | BentoML 1.4.15 | HTTP context middleware |
+| `chainlit` | Chainlit 2.5.5 | Public file handler |
+| `dagster` | Dagster 1.10.21 | gRPC repository listing |
+| `datasette` | Datasette 0.65.1 | Template rendering |
+| `distributed` | Dask Distributed 2025.5.1 | Server file upload |
+| `flower` | Flower 2.0.1 | Celery task API before dispatching the result wait to an executor |
+| `freqtrade` | Freqtrade 2025.5 | Web UI version lookup |
+| `gradio` | Gradio 5.33.0 | Audio streaming output |
+| `homeassistant` | Home Assistant 2025.6.2 | WebSocket template rendering |
 | `jupyter-server` | Jupyter Server 2.16.0 | Notebook contents handler before saving a file |
 | `jupyterhub` | JupyterHub 5.3.0 | User initialization and authentication state |
-| `flower` | Flower 2.0.1 | Celery task API before dispatching the result wait to an executor |
+| `jupyterlab` | JupyterLab 4.4.3 | Async subprocess launch |
+| `kopf` | Kopf 1.38.0 | API session shutdown |
+| `litellm` | LiteLLM 1.72.6 | S3 cache write |
+| `mitmproxy` | mitmproxy 11.0.2 | Flow file loading |
+| `mlflow` | MLflow 2.22.0 | Anthropic tracing session setup |
+| `notebook` | Jupyter Notebook 7.4.3 | Tree handler file check |
+| `open-webui` | Open WebUI 0.6.15 | ComfyUI image generation |
+| `prefect` | Prefect 3.4.7 | Webhook validation |
+| `streamlit` | Streamlit 1.45.1 | Web server startup before the runtime starts |
 | `tracecat` | [Tracecat backend](https://github.com/TracecatHQ/tracecat/tree/9bbeb9a579f18fcd9ea11c097bd1ce8d290c9d93/tracecat) | Worker startup before connecting to Temporal |
 
 Each application edit inserts a synchronous debug log write before a unique
-statement in the pinned code. The first four cases scan the Python sources in
-the wheel. Tracecat scans the `tracecat/` backend package from the pinned
+statement in the pinned code. The 21 wheel cases scan the Python sources shipped
+in each wheel. Tracecat scans the `tracecat/` backend package from the pinned
 archive, excluding the frontend and repository tests. The workloads measure
 static analysis without starting servers, workers or brokers.
 
@@ -156,7 +176,8 @@ These snapshots cover the Python sources shipped in each wheel. Optional and
 transitive dependencies can be absent. Expect unresolved calls and import
 warnings. The JSON records both counts. Use the regression suite for accuracy
 questions. To add a package, pin its exact wheel URL, SHA-256 and an existing
-source module to edit in [packages.json](packages.json), then run the case with
+source module to edit in [packages.json](packages.json). Add or update the
+[reviewed accuracy checks](../tests/accuracy/README.md) for the same archive. Run the case with
 `--fetch`. For applications include an exact `insert_before` line with indentation.
 For a repository ZIP, set `prefix` to the archive root and application directory
 with a trailing slash. The runner strips the archive root. Keep the number of

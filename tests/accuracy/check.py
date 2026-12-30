@@ -15,13 +15,13 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 from reviews import (
-    FLOWER_WAIT,
     FOREIGN_REVIEW,
     FOREIGN_SOURCE,
     INLINE,
     ORIGINAL,
     PROBES,
     ROUTES,
+    WORKER,
     Finding,
     Review,
     home_assistant_probes,
@@ -32,6 +32,8 @@ sys.path.insert(0, str(HERE.parents[1] / "benchmark"))
 import workloads
 
 CASES = {p.stem: p for p in (HERE / "cases").glob("*.json")}
+CALLERS = {p.stem: p for p in (HERE / "callers").glob("*.py")}
+CALLER_MODULE = "strato_caller.py"
 PROJECTS = ORIGINAL.keys() | CASES.keys()
 
 
@@ -39,12 +41,16 @@ def check_pins() -> dict[str, dict]:
     pins = json.loads((HERE / "pins.json").read_bytes())
     if (
         pins.keys() != PROJECTS
+        or pins.keys() != workloads.PACKAGES.keys()
+        or not CALLERS.keys() <= CASES.keys()
+        or CALLERS.keys() & (INLINE.keys() | {"homeassistant"})
         or ORIGINAL.keys() & CASES.keys()
         or not ROUTES.keys() <= CASES.keys()
-        or not INLINE.keys() <= ORIGINAL.keys()
+        or not INLINE.keys() <= PROJECTS
+        or not WORKER.keys() <= INLINE.keys()
     ):
         raise ValueError("review and pin inventories differ")
-    for name in ORIGINAL:
+    for name in sorted(pins):
         if workloads.PACKAGES[name]["sha256"] != pins[name]["sha256"]:
             raise ValueError(f"{name} changed, independently review the new sources")
     return pins
@@ -83,17 +89,41 @@ def edit(source: bytes, before: str, after: str) -> bytes:
     return source.replace(before.encode(), after.encode())
 
 
-def variants(name: str, source: bytes):
-    original = ORIGINAL[name]
-    yield "original", source, original
-    if name == "flower":
-        source = edit(source, *FLOWER_WAIT)
-        yield "worker", source, original
+def project_reviews(name: str) -> list[Review]:
+    if name in ORIGINAL:
+        return [ORIGINAL[name]]
+    reviews = application_reviews(json.loads(CASES[name].read_bytes()))
+    has_caller = any(r.module == CALLER_MODULE for r in reviews)
+    if has_caller != (name in CALLERS):
+        raise ValueError(f"{name}: caller and review must be provided together")
+    return reviews
+
+
+def variants(name: str, files: dict[str, bytes]):
+    reviews = project_reviews(name)
+    native = [r for r in reviews if r.module != CALLER_MODULE]
+    yield "original", {}, native
+    if name in CALLERS:
+        yield "caller", {CALLER_MODULE: CALLERS[name].read_bytes()}, reviews
+    elif name == "homeassistant":
+        additions = {FOREIGN_REVIEW.module: FOREIGN_SOURCE}
+        yield "foreign", additions, [*reviews, FOREIGN_REVIEW]
+
     control = INLINE.get(name)
     if control:
+        # An edit must target exactly one original scope and retain every other one.
+        (target,) = [r for r in native if control.paths.keys() <= r.paths.keys()]
+        module = target.module
+        source = files[module]
+        if name in WORKER:
+            source = edit(source, *WORKER[name])
+            yield "worker", {module: source}, native
         for change in control.edits:
             source = edit(source, *change)
-        yield "inline", source, Review(original.module, original.paths | control.paths)
+        updated = Review(module, target.paths | control.paths, target.helper_prefix)
+        yield "inline", {module: source}, [
+            updated if r is target else r for r in native
+        ]
 
 
 def validate_sources(review: Review, files: dict[str, bytes]) -> None:
@@ -268,6 +298,12 @@ def scan(
         module = diagnostic["chain"][0]["file"]
         by_module.setdefault(module, []).append(diagnostic)
     scores = []
+    # Libraries with only caller cases have no findings in the untouched archive.
+    if not reviews:
+        count = len(report["diagnostics"])
+        if audit is None and count:
+            raise ValueError(f"unexpected findings in original archive: {count}")
+        scores.append({"scope": "original archive", "missing": 0, "unexpected": count})
     route = ROUTES.get(label.partition("/")[0])
     if route or label.startswith("homeassistant/"):
         score = (
@@ -334,8 +370,7 @@ def main() -> None:
         for name in sorted(set(args.project or PROJECTS)):
             label = name
             pin = inventory[name]
-            archive = pin if name in CASES else workloads.PACKAGES[name]
-            files = workloads.pinned_sources(archive, args.fetch)
+            files = workloads.archive_sources(name, args.fetch)
             if sum(k.endswith(".py") for k in files) != pin["sources"]:
                 raise ValueError("reviewed archive inventory changed")
             with tempfile.TemporaryDirectory(prefix="strato-accuracy-") as tmp:
@@ -351,30 +386,15 @@ def main() -> None:
                     dest = root / key
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(data)
-                if name in CASES:
-                    reviews = application_reviews(json.loads(CASES[name].read_bytes()))
-                    label = f"{name}/original"
-                    if not scan(binary, root, files, reviews, label, args.audit_dir):
-                        failed = True
-                    if name == "homeassistant":
-                        label = f"{name}/foreign"
-                        module = FOREIGN_REVIEW.module
-                        with (root / module).open("xb") as caller:
-                            caller.write(FOREIGN_SOURCE)
-                        files[module] = FOREIGN_SOURCE
-                        reviews.append(FOREIGN_REVIEW)
-                        if not scan(
-                            binary, root, files, reviews, label, args.audit_dir
-                        ):
-                            failed = True
-                    continue
-                for variant, source, review in variants(
-                    name, files[ORIGINAL[name].module]
-                ):
+                for variant, changes, reviews in variants(name, files):
                     label = f"{name}/{variant}"
-                    files[review.module] = source
-                    (root / review.module).write_bytes(source)
-                    if not scan(binary, root, files, [review], label, args.audit_dir):
+                    mode = "xb" if variant in {"caller", "foreign"} else "wb"
+                    for module, source in changes.items():
+                        with (root / module).open(mode) as changed:
+                            changed.write(source)
+                    if not scan(
+                        binary, root, files | changes, reviews, label, args.audit_dir
+                    ):
                         failed = True
         if failed:
             parser.exit(

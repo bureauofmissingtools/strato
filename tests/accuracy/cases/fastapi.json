@@ -1,0 +1,27 @@
+[
+  {
+    "module": "fastapi/concurrency.py",
+    "entry": "contextmanager_in_threadpool",
+    "paths": []
+  },
+  {
+    "module": "fastapi/dependencies/utils.py",
+    "entry": "solve_generator",
+    "paths": []
+  },
+  {
+    "module": "fastapi/dependencies/utils.py",
+    "entry": "solve_dependencies",
+    "paths": []
+  },
+  {
+    "module": "fastapi/dependencies/utils.py",
+    "entry": "_extract_form_body",
+    "paths": []
+  },
+  {
+    "module": "fastapi/routing.py",
+    "entry": "run_endpoint_function",
+    "paths": []
+  }
+]

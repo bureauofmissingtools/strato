@@ -1,0 +1,33 @@
+[
+  {
+    "module": "discord/asset.py",
+    "entry": "AssetMixin.save",
+    "paths": [
+      [126, 126, "builtins.open"],
+      [127, 127, "_io.BufferedWriter.write"]
+    ]
+  },
+  {
+    "module": "discord/asset.py",
+    "entry": "AssetMixin.to_file",
+    "paths": []
+  },
+  {
+    "module": "discord/message.py",
+    "entry": "Attachment.save",
+    "paths": [
+      [317, 317, "builtins.open"],
+      [318, 318, "_io.BufferedWriter.write"]
+    ]
+  },
+  {
+    "module": "discord/message.py",
+    "entry": "Attachment.to_file",
+    "paths": []
+  },
+  {
+    "module": "discord/player.py",
+    "entry": "FFmpegOpusAudio.probe",
+    "paths": []
+  }
+]

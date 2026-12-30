@@ -1,0 +1,62 @@
+[
+  {
+    "module": "redis/asyncio/cluster.py",
+    "entry": "NodesManager.initialize",
+    "paths": [
+      [1273, 953, "socket.gethostbyname", ["redis.asyncio.cluster.ClusterNode.__init__"], "redis/asyncio/cluster.py", "STRATO004"],
+      [1288, 953, "socket.gethostbyname", ["redis.asyncio.cluster.ClusterNode.__init__"], "redis/asyncio/cluster.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "redis/asyncio/cluster.py",
+    "entry": "ClusterPipeline.__aenter__",
+    "paths": [
+      [1273, 953, "socket.gethostbyname", [
+        "ClusterPipeline.initialize",
+        "RedisCluster.initialize",
+        "NodesManager.initialize",
+        "redis.asyncio.cluster.ClusterNode.__init__"
+      ], "redis/asyncio/cluster.py", "STRATO004"],
+      [1288, 953, "socket.gethostbyname", [
+        "ClusterPipeline.initialize",
+        "RedisCluster.initialize",
+        "NodesManager.initialize",
+        "redis.asyncio.cluster.ClusterNode.__init__"
+      ], "redis/asyncio/cluster.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "redis/asyncio/cluster.py",
+    "entry": "RedisCluster.execute_command",
+    "prefix": ["RedisCluster._execute_command"],
+    "paths": [
+      [774, 1126, "socket.gethostbyname", [
+        "RedisCluster._execute_command",
+        "redis.asyncio.cluster.NodesManager.get_node_from_slot",
+        "redis.asyncio.cluster.NodesManager._update_moved_slots",
+        "redis.asyncio.cluster.NodesManager.get_node"
+      ]],
+      [774, 953, "socket.gethostbyname", [
+        "RedisCluster._execute_command",
+        "redis.asyncio.cluster.NodesManager.get_node_from_slot",
+        "redis.asyncio.cluster.NodesManager._update_moved_slots",
+        "redis.asyncio.cluster.ClusterNode.__init__"
+      ], "redis/asyncio/cluster.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "redis/asyncio/cluster.py",
+    "entry": "ClusterPipeline.__aexit__",
+    "paths": []
+  },
+  {
+    "module": "redis/asyncio/cluster.py",
+    "entry": "RedisCluster.aclose",
+    "paths": []
+  },
+  {
+    "module": "redis/asyncio/retry.py",
+    "entry": "Retry.call_with_retry",
+    "paths": []
+  }
+]

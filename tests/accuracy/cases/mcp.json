@@ -1,0 +1,21 @@
+[
+  {
+    "module": "mcp/server/fastmcp/server.py",
+    "entry": "FastMCP.call_tool",
+    "paths": [
+      [278, 47, "builtins.open", [
+        "mcp.server.fastmcp.server._convert_to_content",
+        "mcp.server.fastmcp.utilities.types.Image.to_image_content"
+      ], "mcp/server/fastmcp/utilities/types.py"],
+      [278, 48, "_io.BufferedReader.read", [
+        "mcp.server.fastmcp.server._convert_to_content",
+        "mcp.server.fastmcp.utilities.types.Image.to_image_content"
+      ], "mcp/server/fastmcp/utilities/types.py"]
+    ]
+  },
+  {
+    "module": "mcp/server/fastmcp/resources/types.py",
+    "entry": "FileResource.read",
+    "paths": []
+  }
+]

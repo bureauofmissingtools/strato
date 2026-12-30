@@ -242,9 +242,38 @@ class Control:
     paths: dict[tuple[str, ...], tuple[Finding, ...]]
 
 
-# Remove offloading in a temporary copy. A detector that simply skips these
+# Introduce blocking work in a temporary copy. A detector that simply skips these
 # functions must fail even when the original source has no findings.
 INLINE = {
+    "aiobotocore": Control(
+        (
+            ("import asyncio", "import time"),
+            ("await asyncio.sleep(sleep_amount)", "time.sleep(sleep_amount)"),
+        ),
+        {("AIOWaiter.wait",): (direct(142, "time.sleep"),)},
+    ),
+    "arq": Control(
+        (
+            ("from time import time", "from time import sleep, time"),
+            ("await asyncio.sleep(0.1)", "sleep(0.1)"),
+        ),
+        {("Worker._sleep_until_tasks_complete",): (direct(803, "time.sleep"),)},
+    ),
+    "fastapi": Control(
+        (("await run_in_threadpool(open, **values)", "open(**values)"),),
+        {("run_endpoint_function",): (direct(214, "builtins.open"),)},
+    ),
+    "notebook": Control(
+        (("await ensure_async(cm.file_exists(path))", "Path(path).is_file()"),),
+        {("TreeHandler.get",): (direct(159, "pathlib.Path.is_file"),)},
+    ),
+    "scrapy": Control(
+        (
+            ("from scrapy.utils.defer import maybe_deferred_to_future", "import time"),
+            ("await maybe_deferred_to_future(d)", "time.sleep(0.1)"),
+        ),
+        {("CallLaterOnce.wait",): (direct(87, "time.sleep"),)},
+    ),
     "aiofiles": Control(
         (("await loop.run_in_executor(executor, cb)", "cb()"),),
         {("_open",): (direct(92, "builtins.open"),)},
@@ -311,9 +340,14 @@ INLINE = {
     ),
 }
 
-# The result's receiver is dynamic. Isolate callback execution with a known
-# blocking operation and check it both behind the executor and inline.
-FLOWER_WAIT = (
-    "# Wait until task finished and do not raise anything\n        result.get(propagate=False)",
-    "import time\n        time.sleep(1)",
-)
+# Resolve dynamic callbacks to a known operation before removing the worker.
+WORKER = {
+    "fastapi": (
+        "await run_in_threadpool(dependant.call, **values)",
+        "await run_in_threadpool(open, **values)",
+    ),
+    "flower": (
+        "# Wait until task finished and do not raise anything\n        result.get(propagate=False)",
+        "import time\n        time.sleep(1)",
+    ),
+}
