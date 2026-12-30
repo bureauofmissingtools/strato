@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
+            window.path_to_searchindex_js = "searchindex-23885411.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d39dc26e.js"></script>
@@ -244,7 +244,7 @@ async def handler():
 </code></pre>
 <p>Run <code>strato check .</code>. Expect STRATO001 for <code>slow()</code>. A stub supplies metadata. Strato analyzes a matching selected <code>.py</code> body and associates annotations by resolved module, member and accessor role. Stub paths add import search locations without adding first-party source roots.</p>
 <h2 id="override-precedence"><a class="header" href="#override-precedence">Override precedence</a></h2>
-<p>For a resolved function, <code>@non_blocking</code> takes priority over <code>@blocking</code>, which takes priority over custom rules, followed by built-ins. Built-in rules target external symbols. You can explicitly name a first-party function in configuration. A rule cannot repair <a href="./supporting-systems.html#inspect-coverage">a missing call edge</a>.</p>
+<p>For a resolved function, <code>@non_blocking</code> takes priority over <code>@blocking</code>, which takes priority over custom rules, followed by built-ins. Built-in rules normally target external symbols. A <a href="./library-overrides.html#how-selection-works">library override</a> can also recognize a synchronous API by checking how the selected source delegates work. You can explicitly name a first-party function in configuration. A rule cannot repair <a href="./supporting-systems.html#inspect-coverage">a missing call edge</a>.</p>
 
                     </main>
 

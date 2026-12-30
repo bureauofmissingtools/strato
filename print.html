@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
+            window.path_to_searchindex_js = "searchindex-23885411.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d39dc26e.js"></script>
@@ -728,6 +728,7 @@ reason = "May wait for a message"
 <li>Strato skips version-specific rules if it finds conflicting versions or inconsistent metadata. An absent package causes no warning.</li>
 <li><a href="#blocking-rules">Project settings</a> take precedence. Use the public name in <code>blocking.remove</code>. A local implementation with the same name still gets analyzed from source.</li>
 </ul>
+<p>When you scan SQLAlchemy itself, Strato also checks whether synchronous <code>Session.execute</code> delegates to <code>Connection.execute</code>. It requires both implementations in the selected source and a resolved call that passes the connection on to another synchronous operation. This lets Strato flag the session call even when the database driver is chosen at runtime.</p>
 <p>To supply metadata explicitly, pass <code>--site-packages DIR</code> to <code>check</code>. Point it at the directory containing the metadata directories, such as the output of a targeted wheel installation. Relative paths start at the working directory. Repeated options combine the supplied directories and replace automatic metadata discovery. They leave import paths unchanged. Use the environment matching the analyzed code.</p>
 <h2 id="respond-to-a-warning"><a class="header" href="#respond-to-a-warning">Respond to a warning</a></h2>
 <p>An unreviewed installed version produces a <code>library_override</code> warning. It does not fail a run, even under <code>--strict</code>. Other coverage problems and findings still count. Inspect <a href="#warnings-and-coverage">JSON coverage</a> for the selected versions, platform and catalog revision.</p>
@@ -812,7 +813,7 @@ async def handler():
 </code></pre>
 <p>Run <code>strato check .</code>. Expect STRATO001 for <code>slow()</code>. A stub supplies metadata. Strato analyzes a matching selected <code>.py</code> body and associates annotations by resolved module, member and accessor role. Stub paths add import search locations without adding first-party source roots.</p>
 <h2 id="override-precedence"><a class="header" href="#override-precedence">Override precedence</a></h2>
-<p>For a resolved function, <code>@non_blocking</code> takes priority over <code>@blocking</code>, which takes priority over custom rules, followed by built-ins. Built-in rules target external symbols. You can explicitly name a first-party function in configuration. A rule cannot repair <a href="#inspect-coverage">a missing call edge</a>.</p>
+<p>For a resolved function, <code>@non_blocking</code> takes priority over <code>@blocking</code>, which takes priority over custom rules, followed by built-ins. Built-in rules normally target external symbols. A <a href="#how-selection-works">library override</a> can also recognize a synchronous API by checking how the selected source delegates work. You can explicitly name a first-party function in configuration. A rule cannot repair <a href="#inspect-coverage">a missing call edge</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="executor-wrappers-1"><a class="header" href="#executor-wrappers-1">Executor wrappers</a></h1>
 <p>An executor boundary protects the work scheduled for a worker. Arguments evaluated by the caller and synchronous setup in the wrapper can still block the event loop.</p>
@@ -1080,7 +1081,7 @@ fail_on_warning = true
 <p><code>record</code> preserves a failing command’s exit status. If the command succeeds but recording fails, it exits 2.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="blocking-functions"><a class="header" href="#blocking-functions">Blocking functions</a></h1>
-<p>The 376 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="#library-overrides">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="#find-and-fix-a-blocking-call">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
+<p>The 384 general entries come from <a href="https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs">the standard library rules</a> and <a href="#library-overrides">the library catalog</a>. Run <code>strato check --explain-coverage</code> for reviewed versions. The short hints suggest a starting point. See <a href="#find-and-fix-a-blocking-call">complete migrations</a> for examples. Implementation aliases can resolve to the same rule. The <a href="#blocking-rules">configuration</a> can extend or remove entries. Calls to <code>load_verify_locations</code> with only in-memory CA data are exempt from the built-in file rule.</p>
 <p>For <code>zipfile.ZipFile</code>, Strato looks for a filesystem path. An in-memory archive or an unknown stream does not trigger the constructor rule. Extraction has a separate rule. For <code>ssl.create_default_context</code>, Strato needs a recognizable path passed as <code>cafile</code> or <code>capath</code>. A dynamically assembled trust configuration may escape detection.</p>
 <p>A worker can open a file and return it to the event loop. A later inline read or close can still block. The same applies to reading a synchronous subprocess pipe after waiting for the child. Strato checks for evidence of a pipe on that stream.</p>
 <p>JSON and YAML stream operations require evidence of a file-backed stream. Strato can follow a file opened in binary mode through a helper to a generic read. A cast to a buffered reader alone cannot prove that an in-memory stream supports <code>peek</code>.</p>
@@ -1088,7 +1089,7 @@ fail_on_warning = true
 <p>For SQLite, Strato can follow a concrete connection through a direct callback or a setup helper on a known owner. It exempts fixed in-memory version probes and recognized in-memory <code>query_only</code> setup. Other SQL can still perform I/O or expensive work on a memory connection.</p>
 <p>The rules identify APIs that can block. Strato exempts recognized polling forms such as <code>q.get(block=False)</code>, <code>event.wait(0)</code>, <code>lock.acquire(blocking=False)</code> and <code>future.result(timeout=0)</code>. A literal zero in an unrelated parameter, such as the item in <code>q.put(0)</code>, is still a potentially blocking call. Explicit custom rules take precedence. File rules cover concrete file types. A <code>typing.BinaryIO</code> or <code>typing.TextIO</code> annotation alone can also describe an in-memory stream, so Strato skips those abstract receivers. Projects can add custom rules for these types.</p>
 <p>An <code>smtplib</code> client can resolve the local hostname even when constructed without a remote host. An empty remote host and a supplied non-None <code>local_hostname</code> avoid both the connection and the lookup.</p>
-<p>Strato also skips <code>socket.getaddrinfo</code> with <code>socket.AI_NUMERICHOST</code> and a literal integer port because it needs no DNS or service-name lookup.</p>
+<p>Strato also skips <code>socket.getaddrinfo</code> with <code>socket.AI_NUMERICHOST</code> and either a literal integer port or <code>None</code> because it needs no DNS or service-name lookup.</p>
 <p>Library rules match the receiver and operation together. For example, <code>boto3.client.get_object</code> represents a <a href="https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_object.html">client operation</a> such as <code>boto3.client("s3").get_object(...)</code>. Constructing the client alone does not trigger that rule. The Redis rules cover the synchronous <a href="https://redis.io/docs/latest/develop/clients/redis-py/">Redis client</a> and exclude <code>redis.asyncio</code>.</p>
 <p>Strato can resolve <a href="https://sqlmodel.tiangolo.com/tutorial/select/">SQLModel sessions</a> in <code>Annotated</code> parameters, including a dependency alias from another module. It also follows a typed <a href="https://docs.sqlalchemy.org/en/20/orm/contextual.html#implicit-method-access">SQLAlchemy scoped session</a> through a class variable to the statement it executes. Unresolved receivers and dynamic factories can leave gaps.</p>
 <p><a href="https://docs.celeryq.dev/en/stable/userguide/calling.html">Celery task publishing</a> can contact a broker synchronously. Strato recognizes <code>delay</code> and <code>apply_async</code> on tasks with a resolved outermost <code>@shared_task</code> or <code>@app.task</code> decorator and the default task base. The finding concerns publishing the message. Strato does not trace the task body through a publish call.</p>
@@ -1250,6 +1251,7 @@ fail_on_warning = true
 <tr><td><code>io.BufferedRandom.readinto</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedRandom.readline</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedRandom.readlines</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>io.BufferedRandom.seek</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedRandom.write</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedRandom.writelines</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedReader.close</code></td><td>Offload the file operation</td></tr>
@@ -1258,7 +1260,9 @@ fail_on_warning = true
 <tr><td><code>io.BufferedReader.readinto</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedReader.readline</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedReader.readlines</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>io.BufferedReader.seek</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedWriter.flush</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>io.BufferedWriter.seek</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedWriter.write</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.BufferedWriter.writelines</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.FileIO</code></td><td>Offload the file operation</td></tr>
@@ -1267,18 +1271,21 @@ fail_on_warning = true
 <tr><td><code>io.FileIO.readinto</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.FileIO.readline</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.FileIO.readlines</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>io.FileIO.seek</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.FileIO.write</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.FileIO.writelines</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.TextIOWrapper.flush</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.TextIOWrapper.read</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.TextIOWrapper.readline</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.TextIOWrapper.readlines</code></td><td>Offload the file operation</td></tr>
+<tr><td><code>io.TextIOWrapper.seek</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.TextIOWrapper.write</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.TextIOWrapper.writelines</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>io.open</code></td><td>Use aiofiles.open()</td></tr>
 <tr><td><code>json.dump</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>json.load</code></td><td>Offload the file operation</td></tr>
 <tr><td><code>mailbox.Maildir.add</code></td><td>Offload the mailbox write</td></tr>
+<tr><td><code>os.DirEntry.stat</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>os.access</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>os.chdir</code></td><td>Use run_in_executor</td></tr>
 <tr><td><code>os.chmod</code></td><td>Use run_in_executor</td></tr>
@@ -1510,9 +1517,11 @@ fail_on_warning = true
 <tr><td><code>concurrent.futures.Future.result</code></td><td>Use await asyncio.wrap_future(future)</td></tr>
 <tr><td><code>concurrent.futures.as_completed</code></td><td>Await wrapped futures with asyncio.wait</td></tr>
 <tr><td><code>concurrent.futures.wait</code></td><td>Await wrapped futures with asyncio.wait</td></tr>
+<tr><td><code>grp.getgrgid</code></td><td>Offload the group lookup</td></tr>
 <tr><td><code>grp.getgrnam</code></td><td>Offload the group lookup</td></tr>
 <tr><td><code>oscrypto.asymmetric.generate_pair</code></td><td>Offload key generation</td></tr>
 <tr><td><code>pwd.getpwnam</code></td><td>Offload the user account lookup</td></tr>
+<tr><td><code>pwd.getpwuid</code></td><td>Offload the user account lookup</td></tr>
 <tr><td><code>queue.LifoQueue.get</code></td><td>Use asyncio.Queue for async coordination</td></tr>
 <tr><td><code>queue.LifoQueue.join</code></td><td>Use asyncio.Queue for async coordination</td></tr>
 <tr><td><code>queue.LifoQueue.put</code></td><td>Use asyncio.Queue for async coordination</td></tr>

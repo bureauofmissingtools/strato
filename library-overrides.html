@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1bce57f7.js";
+            window.path_to_searchindex_js = "searchindex-23885411.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d39dc26e.js"></script>
@@ -190,6 +190,7 @@
 <li>Strato skips version-specific rules if it finds conflicting versions or inconsistent metadata. An absent package causes no warning.</li>
 <li><a href="./appendix-d-configuration-schema.html#blocking-rules">Project settings</a> take precedence. Use the public name in <code>blocking.remove</code>. A local implementation with the same name still gets analyzed from source.</li>
 </ul>
+<p>When you scan SQLAlchemy itself, Strato also checks whether synchronous <code>Session.execute</code> delegates to <code>Connection.execute</code>. It requires both implementations in the selected source and a resolved call that passes the connection on to another synchronous operation. This lets Strato flag the session call even when the database driver is chosen at runtime.</p>
 <p>To supply metadata explicitly, pass <code>--site-packages DIR</code> to <code>check</code>. Point it at the directory containing the metadata directories, such as the output of a targeted wheel installation. Relative paths start at the working directory. Repeated options combine the supplied directories and replace automatic metadata discovery. They leave import paths unchanged. Use the environment matching the analyzed code.</p>
 <h2 id="respond-to-a-warning"><a class="header" href="#respond-to-a-warning">Respond to a warning</a></h2>
 <p>An unreviewed installed version produces a <code>library_override</code> warning. It does not fail a run, even under <code>--strict</code>. Other coverage problems and findings still count. Inspect <a href="./appendix-c-output-format-specifications.html#warnings-and-coverage">JSON coverage</a> for the selected versions, platform and catalog revision.</p>
