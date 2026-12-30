@@ -90,9 +90,47 @@ class Wheels(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unique edit site"):
                 workloads.make_project("example")
 
+    def test_platform_root_preserves_package_and_filters_non_runtime_files(self):
+        self.pin.update(
+            prefix="repo-sha/server/", include=["platform", "other/helpers"]
+        )
+        self.path.parent.mkdir()
+        with zipfile.ZipFile(self.path, "w") as archive:
+            for key in (
+                "platform/main.py",
+                "other/helpers/client.pyi",
+                "platforms/main.py",
+                "platform/tests/check.py",
+                "platform/migrations/initial.py",
+                "platform/test_entry.py",
+                "platform/example_test.py",
+                "other/tools.py",
+            ):
+                archive.writestr(self.pin["prefix"] + key, "pass")
+            archive.writestr("repo-sha/other/main.py", "pass")
+        self.pin["sha256"] = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        self.assertEqual(
+            workloads.archive_sources("example", False),
+            {"platform/main.py": b"pass", "other/helpers/client.pyi": b"pass"},
+        )
+
+    def test_bad_download_does_not_poison_cache(self):
+        download = self.wheel("main.py")
+        self.pin.update(sha256="0" * 64)
+        with patch(
+            "urllib.request.urlopen", return_value=download
+        ), self.assertRaisesRegex(ValueError, "SHA-256"):
+            workloads.archive_sources("example", True)
+        self.assertFalse(self.path.exists())
+
     def test_every_suite_is_included_once(self):
         suites = workloads.SUITES
         names = suites["all"]
+        self.assertEqual(
+            set(suites["saas"]),
+            {"agenta", "autogpt", "jamaibase", "onyx", "polar", "posthog", "skyvern"},
+        )
+        self.assertLessEqual(set(suites["saas"]), set(suites["applications"]))
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(
             set(names),
@@ -169,7 +207,8 @@ class Measurements(unittest.TestCase):
 
         with patch.object(run, "invoke", defaults):
             result = run.benchmark(Path("test"), "tiny", self.project, 0, 2, True)
-        self.assertEqual(len(roots), 2)
+        self.assertEqual(len(roots), 4)
+        self.assertTrue(all(not root.exists() for root in roots))
         self.assertNotEqual(result["inputs"], run.inventory(self.project))
         with patch.object(run, "invoke", self.scan), self.assertRaisesRegex(
             ValueError, "unexpectedly"
@@ -196,10 +235,8 @@ class Measurements(unittest.TestCase):
             run.validate("tiny", self.project, report)
 
     def test_missing_cache_invalidates_the_measurement(self):
-        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(
-            ValueError, "did not populate"
-        ):
-            list(run.round_commands(self.project, Path(directory), 0))
+        with self.assertRaisesRegex(ValueError, "did not populate"):
+            list(run.round_commands(self.project, run.CONFIG, 0))
 
     def test_changed_reports_withhold_deltas(self):
         with patch.object(run, "invoke", self.scan):
@@ -280,6 +317,18 @@ class Measurements(unittest.TestCase):
                 [(c.args[0], c.args[4]) for c in measure.call_args_list],
                 [(base, 3), (head, 3), (head, 5), (base, 5)],
             )
+
+    def test_platform_summary_keeps_edit_control_and_peak(self):
+        case = self.sample()
+        case.update(baseline=self.sample(), comparable=True, regressions=[])
+        case["reports"]["edited"]["paths"] = 900
+        case["measurements"]["edited-no-cache"]["median_ms"] = 450
+        case["measurements"]["fresh"]["peak_kib"] = 2048
+        result = {"metadata": {"cache_mode": "default"}, "cases": {"polar": case}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "summary.md"
+            run.write_summary(path, result)
+            self.assertIn("polar | 0 → 900 | 100.0 | 450.0 | 2.0", path.read_text())
 
     def test_summary_distinguishes_uncomparable_reports_from_a_pass(self):
         case = self.sample()

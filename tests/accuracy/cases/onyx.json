@@ -1,0 +1,67 @@
+[
+  {
+    "module": "onyx/auth/users.py",
+    "entry": "UserManager.on_after_forgot_password",
+    "prefix": [
+      "onyx.auth.email_utils.send_forgot_password_email",
+      "onyx.auth.email_utils.send_rendered_email",
+      "onyx.auth.email_utils.send_email",
+      "onyx.auth.email_utils.send_email_with_smtplib"
+    ],
+    "paths": [
+      [
+        2019,
+        279,
+        "smtplib.SMTP",
+        [
+          "onyx.auth.email_utils.send_forgot_password_email",
+          "onyx.auth.email_utils.send_rendered_email",
+          "onyx.auth.email_utils.send_email",
+          "onyx.auth.email_utils.send_email_with_smtplib"
+        ],
+        "onyx/auth/email_utils.py"
+      ],
+      [
+        2019,
+        281,
+        "smtplib.SMTP.starttls",
+        [
+          "onyx.auth.email_utils.send_forgot_password_email",
+          "onyx.auth.email_utils.send_rendered_email",
+          "onyx.auth.email_utils.send_email",
+          "onyx.auth.email_utils.send_email_with_smtplib"
+        ],
+        "onyx/auth/email_utils.py"
+      ],
+      [
+        2019,
+        283,
+        "smtplib.SMTP.login",
+        [
+          "onyx.auth.email_utils.send_forgot_password_email",
+          "onyx.auth.email_utils.send_rendered_email",
+          "onyx.auth.email_utils.send_email",
+          "onyx.auth.email_utils.send_email_with_smtplib"
+        ],
+        "onyx/auth/email_utils.py"
+      ],
+      [
+        2019,
+        284,
+        "smtplib.SMTP.send_message",
+        [
+          "onyx.auth.email_utils.send_forgot_password_email",
+          "onyx.auth.email_utils.send_rendered_email",
+          "onyx.auth.email_utils.send_email",
+          "onyx.auth.email_utils.send_email_with_smtplib"
+        ],
+        "onyx/auth/email_utils.py"
+      ]
+    ]
+  },
+  {
+    "module": "onyx/auth/oauth_refresher.py",
+    "entry": "_stored_token_backed_off",
+    "paths": []
+  }
+]

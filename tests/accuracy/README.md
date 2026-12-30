@@ -8,19 +8,39 @@ python3 -m unittest discover -s tests/accuracy
 python3 tests/accuracy/check.py target/release/strato --fetch
 ```
 
-A successful run checks **45 projects**, prints one `OK` line for each of 64 scans and exits 0. Repeat `--project NAME` to select a subset. After the first download, omit `--fetch` to use only the local archive cache. The [Linux wheel job](../../.github/workflows/checks.yml) runs the same checks against the installed CLI.
+A successful run checks **52 projects**, prints one `OK` line for each of 71 scans and exits 0. Repeat `--project NAME` to select a subset. After the first download, omit `--fetch` to use only the local archive cache. The [Linux wheel job](../../.github/workflows/checks.yml) runs the same checks against the installed CLI.
 
 For an audit, add `--audit-dir /tmp/strato-before` and repeat with a second binary and a fresh directory. Each project and variant gets an isolated source tree, the full `report.json` and per-scope counts in `scores.json`. A mismatch still exits 1 after checking the remaining cases. Inspect both reports and source before classifying discrepancies. A changed chain can count as both missing and unexpected for a single operation.
 
 ## What is scored
 
-The runner stages all Python files and stubs from each pinned archive in an isolated directory with an empty Python environment. It never installs, imports or runs the projects. The [review pins](pins.json) lock archive hashes and Python source counts. All 45 projects use the [performance archives](../../benchmark/packages.json), covering 15,466 Python files plus stubs. The runner rejects an unpaired project or a different archive hash before scanning. Scrapy uses 2.13.2 in both suites.
+The runner stages the selected Python files and stubs from each pinned archive in an isolated directory with an empty Python environment. It never installs, imports or runs the projects. The [review pins](pins.json) lock archive hashes and Python source counts. All 52 projects use the [performance archives](../../benchmark/packages.json), covering 40,805 Python files plus stubs. The runner rejects an unpaired project or a different archive hash before scanning. Scrapy uses 2.13.2 in both suites.
 
 Each scan uses `check . --public-api --all-paths --no-cache --python-version 3.12 --output json`. Public API mode lets a library entry run with inputs that callers elsewhere in the package may never supply. The [original reviews](reviews.py) and [application cases](cases/) name the async entries or call prefixes being scored. Within those scopes, require the exact chain of function names, intervention file and line, terminal file and line, diagnostic code and multiplicity. Missing, duplicate or unexpected findings fail the check. So do missing reviewed definitions, partial source inventories, suppressions, non-import warnings and inconsistent reports. Missing dependencies can cause import warnings and unresolved calls.
 
+## Quality and latency measurements
+
+Add `--metrics /tmp/strato-accuracy.json` to save one row per project and
+variant, including on a completed run with mismatches. Use a new output
+path. The Linux wheel job keeps this file for 14 days and shows the seven
+platforms in its summary. Compare like variants. A synthetic caller or a
+deliberately inlined operation changes what can be reached.
+
+| Question | Measurement |
+| --- | --- |
+| Where could a developer intervene? | Count distinct file, line and column combinations at async intervention sites and terminal operations across the full report. Several paths can share one fix, and a shared helper change can address several sites. |
+| How often is resolution incomplete? | Match Strato's explicit unresolved positions to distinct call starts in async bodies. Nested synchronous bodies and implicit operations are excluded. `async_positions_without_gap_fraction` measures the share without a reported gap. It cannot prove target correctness or account for missing dependencies. Python files the host parser cannot inspect are listed separately. |
+| How often do quiet controls trigger? | Count each reviewed quiet scope with any finding once, divided by the number of reviewed quiet scopes. The rate is null without controls. Review `missing` and `unexpected` separately. This sample cannot estimate the false-positive rate on arbitrary production code. |
+| When does the first useful result arrive? | Time from launch to receipt of the stdout chunk completing the first diagnostic that exactly matches a reviewed path. `first_reviewed_rank` is one-based. Both values are null if no reviewed path matched. These are single cold CLI observations, including serialization and pipe buffering. |
+
+For repeated wall time, shared edits and peak memory, run the
+[performance suite](../../benchmark/README.md#saas-backends). The quality
+measurements run separately so Python parsing and pipe reads do not affect
+performance comparisons.
+
 ## Application cases
 
-The 37 JSON case files check 262 expected paths and 102 entries expected to stay quiet. Some quiet entries exercise unknown dispatch. Silence there does not prove safety. The [original eight cases](#original-cases) have separate expectations.
+The 44 JSON case files check 282 expected paths and 109 entries expected to stay quiet. Some quiet entries exercise unknown dispatch. Silence there does not prove safety. The [original eight cases](#original-cases) have separate expectations.
 
 The 17 projects previously covered only by performance benchmarks added 76 path checks and 59 quiet entries to the JSON cases. Reviewers compared all 295 paths from the unmodified archives against source, grouping repeated call chains by operation. They also looked for missed operations, checked guards and worker boundaries, and reviewed the controlled variants. Selected checks cannot estimate precision or recall across the packages. For instance, the aiosqlite findings are in packaged tests, and unresolved calls can hide other work.
 
@@ -33,6 +53,22 @@ A second Home Assistant scan adds a temporary [caller](reviews.py) outside the f
 Two additional [route checks](reviews.py) reject impossible direct calls in Dask Distributed and LiteLLM. Each also requires a chain through the intermediate helper to prevent a blanket suppression from passing.
 
 Each JSON object names a module and async entry. A path row contains the intervention line, terminal line and operation, optionally followed by the ordered helper names, terminal file, diagnostic code and intervention file. Both files default to the entry module. The intervention can be inside an async helper in another module. The default code is STRATO001 for direct calls and STRATO002 for transitive calls. An optional `prefix` selects one helper chain within the entry. An empty `paths` list requires silence for the entire entry.
+
+### Seven SaaS backends
+
+The [seven pinned backends](../../benchmark/README.md#saas-backends) add
+20 expected paths and seven quiet entries. Each row describes a specific
+source judgment. The runner checks all paths within the named scope.
+
+| Backend | Positive case | Quiet control |
+| --- | --- | --- |
+| Agenta | Listing bundled app starters walks the local directory and reads manifests. | Agent starters await the mounts service. |
+| AutoGPT Platform | A local file input resolves the candidate and base directories in the containment helper. Only the direct helper prefix is scored. | Google Sheets reads run via `asyncio.to_thread`. |
+| JamAIBase | On a thumbnail cache miss, embedding a document can open an icon. Exporting data creates a temporary directory. | Importing table data reads the upload asynchronously into memory. |
+| Onyx | The SMTP branch of password reset connects, optionally negotiates TLS and logs in, then sends the message. The prefix excludes other mail providers. | The token backoff check runs off-thread. |
+| Polar | HTTP request middleware opens and reads scheduler counters and opens the cgroup counters file. | The credit note upload runs off-thread. |
+| PostHog | Batch export monitoring can read the ClickHouse password file on both ping and query. Query tagging can invoke Git on a cold cache without an injected revision. | BigQuery table creation runs off-thread. |
+| Skyvern | Download polling walks the directory and tests local file existence. | File hashing runs off-thread. |
 
 ## Original cases
 

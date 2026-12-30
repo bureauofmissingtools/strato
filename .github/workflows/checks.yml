@@ -84,7 +84,15 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python -m unittest discover -s tests/accuracy
-          python tests/accuracy/check.py "$(command -v strato)" --fetch
+          python tests/accuracy/check.py "$(command -v strato)" --fetch --metrics accuracy.json
+      - name: Keep per-project accuracy and latency measurements
+        if: runner.os == 'Linux' && !cancelled() && hashFiles('accuracy.json') != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: accuracy-${{ github.sha }}
+          path: accuracy.json
+          retention-days: 14
+          overwrite: true
       - name: Validate SARIF containing a transitive finding
         if: runner.os == 'Linux'
         run: |

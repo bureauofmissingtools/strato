@@ -6,8 +6,8 @@ See the [ty inference results](inference-2026-12-26.md),
 [earlier Linux results](performance-2026-12-26.md) for release comparisons,
 async-doctor measurements and profile-guided builds.
 
-The [Performance workflow](../.github/workflows/performance.yml) checks **52 workloads**
-on pull requests and pushes to main. They include the same 45 pinned projects as the
+The [Performance workflow](../.github/workflows/performance.yml) checks **59 workloads**
+on pull requests and pushes to main. They include the same 52 pinned projects as the
 [accuracy suite](../tests/accuracy/README.md), six controlled cases and one mixed stack.
 Each round times five separate invocations of `strato check . --output json`.
 The runner never installs, imports or runs
@@ -100,12 +100,13 @@ python3 benchmark/run.py --case recursive --case pipeline --samples 1 --warmups 
 python3 benchmark/run.py --suite reference --fetch --samples 7 --host my-workstation
 python3 benchmark/run.py --case httpx --case sqlalchemy --fetch
 python3 benchmark/run.py --suite applications --fetch
+python3 benchmark/run.py --suite saas --fetch
 ```
 
 The default suite is `controlled`. Use `--suite packages` for the 23 library
-cases or `--suite applications` for the 22 application cases.
-`--fetch` permits downloads of missing PyPI wheels and the pinned
-Tracecat source ZIP from GitHub. Every use checks the SHA-256 digests in [packages.json](packages.json). Only `.py` and
+cases or `--suite applications` for the 29 application cases.
+`--fetch` permits downloads of missing PyPI wheels and pinned
+GitHub ZIPs. Every use checks the SHA-256 digests in [packages.json](packages.json). Only `.py` and
 `.pyi` members are copied into temporary projects. Once populated,
 `benchmark/.wheels/` can be reused offline or removed. Results in
 `benchmark/results/` and the wheel cache are ignored by Git.
@@ -161,6 +162,33 @@ in each wheel. Tracecat scans the `tracecat/` backend package from the pinned
 archive, excluding the frontend and repository tests. The workloads measure
 static analysis without starting servers, workers or brokers.
 
+### SaaS backends
+
+`--suite saas` selects seven of the application cases. Each also appears
+once in `--suite all`. The benchmark inserts the debug write into a shared
+helper so that a single edit affects callers in other parts of the backend.
+The CI summary shows path counts before and after the edit, edited timings
+with and without reuse, and peak RSS. Compare the two edited phases on the
+same build to see the effect of reuse. The [accuracy runner](../tests/accuracy/README.md)
+measures reviewed findings on the untouched sources.
+
+| Case and revision | Python files | Import roots or packages staged | Shared helper edited |
+| --- | ---: | --- | --- |
+| [`agenta` 013c822](https://github.com/agenta-ai/agenta/tree/013c822b2e75ba9692db16d16d8882f86992f20d) | 1,016 | `api/oss` | List bundled app starters |
+| [`autogpt` 5b8cc8d](https://github.com/Significant-Gravitas/AutoGPT/tree/5b8cc8d9cd4cf7f6c5c0a873c37732f96e1d6bcd) | 2,425 | `autogpt_platform/backend/backend` | Discover registered blocks |
+| [`jamaibase` b5d4c96](https://github.com/EmbeddedLLM/JamAIBase/tree/b5d4c96ea88faf2b4da2066b6db0d2b2b893ea46) | 70 | `services/api/src/owl` | Load the document thumbnail icon |
+| [`onyx` 8d1aeb2](https://github.com/onyx-dot-app/onyx/tree/8d1aeb2b7abe35eb007ba3a234abb58dc8b30073) | 1,699 | `backend/onyx` | Initialize shared shard specifications |
+| [`polar` d042fbe](https://github.com/polarsource/polar/tree/d042fbe58fa19fb6370152a2036fa735712bb07b) | 1,233 | `server/polar` | Hash a versioned static file |
+| [`posthog` 91bf421](https://github.com/PostHog/posthog/tree/91bf421c3992a75773e7b2a5194978f76b57fa22) | 18,057 | `posthog/, products/` | Read the rotating ClickHouse password file |
+| [`skyvern` a981d38](https://github.com/Skyvern-AI/skyvern/tree/a981d380cad924f033f874731ae7f8d83b305d88) | 839 | `skyvern/{forge,services,webeye,utils,core}, config.py and __init__.py` | Read cgroup membership for browser health checks |
+
+`packages.json` pins the ZIP hash, the prefix to strip and the included
+paths relative to the import root. For these seven cases the runner excludes
+test directories and files, `conftest.py`, migrations and Alembic. This keeps
+production imports together while omitting frontends and unrelated services.
+AutoGPT Platform is source-available under [PolyForm Shield](https://github.com/Significant-Gravitas/AutoGPT/blob/5b8cc8d9cd4cf7f6c5c0a873c37732f96e1d6bcd/README.md#license).
+Archives and reports stay out of Git.
+
 ### Packages
 
 | Package cases | Area |
@@ -193,8 +221,9 @@ sources in the mixed case fixed when updating pins.
 | `no-cache` | Original sources with `--no-cache` |
 | `edited-no-cache` | Identical one-file edit with `--no-cache` |
 
-Each round resets the project and alternates which block goes first, the three
-cache-enabled scans or the two controls. Every edited run starts from the same
+Each round alternates which block goes first, the three cache-enabled scans
+or the two controls. Each block gets a separate temporary tree. Removing the
+cached tree releases its live worker before the controls need the same memory. Every edited run starts from the same
 original state. Controlled and mixed cases change the shared retry delay.
 Individual package cases append an async debug snapshot writer to a selected
 module. This adds a file write even in normally clean packages.

@@ -14,6 +14,7 @@ from collections import Counter
 from pathlib import Path
 from zipfile import BadZipFile
 
+import metrics
 from reviews import (
     FOREIGN_REVIEW,
     FOREIGN_SOURCE,
@@ -121,9 +122,11 @@ def variants(name: str, files: dict[str, bytes]):
         for change in control.edits:
             source = edit(source, *change)
         updated = Review(module, target.paths | control.paths, target.helper_prefix)
-        yield "inline", {module: source}, [
-            updated if r is target else r for r in native
-        ]
+        yield (
+            "inline",
+            {module: source},
+            [updated if r is target else r for r in native],
+        )
 
 
 def validate_sources(review: Review, files: dict[str, bytes]) -> None:
@@ -185,7 +188,7 @@ def validate_report(report: dict, files: dict[str, bytes], status: int) -> None:
         raise ValueError(f"unexpected analysis warnings: {unexpected[:3]}")
 
 
-def differences(review: Review, diagnostics: list[dict]) -> tuple[Counter, Counter]:
+def expected_paths(review: Review) -> Counter:
     expected = Counter()
     for prefix, findings in review.paths.items():
         for hit in findings:
@@ -203,6 +206,17 @@ def differences(review: Review, diagnostics: list[dict]) -> tuple[Counter, Count
                     hit.code or ("STRATO002" if helpers else "STRATO001"),
                 )
             ] += 1
+    return expected
+
+
+def path_key(d: dict) -> tuple:
+    names = tuple(link["function"] for link in d["chain"])
+    site, end = d["intervention_location"], d["terminal_location"]
+    return names, site["file"], site["line"], end["file"], end["line"], d["code"]
+
+
+def differences(review: Review, diagnostics: list[dict]) -> tuple[Counter, Counter]:
+    expected = expected_paths(review)
     actual = Counter()
     prefixes = [p + review.helper_prefix for p in review.paths]
     for d in diagnostics:
@@ -212,10 +226,7 @@ def differences(review: Review, diagnostics: list[dict]) -> tuple[Counter, Count
             names[: len(prefix)] == prefix for prefix in prefixes
         ):
             continue
-        site, end = d["intervention_location"], d["terminal_location"]
-        actual[
-            (names, site["file"], site["line"], end["file"], end["line"], d["code"])
-        ] += 1
+        actual[path_key(d)] += 1
     return expected - actual, actual - expected
 
 
@@ -263,32 +274,35 @@ def scan(
     reviews: list[Review],
     label: str,
     audit: Path | None,
+    measurements: dict | None = None,
 ) -> bool:
     for review in reviews:
         validate_sources(review, files)
-    result = subprocess.run(
-        [
-            binary,
-            "check",
-            ".",
-            "--public-api",
-            "--all-paths",
-            "--no-cache",
-            "--python-version",
-            "3.12",
-            "--output",
-            "json",
-        ],
-        cwd=root,
-        capture_output=True,
-        timeout=120,
-        check=False,
-        env={
+    command = [
+        binary,
+        "check",
+        ".",
+        "--public-api",
+        "--all-paths",
+        "--no-cache",
+        "--python-version",
+        "3.12",
+        "--output",
+        "json",
+    ]
+    options = {
+        "cwd": root,
+        "timeout": 120,
+        "env": {
             k: v
             for k, v in os.environ.items()
             if k not in {"VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONPATH"}
         },
-    )
+    }
+    if measurements is None:
+        result = subprocess.run(command, capture_output=True, check=False, **options)
+    else:
+        result, arrivals = metrics.capture(command, **options)
     if result.returncode not in (0, 1) or result.stderr:
         raise ValueError(f"exit {result.returncode}: {result.stderr[:500]!r}")
     report = json.loads(result.stdout)
@@ -297,11 +311,35 @@ def scan(
     for diagnostic in report["diagnostics"]:
         module = diagnostic["chain"][0]["file"]
         by_module.setdefault(module, []).append(diagnostic)
+    if measurements is not None:
+        expected = {(r.module, key) for r in reviews for key in expected_paths(r)}
+        first = next(
+            (
+                i
+                for i, d in enumerate(report["diagnostics"])
+                if (d["chain"][0]["file"], path_key(d)) in expected
+            ),
+            None,
+        )
+
+        def locations(field: str) -> int:
+            sites = (d[field] for d in report["diagnostics"])
+            return len({(loc["file"], loc["line"], loc["column"]) for loc in sites})
+
+        measurements[label] = {
+            "paths": len(report["diagnostics"]),
+            "distinct_interventions": locations("intervention_location"),
+            "distinct_terminals": locations("terminal_location"),
+            "first_reviewed_ms": metrics.first_ms(result.stdout, arrivals, first),
+            "first_reviewed_rank": first + 1 if first is not None else None,
+            **metrics.async_coverage(files, report["coverage"]),
+        }
     scores = []
+    fail_fast = audit is None and measurements is None
     # Libraries with only caller cases have no findings in the untouched archive.
     if not reviews:
         count = len(report["diagnostics"])
-        if audit is None and count:
+        if fail_fast and count:
             raise ValueError(f"unexpected findings in original archive: {count}")
         scores.append({"scope": "original archive", "missing": 0, "unexpected": count})
     route = ROUTES.get(label.partition("/")[0])
@@ -311,18 +349,19 @@ def scan(
             if route
             else probe_score(report["diagnostics"])
         )
-        if audit is None and (score["missing"] or score["unexpected"]):
+        if fail_fast and (score["missing"] or score["unexpected"]):
             raise ValueError(f"unexpected reachability: {score}")
         scores.append(score)
-    if audit is None:
+    if fail_fast:
         for review in reviews:
             compare(review, by_module.get(review.module, []))
         print(f"OK {label}", flush=True)
         return True
 
-    dest = audit / label
-    shutil.copytree(root, dest / "source")
-    (dest / "report.json").write_bytes(result.stdout)
+    if audit is not None:
+        dest = audit / label
+        shutil.copytree(root, dest / "source")
+        (dest / "report.json").write_bytes(result.stdout)
     for review in reviews:
         for prefix, hits in review.paths.items():
             scope = Review(review.module, {prefix: hits}, review.helper_prefix)
@@ -336,7 +375,21 @@ def scan(
                     "unexpected": extra.total(),
                 }
             )
-    (dest / "scores.json").write_text(json.dumps(scores, indent=2) + "\n")
+    if measurements is not None:
+        controls = [row for row in scores if row.get("expected") == 0]
+        alarms = sum(row["unexpected"] > 0 for row in controls)
+        measurements[label].update(
+            quiet_scopes=len(controls),
+            false_positive_scopes=alarms,
+            quiet_scope_false_positive_rate=alarms / len(controls)
+            if controls
+            else None,
+            expected_paths=sum(row.get("expected", 0) for row in scores),
+            missing=sum(row["missing"] for row in scores),
+            unexpected=sum(row["unexpected"] for row in scores),
+        )
+    if audit is not None:
+        (dest / "scores.json").write_text(json.dumps(scores, indent=2) + "\n")
     missing_count = sum(row["missing"] for row in scores)
     extra_count = sum(row["unexpected"] for row in scores)
     passed = not (missing_count or extra_count)
@@ -359,7 +412,13 @@ def main() -> None:
         type=Path,
         help="save sources, full reports and scoped counts in a new directory",
     )
+    parser.add_argument(
+        "--metrics", type=Path, help="write per-scan quality and latency JSON"
+    )
     args = parser.parse_args()
+    measurements = {} if args.metrics else None
+    if args.metrics and args.metrics.exists():
+        parser.error(f"refusing to overwrite {args.metrics}")
     failed = False
     label = "setup"
     try:
@@ -393,12 +452,26 @@ def main() -> None:
                         with (root / module).open(mode) as changed:
                             changed.write(source)
                     if not scan(
-                        binary, root, files | changes, reviews, label, args.audit_dir
+                        binary,
+                        root,
+                        files | changes,
+                        reviews,
+                        label,
+                        args.audit_dir,
+                        measurements,
                     ):
                         failed = True
+        if args.metrics:
+            args.metrics.parent.mkdir(parents=True, exist_ok=True)
+            with args.metrics.open("x", encoding="utf-8") as output:
+                json.dump(measurements, output, indent=2)
+                output.write("\n")
+            summary = os.environ.get("GITHUB_STEP_SUMMARY")
+            if summary:
+                metrics.write_summary(Path(summary), measurements, workloads.SAAS)
         if failed:
             parser.exit(
-                1, "reviewed paths differ, see scores.json in each audit directory\n"
+                1, "reviewed paths differ, inspect --metrics or --audit-dir output\n"
             )
     except (
         OSError,

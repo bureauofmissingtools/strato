@@ -1,0 +1,17 @@
+[
+  {
+    "module": "oss/src/core/apps/service.py",
+    "entry": "AppsService.list_starters",
+    "paths": [
+      [341, 280, "pathlib.Path.is_dir", ["oss.src.core.apps.service.AppsService.list_bundle_starters"]],
+      [341, 282, "pathlib.Path.iterdir", ["oss.src.core.apps.service.AppsService.list_bundle_starters"]],
+      [341, 285, "pathlib.Path.is_file", ["oss.src.core.apps.service.AppsService.list_bundle_starters"]],
+      [341, 287, "pathlib.Path.read_text", ["oss.src.core.apps.service.AppsService.list_bundle_starters"]]
+    ]
+  },
+  {
+    "module": "oss/src/core/apps/service.py",
+    "entry": "AppsService.list_agent_starters",
+    "paths": []
+  }
+]

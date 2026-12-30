@@ -105,30 +105,32 @@ def inventory(project: Project, config: bytes = CONFIG) -> dict:
 
 
 def round_commands(
-    project: Project, root: Path, index: int, defaults: bool = False
-) -> Iterator[tuple[str, list[str]]]:
-    """Prepare each scan immediately before the caller times it."""
-    cache = root / ".strato_cache"
-    # Alternate block order to balance drift. Each starts on original sources.
+    project: Project, config: bytes, index: int, defaults: bool = False
+) -> Iterator[tuple[Path, str, list[str]]]:
+    """Retire the session worker before an uncached control needs its memory."""
     blocks = (CACHED, CONTROLS) if index % 2 == 0 else (CONTROLS, CACHED)
     for block in blocks:
-        if cache.exists():
-            shutil.rmtree(cache)
-        (root / project.edit).write_bytes(project.files[project.edit])
-        for phase in block:
-            if phase.startswith("edited"):
-                (root / project.edit).write_bytes(project.replacement)
-            yield phase, ["--no-cache"] if phase in CONTROLS else []
-            if phase in CONTROLS and cache.exists():
-                raise ValueError("--no-cache populated the cache")
-            if defaults and cache.exists():
-                raise ValueError("default check unexpectedly populated the syntax cache")
-            if (
-                not defaults
-                and phase == "fresh"
-                and (not any(cache.rglob("manifest.bin")) or len(list(cache.rglob("*.bin"))) <= 1)
-            ):
-                raise ValueError("fresh run did not populate the syntax cache")
+        with tempfile.TemporaryDirectory(prefix="strato-bench-") as directory:
+            root = Path(directory).resolve()
+            for key, data in project.files.items():
+                (root / key).parent.mkdir(parents=True, exist_ok=True)
+                (root / key).write_bytes(data)
+            (root / "pyproject.toml").write_bytes(config)
+            cache = root / ".strato_cache"
+            for phase in block:
+                if phase.startswith("edited"):
+                    (root / project.edit).write_bytes(project.replacement)
+                yield root, phase, ["--no-cache"] if phase in CONTROLS else []
+                if phase in CONTROLS and cache.exists():
+                    raise ValueError("--no-cache populated the cache")
+                if defaults and cache.exists():
+                    raise ValueError("default check unexpectedly populated the syntax cache")
+                if (
+                    not defaults
+                    and phase == "fresh"
+                    and (not any(cache.rglob("manifest.bin")) or len(list(cache.rglob("*.bin"))) <= 1)
+                ):
+                    raise ValueError("fresh run did not populate the syntax cache")
 
 
 def benchmark(
@@ -142,27 +144,20 @@ def benchmark(
         raise ValueError("edit has no effect")
     reports = {}
     measurements = {phase: {"ms": [], "rss_kib": []} for phase in PHASES}
-    # A new project identity makes every fresh sample a worker cold start.
+    command = [str(binary), "check", ".", "--output", "json", *project.flags]
     for i in range(-warmups, samples):
-        with tempfile.TemporaryDirectory(prefix="strato-bench-") as directory:
-            root = Path(directory).resolve()
-            for key, data in project.files.items():
-                (root / key).parent.mkdir(parents=True, exist_ok=True)
-                (root / key).write_bytes(data)
-            (root / "pyproject.toml").write_bytes(config)
-            command = [str(binary), "check", ".", "--output", "json", *project.flags]
-            for phase, flags in round_commands(project, root, i, defaults):
-                try:
-                    report, ms, rss = invoke(command + flags, root)
-                    result = validate(name, project, report)
-                except (ValueError, KeyError, TypeError) as exc:
-                    raise ValueError(f"{phase} round {i + warmups + 1}: {exc}") from exc
-                state = "edited" if phase.startswith("edited") else "original"
-                if reports.setdefault(state, result) != result:
-                    raise ValueError(f"{phase} report differs for identical {state} sources")
-                if i >= 0:
-                    measurements[phase]["ms"].append(ms)
-                    measurements[phase]["rss_kib"].append(rss)
+        for root, phase, flags in round_commands(project, config, i, defaults):
+            try:
+                report, ms, rss = invoke(command + flags, root)
+                result = validate(name, project, report)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise ValueError(f"{phase} round {i + warmups + 1}: {exc}") from exc
+            state = "edited" if phase.startswith("edited") else "original"
+            if reports.setdefault(state, result) != result:
+                raise ValueError(f"{phase} report differs for identical {state} sources")
+            if i >= 0:
+                measurements[phase]["ms"].append(ms)
+                measurements[phase]["rss_kib"].append(rss)
 
     if name != "offload" and reports["original"] == reports["edited"]:
         raise ValueError("the one-file edit did not change the report")
@@ -301,6 +296,23 @@ def write_summary(path: Path, result: dict) -> None:
                 status = "**Regression** " + ", ".join(case["regressions"])
             print("| " + " | ".join([*cells, status]) + " |", file=out)
         print(file=out)
+        platforms = [n for n in SUITES["saas"] if n in result["cases"]]
+        if platforms:
+            print("### Shared service edits\n", file=out)
+            print("| Platform | Paths before → after | Edited ms | Edited uncached ms | Peak MiB |", file=out)
+            print("| --- | ---: | ---: | ---: | ---: |", file=out)
+            for name in platforms:
+                case = result["cases"][name]
+                reports = case["reports"]
+                values = case["measurements"]
+                peak = max(v["peak_kib"] for v in values.values()) / 1024
+                print(
+                    f"| {name} | {reports['original']['paths']} → {reports['edited']['paths']} "
+                    f"| {values['edited']['median_ms']:.1f} "
+                    f"| {values['edited-no-cache']['median_ms']:.1f} | {peak:.1f} |",
+                    file=out,
+                )
+            print(file=out)
 
 
 def main() -> None:

@@ -1,4 +1,8 @@
 {
+  "agenta": {
+    "sha256": "6a1beb5b355a230efdab9d8c8a37ac63cfe7e5c19056803a27201096650d8b23",
+    "sources": 1016
+  },
   "aiobotocore": {
     "sha256": "b4e6306f79df9d81daff1f9d63189a2dbee4b77ce3ab937304834e35eaaeeccf",
     "sources": 32
@@ -30,6 +34,10 @@
   "asyncssh": {
     "sha256": "af6888d937c07a4bf31293335a6166b4d87608cdb5957b49547da6ad87ecf174",
     "sources": 67
+  },
+  "autogpt": {
+    "sha256": "0f3f9765bcabae3626a216bd95a633046298a21884d5d1140fcfd881506bd3ae",
+    "sources": 2425
   },
   "bentoml": {
     "sha256": "3e9c411236ddb8a36346e3ab63a0ca742c63dc68140a610501f7b8a9c4ed02a5",
@@ -87,6 +95,10 @@
     "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
     "sources": 23
   },
+  "jamaibase": {
+    "sha256": "71f93d9a8cd8cedf2bcf830235efcc88bbd6ed81aa63ee7cb7c2a7de64df5b1c",
+    "sources": 70
+  },
   "jinja2": {
     "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
     "sources": 25
@@ -127,9 +139,21 @@
     "sha256": "9cdeee954e04101cadb195d90e2ab62b7c9286c1d4f858bf3bb54e40df16c0c3",
     "sources": 4
   },
+  "onyx": {
+    "sha256": "5b5e2b7761e0db1b72cfe397ed4f0eeab6dd2c8f8a4c930eb49fb493f70ba5f5",
+    "sources": 1699
+  },
   "open-webui": {
     "sha256": "e4f0728a5c97b50e24cf22428cbaff0de5c7bd023a30a8eacb686cf33ec43220",
     "sources": 171
+  },
+  "polar": {
+    "sha256": "388e1d3f54474ab7efb9c9a8f971f76d6947df7d7778aeb23ca858cdb2ff9244",
+    "sources": 1233
+  },
+  "posthog": {
+    "sha256": "61dda27a7b5592445e650689f3b6fd8ff438762115d2aed27d5eb934271aaf7c",
+    "sources": 18057
   },
   "prefect": {
     "sha256": "624cbe945d3c7c960f1218442137ebe597fc501d6cd9f25c232d17e5e2bdc193",
@@ -150,6 +174,10 @@
   "scrapy": {
     "sha256": "6f29826da4f11ba9528336c698e6979e6a0861d6f897d0553f687cfe403d279e",
     "sources": 172
+  },
+  "skyvern": {
+    "sha256": "526ab118f7ef20e45d7ad106654467ecdf8b485c916dd1e78fc82a3926382df8",
+    "sources": 839
   },
   "sqlalchemy": {
     "sha256": "32587e2e1e359276957e6fe5dad089758bc042a971a8a09ae8ecf7a8fe23d07a",

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
+import shutil
+import tempfile
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -28,11 +29,13 @@ STACK = (
     "apscheduler",
 )
 CONTROLLED = ("service", "offload", "pipeline", "recursive", "shared-500", "grouped-800")
+SAAS = tuple(name for name, pin in PACKAGES.items() if "include" in pin)
 APPLICATIONS = tuple(name for name, pin in PACKAGES.items() if "insert_before" in pin)
 SUITES = {
     "controlled": CONTROLLED,
     "packages": tuple(name for name in PACKAGES if name not in APPLICATIONS),
     "applications": APPLICATIONS,
+    "saas": SAAS,
     "reference": ("shared-500", "stack-500"),
     "all": (*CONTROLLED, "stack-500", *PACKAGES),
 }
@@ -59,30 +62,56 @@ def archive_sources(name: str, fetch: bool) -> dict[str, bytes]:
     return pinned_sources(PACKAGES[name], fetch)
 
 
+def verify_archive(path: Path, pin: dict) -> None:
+    with path.open("rb") as archive:
+        if hashlib.file_digest(archive, "sha256").hexdigest() != pin["sha256"]:
+            raise ValueError(
+                f"SHA-256 mismatch for {path.name}, remove it and retry with --fetch"
+            )
+
+
+def platform_source(path: PurePosixPath, roots: list[str]) -> bool:
+    return any(path.is_relative_to(root) for root in roots) and not any(
+        part in {"test", "tests", "migrations", "alembic", "conftest.py"}
+        or part.startswith("test_")
+        or part.endswith("_test.py")
+        for part in path.parts
+    )
+
+
 def pinned_sources(pin: dict, fetch: bool) -> dict[str, bytes]:
     url = pin["url"]
     path = HERE / ".wheels" / url.rsplit("/", 1)[1]
-    if path.exists():
-        data = path.read_bytes()
-    elif fetch:
-        with urllib.request.urlopen(url, timeout=60) as response:
-            data = response.read()
-    else:
-        raise ValueError(f"missing {path.name}, use --fetch to download pinned wheels")
-    if hashlib.sha256(data).hexdigest() != pin["sha256"]:
-        raise ValueError(f"SHA-256 mismatch for {path.name}, remove it and retry with --fetch")
     if not path.exists():
+        if not fetch:
+            raise ValueError(
+                f"missing {path.name}, use --fetch to download pinned archives"
+            )
         path.parent.mkdir(exist_ok=True)
-        path.write_bytes(data)
+        # Large monorepos should never need to fit in memory alongside the report.
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            pending = Path(tmp) / "download"
+            with urllib.request.urlopen(url, timeout=180) as response, pending.open(
+                "wb"
+            ) as out:
+                shutil.copyfileobj(response, out)
+            verify_archive(pending, pin)
+            pending.replace(path)
+    else:
+        verify_archive(path, pin)
 
     prefix = pin.get("prefix", "")
     files = {}
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+    with zipfile.ZipFile(path) as archive:
         for member in archive.infolist():
             if not member.filename.startswith(prefix):
                 continue
             # Strip the Git archive root, preserving the application package.
-            key = member.filename.partition("/")[2] if prefix else member.filename
+            if "include" in pin:
+                # Restore the Python import root (e.g. server/polar -> polar).
+                key = member.filename[len(prefix) :]
+            else:
+                key = member.filename.partition("/")[2] if prefix else member.filename
             if not key.endswith((".py", ".pyi")):
                 continue
             parts = PurePosixPath(key)
@@ -95,6 +124,8 @@ def pinned_sources(pin: dict, fetch: bool) -> dict[str, bytes]:
                 or key in files
             ):
                 raise ValueError(f"unsafe or repeated source path {key!r}")
+            if "include" in pin and not platform_source(parts, pin["include"]):
+                continue
             files[key] = archive.read(member)
     return files
 

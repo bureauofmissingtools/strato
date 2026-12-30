@@ -1,0 +1,19 @@
+[
+  {
+    "module": "owl/routers/gen_table.py",
+    "entry": "embed_file",
+    "paths": [
+      [724, 418, "builtins.open", ["s3_upload", "generate_document_thumbnail", "owl.utils.io.generate_extension_name_thumbnail"], "owl/utils/io.py", "STRATO002", "owl/utils/io.py"]
+    ]
+  },
+  {
+    "module": "owl/routers/gen_table.py",
+    "entry": "export_table_data",
+    "paths": [[1103, 1103, "tempfile.TemporaryDirectory"]]
+  },
+  {
+    "module": "owl/routers/gen_table.py",
+    "entry": "import_table_data",
+    "paths": []
+  }
+]

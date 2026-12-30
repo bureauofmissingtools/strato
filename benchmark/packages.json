@@ -1,4 +1,14 @@
 {
+  "agenta": {
+    "url": "https://codeload.github.com/agenta-ai/agenta/zip/013c822b2e75ba9692db16d16d8882f86992f20d",
+    "sha256": "6a1beb5b355a230efdab9d8c8a37ac63cfe7e5c19056803a27201096650d8b23",
+    "prefix": "agenta-013c822b2e75ba9692db16d16d8882f86992f20d/api/",
+    "include": [
+      "oss"
+    ],
+    "edit": "oss/src/core/apps/service.py",
+    "insert_before": "        if not self.starters_dir.is_dir():"
+  },
   "aiobotocore": {
     "sha256": "b4e6306f79df9d81daff1f9d63189a2dbee4b77ce3ab937304834e35eaaeeccf",
     "url": "https://files.pythonhosted.org/packages/00/8e/ffa5840cb7de19ada85bda1fae1ae22671a18992e9373f2e2df9db5389b5/aiobotocore-2.22.0-py3-none-any.whl",
@@ -39,6 +49,16 @@
     "sha256": "af6888d937c07a4bf31293335a6166b4d87608cdb5957b49547da6ad87ecf174",
     "url": "https://files.pythonhosted.org/packages/f2/c5/7a9d42c065f272f74792663194966a68810e851a34c0dd080246bd7308f5/asyncssh-2.20.0-py3-none-any.whl",
     "edit": "asyncssh/connection.py"
+  },
+  "autogpt": {
+    "url": "https://codeload.github.com/Significant-Gravitas/AutoGPT/zip/5b8cc8d9cd4cf7f6c5c0a873c37732f96e1d6bcd",
+    "sha256": "0f3f9765bcabae3626a216bd95a633046298a21884d5d1140fcfd881506bd3ae",
+    "prefix": "AutoGPT-5b8cc8d9cd4cf7f6c5c0a873c37732f96e1d6bcd/autogpt_platform/backend/",
+    "include": [
+      "backend"
+    ],
+    "edit": "backend/blocks/__init__.py",
+    "insert_before": "    for f in current_dir.rglob(\"*.py\"):"
   },
   "bentoml": {
     "sha256": "3e9c411236ddb8a36346e3ab63a0ca742c63dc68140a610501f7b8a9c4ed02a5",
@@ -119,6 +139,16 @@
     "url": "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl",
     "edit": "httpx/_client.py"
   },
+  "jamaibase": {
+    "url": "https://codeload.github.com/EmbeddedLLM/JamAIBase/zip/b5d4c96ea88faf2b4da2066b6db0d2b2b893ea46",
+    "sha256": "71f93d9a8cd8cedf2bcf830235efcc88bbd6ed81aa63ee7cb7c2a7de64df5b1c",
+    "prefix": "JamAIBase-b5d4c96ea88faf2b4da2066b6db0d2b2b893ea46/services/api/src/",
+    "include": [
+      "owl"
+    ],
+    "edit": "owl/utils/io.py",
+    "insert_before": "            with open(icon_path, \"rb\") as f:"
+  },
   "jinja2": {
     "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
     "url": "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl",
@@ -177,11 +207,42 @@
     "edit": "notebook/app.py",
     "insert_before": "        if await ensure_async(cm.file_exists(path)):"
   },
+  "onyx": {
+    "url": "https://codeload.github.com/onyx-dot-app/onyx/zip/8d1aeb2b7abe35eb007ba3a234abb58dc8b30073",
+    "sha256": "5b5e2b7761e0db1b72cfe397ed4f0eeab6dd2c8f8a4c930eb49fb493f70ba5f5",
+    "prefix": "onyx-8d1aeb2b7abe35eb007ba3a234abb58dc8b30073/backend/",
+    "include": [
+      "onyx"
+    ],
+    "edit": "onyx/db/engine/shard_registry.py",
+    "insert_before": "        with _SPECS_LOCK:"
+  },
   "open-webui": {
     "sha256": "e4f0728a5c97b50e24cf22428cbaff0de5c7bd023a30a8eacb686cf33ec43220",
     "url": "https://files.pythonhosted.org/packages/c4/06/3c2804cb30c1e43df02bf0167ab023e496b2adb4b08526a8e7ebfe213680/open_webui-0.6.15-py3-none-any.whl",
     "edit": "open_webui/utils/images/comfyui.py",
     "insert_before": "    ws_url = base_url.replace(\"http://\", \"ws://\").replace(\"https://\", \"wss://\")"
+  },
+  "polar": {
+    "url": "https://codeload.github.com/polarsource/polar/zip/d042fbe58fa19fb6370152a2036fa735712bb07b",
+    "sha256": "388e1d3f54474ab7efb9c9a8f971f76d6947df7d7778aeb23ca858cdb2ff9244",
+    "prefix": "polar-d042fbe58fa19fb6370152a2036fa735712bb07b/server/",
+    "include": [
+      "polar"
+    ],
+    "edit": "polar/backoffice/versioned_static.py",
+    "insert_before": "        path = Path(directory) / file_path"
+  },
+  "posthog": {
+    "url": "https://codeload.github.com/PostHog/posthog/zip/91bf421c3992a75773e7b2a5194978f76b57fa22",
+    "sha256": "61dda27a7b5592445e650689f3b6fd8ff438762115d2aed27d5eb934271aaf7c",
+    "prefix": "posthog-91bf421c3992a75773e7b2a5194978f76b57fa22/",
+    "include": [
+      "posthog",
+      "products"
+    ],
+    "edit": "posthog/clickhouse/client/connection.py",
+    "insert_before": "                token = Path(path).read_text().strip()"
   },
   "prefect": {
     "sha256": "624cbe945d3c7c960f1218442137ebe597fc501d6cd9f25c232d17e5e2bdc193",
@@ -208,6 +269,22 @@
     "sha256": "6f29826da4f11ba9528336c698e6979e6a0861d6f897d0553f687cfe403d279e",
     "url": "https://files.pythonhosted.org/packages/40/e3/52a938289d3956aec988353de6b9c2845da9d44cb45a60ddace6f8c99ef4/scrapy-2.13.2-py3-none-any.whl",
     "edit": "scrapy/pipelines/files.py"
+  },
+  "skyvern": {
+    "url": "https://codeload.github.com/Skyvern-AI/skyvern/zip/a981d380cad924f033f874731ae7f8d83b305d88",
+    "sha256": "526ab118f7ef20e45d7ad106654467ecdf8b485c916dd1e78fc82a3926382df8",
+    "prefix": "skyvern-a981d380cad924f033f874731ae7f8d83b305d88/",
+    "include": [
+      "skyvern/forge",
+      "skyvern/services",
+      "skyvern/webeye",
+      "skyvern/utils",
+      "skyvern/core",
+      "skyvern/config.py",
+      "skyvern/__init__.py"
+    ],
+    "edit": "skyvern/webeye/browser_health.py",
+    "insert_before": "        return membership_path.read_text().strip() == _PRIVATE_CGROUP_V2_MEMBERSHIP"
   },
   "sqlalchemy": {
     "sha256": "32587e2e1e359276957e6fe5dad089758bc042a971a8a09ae8ecf7a8fe23d07a",

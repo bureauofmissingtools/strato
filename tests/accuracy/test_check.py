@@ -19,19 +19,20 @@ class AccuracyTests(unittest.TestCase):
     def test_pin_drift_requires_review(self):
         check.check_pins()
         for name in ("flower", "scrapy", "fastapi"):
-            with self.subTest(name=name), patch.dict(
-                check.workloads.PACKAGES[name], sha256="0" * 64
+            changed = patch.dict(check.workloads.PACKAGES[name], sha256="0" * 64)
+            with self.subTest(name=name), changed, self.assertRaisesRegex(
+                ValueError, f"{name} changed"
             ):
-                with self.assertRaisesRegex(ValueError, f"{name} changed"):
-                    check.check_pins()
+                check.check_pins()
 
     def test_every_benchmark_archive_has_a_review_and_vice_versa(self):
         packages = check.workloads.PACKAGES
-        self.assertGreaterEqual(len(check.check_pins()), 45)
+        self.assertGreaterEqual(len(check.check_pins()), 52)
         self.assertLessEqual(check.PROJECTS, set(check.workloads.SUITES["all"]))
-        with patch.dict(packages, unreviewed={}):
-            with self.assertRaisesRegex(ValueError, "inventories differ"):
-                check.check_pins()
+        with patch.dict(packages, unreviewed={}), self.assertRaisesRegex(
+            ValueError, "inventories differ"
+        ):
+            check.check_pins()
         with patch.dict(packages):
             del packages["homeassistant"]
             with self.assertRaisesRegex(ValueError, "inventories differ"):
@@ -64,12 +65,14 @@ class AccuracyTests(unittest.TestCase):
                         check.validate_sources(Review(review.module, entries), caller[1])
 
     def test_caller_and_review_must_match(self):
-        with patch.dict(check.CALLERS, clear=True):
-            with self.assertRaisesRegex(ValueError, "caller and review"):
-                check.project_reviews("click")
-        with patch.dict(check.CALLERS, fastapi=Path("unused")):
-            with self.assertRaisesRegex(ValueError, "caller and review"):
-                check.project_reviews("fastapi")
+        with patch.dict(check.CALLERS, clear=True), self.assertRaisesRegex(
+            ValueError, "caller and review"
+        ):
+            check.project_reviews("click")
+        with patch.dict(check.CALLERS, fastapi=Path("unused")), self.assertRaisesRegex(
+            ValueError, "caller and review"
+        ):
+            check.project_reviews("fastapi")
 
     def test_controls_are_additive_and_preserve_line_numbers(self):
         for project, control in INLINE.items():

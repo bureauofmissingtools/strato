@@ -1,0 +1,19 @@
+[
+  {
+    "module": "skyvern/forge/sdk/api/files.py",
+    "entry": "wait_for_pending_renames",
+    "paths": [
+      [1444, 1412, "os.walk", ["skyvern.forge.sdk.api.files.list_files_in_directory"]]
+    ]
+  },
+  {
+    "module": "skyvern/forge/sdk/api/files.py",
+    "entry": "wait_for_download_finished",
+    "paths": [[1514, 1514, "pathlib.Path.exists"]]
+  },
+  {
+    "module": "skyvern/forge/sdk/api/files.py",
+    "entry": "calculate_sha256_in_thread",
+    "paths": []
+  }
+]

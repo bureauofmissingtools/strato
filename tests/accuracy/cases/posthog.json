@@ -1,0 +1,16 @@
+[
+  {
+    "module": "products/batch_exports/backend/temporal/monitoring.py",
+    "entry": "get_clickhouse_event_counts",
+    "paths": [
+      [420, 263, "pathlib.Path.read_text", ["ClickHouseClient.is_alive", "posthog.temporal.common.clickhouse.ClickHouseClient._request_headers", "posthog.clickhouse.client.connection.ClickHouseCredentials.read_password"], "posthog/clickhouse/client/connection.py", "STRATO002", "posthog/temporal/common/clickhouse.py"],
+      [572, 263, "pathlib.Path.read_text", ["ClickHouseClient.read_query", "ClickHouseClient.aget_query", "posthog.temporal.common.clickhouse.ClickHouseClient._request_headers", "posthog.clickhouse.client.connection.ClickHouseCredentials.read_password"], "posthog/clickhouse/client/connection.py", "STRATO002", "posthog/temporal/common/clickhouse.py"],
+      [570, 43, "subprocess.check_output", ["ClickHouseClient.read_query", "ClickHouseClient.aget_query", "posthog.temporal.common.clickhouse.add_log_comment_param", "posthog.clickhouse.query_tagging.get_query_tags", "posthog.clickhouse.query_tagging.create_base_tags", "posthog.clickhouse.query_tagging.__get_constant_tags", "posthog.git.get_git_commit_short"], "posthog/git.py", "STRATO002", "posthog/temporal/common/clickhouse.py"]
+    ]
+  },
+  {
+    "module": "products/batch_exports/backend/temporal/destinations/bigquery_batch_export.py",
+    "entry": "BigQueryClient.create_table",
+    "paths": []
+  }
+]

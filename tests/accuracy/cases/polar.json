@@ -1,0 +1,16 @@
+[
+  {
+    "module": "polar/observability/cpu_starvation.py",
+    "entry": "CPUStarvationMiddleware.__call__",
+    "paths": [
+      [44, 16, "builtins.open", ["polar.observability.cpu_starvation._schedstat_ns"]],
+      [44, 17, "_io.TextIOWrapper.read", ["polar.observability.cpu_starvation._schedstat_ns"]],
+      [45, 22, "builtins.open", ["polar.observability.cpu_starvation._throttled_usec"]]
+    ]
+  },
+  {
+    "module": "polar/credit_note/service.py",
+    "entry": "CreditNoteService.generate_pdf",
+    "paths": []
+  }
+]

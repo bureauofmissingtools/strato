@@ -1,0 +1,16 @@
+[
+  {
+    "module": "backend/blocks/io.py",
+    "entry": "AgentFileInputBlock.run",
+    "prefix": ["store_media_file", "backend.util.file.store_media_file._ensure_inside_base"],
+    "paths": [
+      [457, 307, "pathlib.Path.resolve", ["store_media_file", "backend.util.file.store_media_file._ensure_inside_base"], "backend/util/file.py", "STRATO002", "backend/util/file.py"],
+      [457, 308, "pathlib.Path.resolve", ["store_media_file", "backend.util.file.store_media_file._ensure_inside_base"], "backend/util/file.py", "STRATO002", "backend/util/file.py"]
+    ]
+  },
+  {
+    "module": "backend/blocks/google/sheets.py",
+    "entry": "GoogleSheetsReadBlock.run",
+    "paths": []
+  }
+]
