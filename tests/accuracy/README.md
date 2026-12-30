@@ -20,9 +20,16 @@ Each scan uses `check . --public-api --all-paths --no-cache --python-version 3.1
 
 ## Quality and latency measurements
 
-Add `--metrics /tmp/strato-accuracy.json` to save one row per project and
-variant, including on a completed run with mismatches. Use a new output
-path. The Linux wheel job keeps this file for 14 days and shows the seven
+For coverage measurements, use Python 3.14 to parse newer syntax in
+Polar and Home Assistant. Strato still analyzes the same sources with
+`--python-version 3.12`.
+
+```sh
+uv run --no-project --python 3.14 tests/accuracy/check.py target/release/strato --fetch --metrics /tmp/strato-accuracy.json
+```
+
+The JSON file includes one row per project and variant, including on a
+completed run with mismatches. Use a new output path. The Linux wheel job keeps this file for 14 days and shows the seven
 platforms in its summary. Compare like variants. A synthetic caller or a
 deliberately inlined operation changes what can be reached.
 
