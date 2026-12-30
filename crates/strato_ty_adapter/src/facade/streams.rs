@@ -146,6 +146,32 @@ impl SemanticCollector<'_, '_> {
         (self.parameter_path(value)? == self.parameter_path(stream)?).then_some(())
     }
 
+    // A conditional open may leave the incoming stream untouched. The
+    // concrete type of the opened branch alone cannot prove a disk seek.
+    // Require a buffered reader on both the caller and replacement paths.
+    fn conditional_reader(&self, name: &ast::ExprName) -> bool {
+        let Some(reaching) = self.model.reaching_definitions(name) else {
+            return false;
+        };
+        let db = self.model.db();
+        let defs = reaching.definitions();
+        if defs.len() < 2 || !defs.iter().any(|d| d.kind(db).is_parameter_def()) {
+            return false;
+        }
+        let module = self.facade.load_module(self.model.file());
+        reaching.identifies_all_bindings()
+            && defs.iter().all(|def| {
+                def.file(db) == self.model.file()
+                    && (def.kind(db).is_parameter_def()
+                        || def
+                            .kind(db)
+                            .value(&module)
+                            .and_then(Expr::as_call_expr)
+                            .and_then(|call| self.file_open_mode(call))
+                            == Some(true))
+            })
+    }
+
     pub(super) fn stream_input(
         &self,
         call: &ExprCall,
@@ -165,6 +191,20 @@ impl SemanticCollector<'_, '_> {
             bindings
                 .known
                 .push((predicates::STREAM_PASSED.into(), true));
+            return;
+        }
+        if attr.attr.as_str() == "seek"
+            && (names.contains("io.BufferedReader.seek")
+                || names.contains("_io.BufferedReader.seek"))
+            && let Some(name) = attr.value.as_name_expr()
+            && self.conditional_reader(name)
+        {
+            bindings
+                .known
+                .push((predicates::BUFFERED_INPUT.into(), true));
+            bindings
+                .forwarded
+                .push((predicates::BUFFERED_INPUT.into(), name.id.to_string()));
             return;
         }
         let source = match attr.attr.as_str() {

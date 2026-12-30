@@ -621,3 +621,32 @@ async def check(path):
     lines.sort_unstable();
     assert_eq!(lines, [6, 13]);
 }
+
+#[test]
+fn optional_open_keeps_memory_and_disk_seek_evidence_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"from io import BytesIO
+
+def decode(fp, filename=None):
+    if filename:
+        fp = open(filename, 'rb')
+    fp.seek(0)
+
+async def memory(data):
+    decode(BytesIO(data))
+
+async def disk(path):
+    with open(path, 'rb') as source:
+        decode(source)
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let callers: Vec<_> = result
+        .report
+        .diagnostics
+        .iter()
+        .filter(|hit| hit.terminal_location.line == 6)
+        .map(|hit| hit.chain[0].function.as_str())
+        .collect();
+    assert_eq!(callers, ["disk"]);
+}
