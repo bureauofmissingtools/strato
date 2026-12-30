@@ -587,3 +587,37 @@ async def memory():
         .collect();
     assert_eq!(lines, [6, 7, 8, 10, 11, 12, 13, 14, 15, 27, 30]);
 }
+
+#[test]
+fn seek_requires_a_live_handle_after_handoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"from typing import BinaryIO
+def consume(handle):
+    handle.close()
+
+def use(stream: BinaryIO):
+    stream.seek(0)
+    consume(stream)
+    stream.seek(0)
+
+async def check(path):
+    with open(path, 'ab+') as f:
+        f.write(b'data')
+        f.seek(0)
+        consume(f)
+        f.seek(0)
+    with open(path, 'rb') as g:
+        use(g)
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let mut lines: Vec<_> = result
+        .report
+        .diagnostics
+        .iter()
+        .filter(|hit| hit.chain.last().unwrap().function.rsplit('.').next() == Some("seek"))
+        .map(|hit| hit.terminal_location.line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [6, 13]);
+}

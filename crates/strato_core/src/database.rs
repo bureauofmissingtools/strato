@@ -615,7 +615,12 @@ pub(crate) fn is_nonblocking(
     for (key, value) in &call.bindings {
         match key.as_str() {
             strato_ty_adapter::predicates::FUTURE_READY => ready = *value,
-            strato_ty_adapter::predicates::SQLITE_LOCAL if *value => return true,
+            strato_ty_adapter::predicates::SQLITE_LOCAL
+            | strato_ty_adapter::predicates::STREAM_PASSED
+                if *value =>
+            {
+                return true;
+            }
             RAW_FILE if !requires_stream(conditions, call, &[RAW_FILE], "raw file") => {
                 return true;
             }

@@ -561,6 +561,32 @@ fn edge_priority(graph: &CallGraph, edge: &CallEdge) -> usize {
     }
 }
 
+// A proven type-specific branch can share a sink with a fallback whose
+// local guards remain unknown. Move it past only those unresolved siblings,
+// preserving the traversal order of all other callers.
+fn prefer_proven_sibling(
+    next: &mut [Trace<'_>],
+    cursor: usize,
+    edge: &CallEdge,
+    facts: &[(String, bool)],
+) {
+    if next.len() < 2
+        || facts.is_empty()
+        || !strato_ty_adapter::predicates::proven_type_guard(facts, &edge.conditions)
+    {
+        return;
+    }
+    let mut index = next.len() - 1;
+    while index > 0
+        && let Some((parent, previous)) = next[index - 1].parent
+        && parent == cursor
+        && !entails(facts, &previous.conditions)
+    {
+        index -= 1;
+    }
+    next[index..].rotate_right(1);
+}
+
 fn trace_routes<'a>(
     graph: &CallGraph,
     outgoing: &[Vec<&CallEdge>],
@@ -576,13 +602,13 @@ fn trace_routes<'a>(
         let mut visited = BTreeSet::new();
         let mut contexts = BTreeMap::<NodeId, usize>::new();
         let mut reported = BTreeSet::new();
-        let mut pending: BTreeMap<(Option<Site>, usize, bool), Vec<Trace<'_>>> = BTreeMap::new();
+        let mut pending: BTreeMap<(Option<Site>, usize), Vec<Trace<'_>>> = BTreeMap::new();
         for &node in group {
             if excluded.contains(&node) {
                 continue;
             }
             pending
-                .entry((None, 0, false))
+                .entry((None, 0))
                 .or_default()
                 .push(Trace::entry(graph, node, matches(node)));
         }
@@ -592,7 +618,7 @@ fn trace_routes<'a>(
         // including the prefix so guard-dependent paths remain shortest.
         let mut active = None;
         let mut prefix_len = 0;
-        while let Some(((boundary, depth, _), batch)) = pending.pop_first() {
+        while let Some(((boundary, depth), batch)) = pending.pop_first() {
             if active != boundary {
                 queue.truncate(prefix_len);
                 visited.clear();
@@ -657,21 +683,17 @@ fn trace_routes<'a>(
                         // first even on ties, retaining the direct path when
                         // guards, selection or exclusions rule that route out.
                         let step = edge_priority(graph, edge);
-                        // At equal depth a verified guard is a better witness
-                        // than a branch still dependent on an unknown value.
-                        let uncertain = !entails(&queue[cursor].facts, &edge.conditions);
-                        pending
-                            .entry((boundary, depth + step, uncertain))
-                            .or_default()
-                            .push(Trace {
-                                node: edge.to,
-                                context: queue[cursor].context.enter(graph, edge),
-                                warm,
-                                facts: callee_facts(edge, &queue[cursor].facts),
-                                widened: queue[cursor].widened,
-                                in_selection,
-                                parent: Some((cursor, edge)),
-                            });
+                        let next = pending.entry((boundary, depth + step)).or_default();
+                        next.push(Trace {
+                            node: edge.to,
+                            context: queue[cursor].context.enter(graph, edge),
+                            warm,
+                            facts: callee_facts(edge, &queue[cursor].facts),
+                            widened: queue[cursor].widened,
+                            in_selection,
+                            parent: Some((cursor, edge)),
+                        });
+                        prefer_proven_sibling(next, cursor, edge, &queue[cursor].facts);
                     }
                 }
             }

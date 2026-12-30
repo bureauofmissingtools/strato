@@ -38,6 +38,9 @@ pub(super) struct Object {
     // A parameter can inherit unmodified fields from the caller. Once it
     // escapes, forward only its own type and later definite writes.
     inherit: bool,
+    // Passing a handle to another callable can transfer ownership. A
+    // method call on the handle alone (read, write, tell) does not.
+    pub(super) passed: bool,
     fields: BTreeMap<String, Object>,
 }
 
@@ -48,6 +51,7 @@ impl Object {
             literal_truth: None,
             stream_methods: [false; 2],
             inherit: true,
+            passed: false,
             fields: BTreeMap::new(),
         }
     }
@@ -593,6 +597,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         }
         if let Some(mut obj) = self.object(expr) {
             obj.invalidate();
+            obj.passed |= argument.is_some();
             self.objects.values.insert(root, obj);
         }
     }

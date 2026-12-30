@@ -1083,3 +1083,31 @@ async def default(flag):
     let separate = paths.iter().find(|d| d.chain.len() == 4).unwrap();
     assert_eq!(separate.chain[2].function, "fallback");
 }
+
+#[test]
+fn ordinary_guard_uncertainty_does_not_reorder_shared_sink_witnesses() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("main.py"),
+        r"
+import time
+def read():
+    time.sleep(1)
+def first():
+    read()
+def second():
+    read()
+def load(flag):
+    if flag:
+        first()
+    second()
+async def default(flag):
+    load(flag)
+",
+    )
+    .unwrap();
+    let result = analyze_path_with_options(root.path(), &AnalysisOptions::defaults()).unwrap();
+    let paths = &result.report.diagnostics;
+    assert_eq!(paths.len(), 1, "{paths:#?}");
+    assert_eq!(paths[0].chain[2].function, "first");
+}

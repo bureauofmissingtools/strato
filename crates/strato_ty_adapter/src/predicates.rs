@@ -25,6 +25,8 @@ pub const DISK_PATH: &str = " disk path";
 pub const BUFFERED_INPUT: &str = " buffered input";
 /// A generic stream operation requiring a concrete unbuffered file.
 pub const RAW_FILE: &str = " raw file";
+/// A previous call may have closed or taken ownership of a stream.
+pub const STREAM_PASSED: &str = " stream passed";
 const OPAQUE: &str = " opaque";
 const ANY: &str = " any ";
 
@@ -162,6 +164,15 @@ pub fn contradicts(facts: &[(String, bool)], conditions: &[(String, bool)]) -> b
     conditions
         .iter()
         .any(|(key, expected)| contradicts_one(facts, key, *expected))
+}
+
+/// An explicit positive class test supports this route for the current input.
+#[must_use]
+pub fn proven_type_guard(facts: &[(String, bool)], conditions: &[(String, bool)]) -> bool {
+    conditions
+        .iter()
+        .any(|(key, yes)| *yes && key.contains(TEST))
+        && entails(facts, conditions)
 }
 
 /// All tracked predicates are supported by positive evidence. An unresolved

@@ -5,6 +5,7 @@ use ruff_python_ast::{
     Expr, Stmt,
     helpers::{body_without_leading_docstring, is_stub_body},
 };
+use ruff_text_size::Ranged;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_semantic::{
     HasType, SemanticModel,
@@ -12,6 +13,38 @@ use ty_python_semantic::{
 };
 
 pub(super) const FACTORY_OWNER: &str = " factory owner";
+
+// Recover the implicit constructor only at a direct return. Ordinary guards
+// are handled by the branch collector. A context manager, loop or exception
+// handler can change whether control reaches the factory's return at all.
+fn direct_factory_return(body: &[Stmt], expr: &Expr) -> bool {
+    for stmt in body {
+        if stmt.range().contains_range(expr.range()) {
+            return match stmt {
+                Stmt::Return(ret) => ret
+                    .value
+                    .as_deref()
+                    .and_then(Expr::as_call_expr)
+                    .is_some_and(|call| call.func.range() == expr.range()),
+                Stmt::If(branch) => {
+                    direct_factory_return(&branch.body, expr)
+                        || branch
+                            .elif_else_clauses
+                            .iter()
+                            .any(|arm| direct_factory_return(&arm.body, expr))
+                }
+                _ => false,
+            };
+        }
+        if !matches!(
+            stmt,
+            Stmt::Assign(_) | Stmt::AnnAssign(_) | Stmt::Expr(_) | Stmt::If(_)
+        ) {
+            return false;
+        }
+    }
+    false
+}
 
 fn class_method(model: &SemanticModel<'_>, method: &ruff_python_ast::StmtFunctionDef) -> bool {
     let [decorator] = method.decorator_list.as_slice() else {
@@ -125,6 +158,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         if !method.is_async
             || method.parameters.index(expr.as_name_expr()?.id.as_str()) != Some(0)
             || !class_method(self.model, method)
+            || !direct_factory_return(&method.body, expr)
         {
             return None;
         }

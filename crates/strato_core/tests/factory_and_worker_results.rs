@@ -81,6 +81,45 @@ async def memory_alias(): return await open_memory('memory')
 }
 
 #[test]
+fn class_factories_require_a_direct_route_to_the_return() {
+    let hits = paths(
+        r"
+import time
+class Client:
+    def __init__(self, name):
+        time.sleep(1)
+    @classmethod
+    async def guarded(cls, name):
+        if not name:
+            raise ValueError()
+        return cls(name)
+    @classmethod
+    async def branch(cls, name):
+        if name:
+            return cls(name)
+        else:
+            return None
+    @classmethod
+    async def indirect(cls, channel):
+        async with channel:
+            result = request()
+        name = result.name
+        return cls(name)
+
+async def request():
+    return None
+",
+    );
+    assert_eq!(
+        hits,
+        [
+            "Client.branch Client.__init__ time.sleep",
+            "Client.guarded Client.__init__ time.sleep",
+        ]
+    );
+}
+
+#[test]
 fn only_known_path_results_cross_a_worker_boundary() {
     let hits = paths(
         r"

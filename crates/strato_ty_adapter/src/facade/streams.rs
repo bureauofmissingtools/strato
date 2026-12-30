@@ -2,9 +2,10 @@
 //! concrete open must reach the operation on this particular call chain.
 mod exit_stack;
 mod handles;
-use super::SemanticCollector;
+use super::{SemanticCollector, branches::classes};
 use crate::{predicates, targets::ResolvedTarget};
 use ruff_python_ast::{self as ast, Expr, ExprCall, visitor::source_order::SourceOrderVisitor};
+use ruff_text_size::Ranged;
 
 /// A peek wrapper can observe the contents of a field without replacing
 /// the field itself. Reject receiver stores, escapes and nested self calls.
@@ -87,6 +88,64 @@ impl SemanticCollector<'_, '_> {
         None
     }
 
+    // A real buffered reader provides peek(). If the only protected
+    // expression probes that method, its missing-attribute fallback does
+    // not apply to this backing. Other exceptions can still reach a seek.
+    fn missing_peek(&self, call: &ExprCall, stream: &Expr) -> Option<()> {
+        let db = self.model.db();
+        let base = &stream.as_attribute_expr()?.value;
+        let owner = self.local_definition(base)?;
+        let module = self.facade.load_module(self.model.file());
+        let method = owner.scope(db).node(db).as_function()?.node(&module);
+        let block = method.body.iter().find_map(|stmt| {
+            let block = stmt.as_try_stmt()?;
+            block
+                .handlers
+                .iter()
+                .any(|handler| {
+                    let ast::ExceptHandler::ExceptHandler(h) = handler;
+                    h.range().contains_range(call.range())
+                        && h.type_
+                            .as_deref()
+                            .and_then(|exc| classes::definition(self.model, exc))
+                            .is_some_and(|d| {
+                                d.file(db).path(db).is_vendored_path()
+                                    && d.name(db).as_deref() == Some("AttributeError")
+                            })
+                })
+                .then_some(block)
+        })?;
+        let [ast::Stmt::Return(ret)] = block.body.as_slice() else {
+            return None;
+        };
+        let peek = ret.value.as_deref()?.as_call_expr()?;
+        let attr = peek.func.as_attribute_expr()?;
+        if attr.attr.as_str() != "peek"
+            || !peek.arguments.keywords.is_empty()
+            || !peek
+                .arguments
+                .args
+                .iter()
+                .all(|v| v.is_name_expr() || v.is_number_literal_expr())
+        {
+            return None;
+        }
+        let cast = attr.value.as_call_expr()?;
+        let [kind, value] = cast.arguments.args.as_ref() else {
+            return None;
+        };
+        if !matches!(self.target(kind), ResolvedTarget::ExternalQualifiedNames(names)
+            if names.len() == 1 && (names.contains("io.BufferedReader") || names.contains("_io.BufferedReader")))
+            || !matches!(
+                super::imported_symbol(self.model, &cast.func, false).as_deref(),
+                Some("typing.cast" | "typing_extensions.cast")
+            )
+        {
+            return None;
+        }
+        (self.parameter_path(value)? == self.parameter_path(stream)?).then_some(())
+    }
+
     pub(super) fn stream_input(
         &self,
         call: &ExprCall,
@@ -99,6 +158,15 @@ impl SemanticCollector<'_, '_> {
         let ResolvedTarget::ExternalQualifiedNames(names) = target else {
             return;
         };
+        if attr.attr.as_str() == "seek"
+            && attr.value.is_name_expr()
+            && self.object(&attr.value).is_some_and(|obj| obj.passed)
+        {
+            bindings
+                .known
+                .push((predicates::STREAM_PASSED.into(), true));
+            return;
+        }
         let source = match attr.attr.as_str() {
             // A buffer may already contain a short prefix. Also recognize
             // chunked reads following a seek on the same proven file.
@@ -125,7 +193,8 @@ impl SemanticCollector<'_, '_> {
             }
             "seek"
                 if names.contains("typing.IO.seek")
-                    && names.iter().all(|name| name.starts_with("typing.")) =>
+                    && names.iter().all(|name| name.starts_with("typing."))
+                    && self.missing_peek(call, &attr.value).is_none() =>
             {
                 names.insert("io.BufferedReader.seek".into());
                 attr.value.as_ref()
