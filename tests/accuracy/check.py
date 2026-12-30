@@ -44,7 +44,7 @@ def check_pins() -> dict[str, dict]:
         pins.keys() != PROJECTS
         or pins.keys() != workloads.PACKAGES.keys()
         or not CALLERS.keys() <= CASES.keys()
-        or CALLERS.keys() & (INLINE.keys() | {"homeassistant"})
+        or "homeassistant" in CALLERS
         or ORIGINAL.keys() & CASES.keys()
         or not ROUTES.keys() <= CASES.keys()
         or not INLINE.keys() <= PROJECTS
@@ -461,6 +461,9 @@ def main() -> None:
                         measurements,
                     ):
                         failed = True
+                    # Inline controls start from the original library without a caller.
+                    if variant == "caller":
+                        (root / CALLER_MODULE).unlink()
         if args.metrics:
             args.metrics.parent.mkdir(parents=True, exist_ok=True)
             with args.metrics.open("x", encoding="utf-8") as output:

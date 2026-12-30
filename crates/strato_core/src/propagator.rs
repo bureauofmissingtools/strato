@@ -576,13 +576,13 @@ fn trace_routes<'a>(
         let mut visited = BTreeSet::new();
         let mut contexts = BTreeMap::<NodeId, usize>::new();
         let mut reported = BTreeSet::new();
-        let mut pending: BTreeMap<(Option<Site>, usize), Vec<Trace<'_>>> = BTreeMap::new();
+        let mut pending: BTreeMap<(Option<Site>, usize, bool), Vec<Trace<'_>>> = BTreeMap::new();
         for &node in group {
             if excluded.contains(&node) {
                 continue;
             }
             pending
-                .entry((None, 0))
+                .entry((None, 0, false))
                 .or_default()
                 .push(Trace::entry(graph, node, matches(node)));
         }
@@ -592,7 +592,7 @@ fn trace_routes<'a>(
         // including the prefix so guard-dependent paths remain shortest.
         let mut active = None;
         let mut prefix_len = 0;
-        while let Some(((boundary, depth), batch)) = pending.pop_first() {
+        while let Some(((boundary, depth, _), batch)) = pending.pop_first() {
             if active != boundary {
                 queue.truncate(prefix_len);
                 visited.clear();
@@ -657,8 +657,11 @@ fn trace_routes<'a>(
                         // first even on ties, retaining the direct path when
                         // guards, selection or exclusions rule that route out.
                         let step = edge_priority(graph, edge);
+                        // At equal depth a verified guard is a better witness
+                        // than a branch still dependent on an unknown value.
+                        let uncertain = !entails(&queue[cursor].facts, &edge.conditions);
                         pending
-                            .entry((boundary, depth + step))
+                            .entry((boundary, depth + step, uncertain))
                             .or_default()
                             .push(Trace {
                                 node: edge.to,

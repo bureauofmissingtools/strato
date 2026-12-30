@@ -1,5 +1,7 @@
 //! File provenance. Generic IO annotations admit memory buffers, so a
 //! concrete open must reach the operation on this particular call chain.
+mod exit_stack;
+mod handles;
 use super::SemanticCollector;
 use crate::{predicates, targets::ResolvedTarget};
 use ruff_python_ast::{self as ast, Expr, ExprCall, visitor::source_order::SourceOrderVisitor};
@@ -50,6 +52,7 @@ pub(super) fn lookahead(method: &ast::StmtFunctionDef) -> bool {
 impl SemanticCollector<'_, '_> {
     /// A known file factory, with an extra bit for default-buffered binary reads.
     pub(super) fn file_open_mode(&self, call: &ExprCall) -> Option<bool> {
+        let call = self.entered_context(call).unwrap_or(call);
         let member = match call.func.as_ref() {
             Expr::Name(n) => n.id.as_str(),
             Expr::Attribute(a) => a.attr.as_str(),
@@ -97,11 +100,18 @@ impl SemanticCollector<'_, '_> {
             return;
         };
         let source = match attr.attr.as_str() {
-            // A preceding peek can satisfy a short read from a stored
-            // stream. Only promote drains to EOF through such fields.
+            // A buffer may already contain a short prefix. Also recognize
+            // chunked reads following a seek on the same proven file.
             "read"
-                if (!attr.value.is_attribute_expr() || call.arguments.is_empty())
-                    && names.contains("typing.IO.read")
+                if names.contains("typing.IO.read")
+                    && (!attr.value.is_attribute_expr()
+                        || call.arguments.is_empty()
+                        || self.parameter_path(&attr.value).is_some_and(|path| {
+                            self.calls.iter().rev().take_while(|c|
+                                c.enclosing_qualified_name == self.execution_scope
+                            ).any(|c| matches!(&c.target,ResolvedTarget::ExternalQualifiedNames(names) if names.contains("io.BufferedReader.seek"))
+                                && c.forwarded.iter().any(|(param,source)| param == predicates::BUFFERED_INPUT && source == &path))
+                        }))
                     && names.iter().all(|name| {
                         name.starts_with("typing.")
                             || matches!(
@@ -111,6 +121,13 @@ impl SemanticCollector<'_, '_> {
                     }) =>
             {
                 names.insert("io.BufferedReader.read".into());
+                attr.value.as_ref()
+            }
+            "seek"
+                if names.contains("typing.IO.seek")
+                    && names.iter().all(|name| name.starts_with("typing.")) =>
+            {
+                names.insert("io.BufferedReader.seek".into());
                 attr.value.as_ref()
             }
             // A typing cast does not make a BytesIO support peek().

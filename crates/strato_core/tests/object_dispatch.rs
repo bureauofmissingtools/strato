@@ -541,3 +541,290 @@ async def annotated(obj: Safe): await obj.run()
         ]
     );
 }
+
+#[test]
+fn initial_interface_receiver_applies_only_before_replacement() {
+    let dir = project(
+        r"
+import time
+class Handler:
+    async def run(self): raise NotImplementedError()
+class Disk(Handler):
+    async def run(self): time.sleep(1)
+class Empty(Handler):
+    async def run(self): pass
+class Client:
+    def __init__(self):
+        self.handler: Handler = Disk()
+    async def request(self):
+        await self.handler.run()
+        self.handler = Empty()
+        await self.handler.run()
+class Changed:
+    def __init__(self):
+        self.handler: Handler = Disk()
+    async def request(self):
+        self.handler = Empty()
+        await self.handler.run()
+async def unknown(handler: Handler):
+    await handler.run()
+",
+    );
+    assert_eq!(paths(&dir), ["Client.request time.sleep"]);
+}
+
+#[test]
+fn queued_dispatch_requires_the_same_list_and_returned_slot() {
+    let dir = project(
+        r"
+import time
+class Handler:
+    async def run(self): raise NotImplementedError()
+class Disk(Handler):
+    async def run(self): time.sleep(1)
+class Job:
+    def assign(self, handler):
+        self.handler = handler
+    async def wait(self) -> Handler:
+        return self.handler
+class Pool:
+    def __init__(self):
+        self.queue = []
+        self.other = []
+    def make(self) -> Handler:
+        return Disk()
+    def dispatch(self):
+        for item in self.queue:
+            work = self.make()
+            item.assign(work)
+    async def submit(self):
+        job = Job()
+        self.queue.append(job)
+        self.dispatch()
+        work = await job.wait()
+        await work.run()
+    async def unrelated(self):
+        job = Job()
+        self.other.append(job)
+        self.dispatch()
+        work = await job.wait()
+        await work.run()
+",
+    );
+    assert_eq!(paths(&dir), ["Pool.submit time.sleep"]);
+}
+
+#[test]
+fn tuple_or_stream_needs_the_unmodified_disk_argument() {
+    let dir = project(
+        r"
+from io import BytesIO
+from typing import BinaryIO
+class Part:
+    handle: BinaryIO
+    def __init__(self, value):
+        if isinstance(value, tuple):
+            _, stream = value
+        else:
+            stream = value
+        self.handle = stream
+    def drain(self):
+        self.handle.seek(0)
+        return self.handle.read(1024)
+class Rebound(Part):
+    def __init__(self, value):
+        if isinstance(value, tuple):
+            _, stream = value
+        else:
+            stream = value
+        stream = BytesIO()
+        self.handle = stream
+async def render(path, other):
+    with open(path, 'rb') as source:
+        Part(source).drain()
+        Rebound(source).drain()
+    Part(BytesIO()).drain()
+    Part(other).drain()
+",
+    );
+    assert_eq!(
+        paths(&dir),
+        [
+            "render builtins.open",
+            "render io.BufferedReader.read",
+            "render io.BufferedReader.seek",
+        ]
+    );
+}
+
+#[test]
+fn queued_dispatch_does_not_reuse_discarded_or_impossible_results() {
+    let dir = project(
+        r"
+import time
+class Handler:
+    async def run(self): raise NotImplementedError()
+class Disk(Handler):
+    async def run(self): time.sleep(1)
+class Memory(Handler):
+    async def run(self): pass
+class Job:
+    def assign(self, handler):
+        self.handler = handler
+    def replace(self, handler):
+        handler = Memory()
+        self.handler = handler
+    async def wait(self) -> Handler:
+        return self.handler
+class Pool:
+    def __init__(self):
+        self.queue = []
+    def make(self) -> Handler:
+        return Disk()
+    def choose(self, disk=False) -> Handler:
+        if disk: return Disk()
+        return Memory()
+    def dispatch(self):
+        for item in self.queue:
+            item.assign(self.make())
+    def discarded(self):
+        for item in self.queue:
+            item.replace(self.make())
+    def disabled(self):
+        for item in self.queue:
+            item.assign(self.choose(False))
+    async def live(self):
+        job = Job()
+        self.queue.append(job)
+        self.dispatch()
+        work = await job.wait()
+        await work.run()
+    async def rebound(self):
+        job = Job()
+        self.queue.append(job)
+        self.discarded()
+        work = await job.wait()
+        await work.run()
+    async def overwritten(self):
+        job = Job()
+        self.queue.append(job)
+        self.dispatch()
+        job.assign(Memory())
+        work = await job.wait()
+        await work.run()
+    async def fixed(self):
+        job = Job()
+        self.queue.append(job)
+        self.disabled()
+        work = await job.wait()
+        await work.run()
+",
+    );
+    assert_eq!(paths(&dir), ["Pool.live time.sleep"]);
+}
+
+#[test]
+fn implicit_async_iteration_and_yield_from_require_consumption() {
+    let dir = project(
+        r"
+import time
+class Feed:
+    async def __aiter__(self):
+        for item in self.chunks():
+            yield item
+    def chunks(self):
+        yield from self.read()
+    def read(self):
+        time.sleep(1)
+        yield 42
+class Quiet(Feed):
+    async def __aiter__(self):
+        yield 42
+async def consume():
+    async for item in Feed():
+        pass
+async def skip(unknown: Feed):
+    Feed()
+    Feed().chunks()
+    async for item in Quiet():
+        pass
+    async for item in unknown:
+        pass
+",
+    );
+    let results = paths(&dir);
+    assert!(
+        results.iter().any(|r| r == "consume time.sleep"),
+        "{results:?}"
+    );
+    assert!(
+        !results.iter().any(|r| r.starts_with("skip ")),
+        "{results:?}"
+    );
+}
+
+#[test]
+fn wrapped_mapping_value_must_reach_the_file_slot() {
+    let dir = project(
+        r"
+from typing import BinaryIO
+from io import BytesIO
+class Part:
+    handle: BinaryIO
+    def __init__(self, value):
+        if isinstance(value, tuple):
+            _, stream = value
+        else:
+            stream = value
+        self.handle = stream
+    def read(self):
+        self.handle.seek(0)
+        yield self.handle.read(16)
+class Feed:
+    def __init__(self, mapping):
+        self.parts = list(self.wrap(mapping))
+    def wrap(self, mapping):
+        entries = mapping.items()
+        for key, value in entries:
+            yield Part(value=value)
+    async def __aiter__(self):
+        for part in self.parts:
+            for data in part.read():
+                yield data
+class Replaced(Feed):
+    def __init__(self, mapping):
+        self.parts = list(self.wrap(mapping))
+    def wrap(self, mapping):
+        entries = mapping.items()
+        for key, value in entries:
+            yield Part(value=BytesIO())
+class Cleared(Feed):
+    def __init__(self, mapping):
+        mapping.clear()
+        self.parts = list(self.wrap(mapping))
+    def wrap(self, mapping):
+        entries = mapping.items()
+        for key, value in entries:
+            yield Part(value=value)
+async def disk(path):
+    with open(path, 'rb') as source:
+        async for chunk in Feed({'upload': source}):
+            pass
+async def memory(path):
+    with open(path, 'rb') as source:
+        async for chunk in Replaced({'upload': source}):
+            pass
+        async for chunk in Cleared({'upload': source}):
+            pass
+",
+    );
+    assert_eq!(
+        paths(&dir),
+        [
+            "disk builtins.open",
+            "disk io.BufferedReader.read",
+            "disk io.BufferedReader.seek",
+            "memory builtins.open"
+        ]
+    );
+}

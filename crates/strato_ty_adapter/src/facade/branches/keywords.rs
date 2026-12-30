@@ -1,11 +1,12 @@
 //! Preserve explicit keyword facts forwarded by an unchanged **mapping.
 //! Python creates a fresh dict for the callee, so another expansion is safe.
-//! Reject aliasing, method calls, dynamic subscripts and rebinding.
-use super::{Arguments, SemanticCollector};
+//! Reject aliasing, unknown methods, dynamic subscripts and rebinding.
+use super::{Arguments, SemanticCollector, literal_truth};
 use ruff_python_ast::{
-    Expr, ExprCall, Keyword, StmtFunctionDef,
+    CmpOp, Expr, ExprCall, Keyword, Stmt, StmtFunctionDef,
     visitor::source_order::{SourceOrderVisitor, walk_expr},
 };
+use ruff_text_size::Ranged;
 
 struct Uses<'a> {
     name: &'a str,
@@ -31,6 +32,20 @@ impl<'a> SourceOrderVisitor<'a> for Uses<'_> {
         }
         match expr {
             Expr::Name(n) if n.id.as_str() == self.name => self.escaped = true,
+            // Checking membership doesn't mutate a fresh **mapping. A pop
+            // with a literal key affects only that key.
+            Expr::Compare(cmp)
+                if matches!(cmp.ops.as_ref(), [CmpOp::In | CmpOp::NotIn])
+                    && matches!(cmp.operands.as_ref(), [Expr::StringLiteral(_), Expr::Name(n)] if n.id.as_str() == self.name) =>
+                {}
+            Expr::Call(call)
+                if matches!(call.func.as_ref(), Expr::Attribute(attr)
+                    if attr.attr.as_str() == "pop" && matches!(attr.value.as_ref(), Expr::Name(n) if n.id.as_str() == self.name))
+                    && let Some(Expr::StringLiteral(key)) = call.arguments.args.first() =>
+            {
+                self.excluded.push(key.value.to_str().to_owned());
+                self.visit_arguments(&call.arguments);
+            }
             Expr::Subscript(sub)
                 if sub
                     .value
@@ -44,6 +59,68 @@ impl<'a> SourceOrderVisitor<'a> for Uses<'_> {
                 }
             }
             _ => walk_expr(self, expr),
+        }
+    }
+}
+
+// Each pop has its own key. An earlier pop of the same name, alias or
+// mutation invalidates the evidence, even if the later default is a literal.
+pub(super) fn pop_key(call: &ExprCall) -> Option<String> {
+    let attr = call.func.as_attribute_expr()?;
+    (attr.attr.as_str() == "pop"
+        && matches!(
+            call.arguments.args.as_ref(),
+            [Expr::StringLiteral(_), Expr::BooleanLiteral(_)]
+        ))
+    .then(|| format!(" pop {}", u32::from(call.start())))
+}
+
+pub(super) fn pop_defaults(call: &ExprCall, dest: &StmtFunctionDef, out: &mut Arguments) {
+    let Some(mapping) = &dest.parameters.kwarg else {
+        return;
+    };
+    let mut uses = Uses {
+        name: mapping.name.as_str(),
+        excluded: Vec::new(),
+        escaped: false,
+    };
+    let mut start = 0;
+    for (index, stmt) in dest.body.iter().enumerate() {
+        let value = match stmt {
+            Stmt::AnnAssign(assign) => assign.value.as_deref(),
+            Stmt::Assign(assign) => Some(assign.value.as_ref()),
+            _ => None,
+        };
+        let Some(Expr::Call(pop)) = value else {
+            continue;
+        };
+        let Some(key) = pop_key(pop) else { continue };
+        let [Expr::StringLiteral(name), default] = pop.arguments.args.as_ref() else {
+            continue;
+        };
+        let name = name.value.to_str();
+        if !matches!(pop.func.as_ref(), Expr::Attribute(attr)
+            if matches!(attr.value.as_ref(), Expr::Name(n) if n.id.as_str() == mapping.name.as_str()))
+            || dest
+                .parameters
+                .iter_non_variadic_params()
+                .any(|p| p.name().as_str() == name)
+        {
+            continue;
+        }
+        uses.visit_body(&dest.body[start..index]);
+        start = index;
+        if uses.escaped {
+            break;
+        }
+        if !uses.excluded.iter().any(|k| k == name)
+            && let Some(truth) = literal_truth(
+                call.arguments
+                    .find_keyword(name)
+                    .map_or(default, |kw| &kw.value),
+            )
+        {
+            out.known.push((key, truth));
         }
     }
 }

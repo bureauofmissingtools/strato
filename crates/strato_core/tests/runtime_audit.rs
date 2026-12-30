@@ -346,6 +346,12 @@ async def named(host, port):
     return s.getaddrinfo(host, port, flags=NUMERIC)
 async def direct(host, port):
     return s.getaddrinfo(host, port, 0, 0, 0, service_only | host_only)
+async def scoped_ip(host):
+    return s.getaddrinfo(host, None, flags=s.AI_NUMERICHOST)
+async def scoped_alias(host):
+    return s.getaddrinfo(host, port=None, flags=host_only)
+async def none_still_resolves(host):
+    return s.getaddrinfo(host, None)
 async def lookup_host(host, port):
     return s.getaddrinfo(host, port, flags=service_only)
 async def lookup_service(host, port):
@@ -359,6 +365,13 @@ async def mixed(host, port, mode):
     if mode: flags = host_only
     return s.getaddrinfo(host, port, flags=flags)
 ",
-        &["lookup_host", "lookup_service", "mask", "mixed", "shadowed"],
+        &[
+            "lookup_host",
+            "lookup_service",
+            "mask",
+            "mixed",
+            "none_still_resolves",
+            "shadowed",
+        ],
     );
 }

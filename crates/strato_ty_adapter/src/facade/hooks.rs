@@ -16,6 +16,53 @@ use ty_python_semantic::{
 };
 
 impl SemanticCollector<'_, '_> {
+    // An async generator defined as __aiter__ is resumed by async for.
+    // Require a concrete construction. An annotation or coroutine method
+    // alone does not establish which iterator will run.
+    pub(super) fn async_iterator(&mut self, receiver: &Expr) {
+        if !receiver.is_call_expr() {
+            return;
+        }
+        let db = self.model.db();
+        let Some(class) = super::branches::classes::constructed_class(self.model, receiver) else {
+            return;
+        };
+        if !self.facade.project.contains_raw_file(class.file(db)) {
+            return;
+        }
+        let Some(ty) = receiver.inferred_type(self.model) else {
+            return;
+        };
+        let Some(def) = members::method(self.model, ty, class, "__aiter__") else {
+            return;
+        };
+        if !self.facade.project.contains_raw_file(def.file(db)) || def.file(db).is_stub(db) {
+            return;
+        }
+        let DefinitionKind::Function(method) = def.kind(db) else {
+            return;
+        };
+        let source = self.facade.load_module(def.file(db));
+        let function = method.node(&source);
+        if !function.is_async
+            || !function.decorator_list.is_empty()
+            || callbacks::execution(function, &SemanticModel::new(db, def.program_file(db)))
+                != Use::Iterate
+            || !super::branches::classes::constructs_manager(self.model, receiver)
+        {
+            return;
+        }
+        let Some(param) = function.parameters.iter_non_variadic_params().next() else {
+            return;
+        };
+        let mut args = super::branches::Arguments::default();
+        self.argument_facts(param.name().as_str(), receiver, &mut args);
+        let fact = self.push(receiver.range(), self.facade.definition_target(def));
+        fact.kind = AdapterCallKind::ImplicitDunder;
+        fact.bindings = args.known;
+        fact.forwarded = args.forwarded;
+    }
+
     // Both methods must exist before Python enters the manager. In particular,
     // don't turn an unresolved protocol, a union or a contextlib wrapper into
     // two extra unresolved calls, or resume an async generator as a coroutine.
@@ -40,10 +87,7 @@ impl SemanticCollector<'_, '_> {
         };
         // A nominal result alone cannot establish construction semantics
         // for custom metaclasses, virtual bases or model factories.
-        let Some(bases) = super::branches::classes::constructor(self.model, origin) else {
-            return;
-        };
-        if bases.iter().any(|base| base == "abc.ABC") {
+        if !super::branches::classes::constructs_manager(self.model, origin) {
             return;
         }
         let resolve = |name| {

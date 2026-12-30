@@ -2,6 +2,11 @@
 # https://docs.sqlalchemy.org/en/20/core/connections.html
 module = "sqlalchemy"
 
+# Textual statements dispatch through a synchronous connection before the
+# driver is selected dynamically. Require both implementations in source.
+[source_delegates]
+"sqlalchemy.orm.session.Session.execute" = "sqlalchemy.engine.base.Connection.execute"
+
 [base]
 self_returning_context_managers = ["sqlalchemy.orm.Session", "sqlalchemy.orm.session.Session"]
 

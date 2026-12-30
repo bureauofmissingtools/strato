@@ -119,5 +119,63 @@
     "module": "httpx/_client.py",
     "entry": "AsyncClient.options",
     "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "upload_headers",
+    "paths": [
+      [7, 7, "builtins.open"],
+      [8, 104, "os.fstat", [
+        "httpx._multipart.MultipartStream.get_headers",
+        "httpx._multipart.MultipartStream.get_content_length",
+        "httpx._multipart.FileField.get_length",
+        "httpx._utils.peek_filelike_length"
+      ], "httpx/_utils.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "render_file",
+    "paths": [
+      [12, 12, "builtins.open"],
+      [14, 210, "io.BufferedReader.seek", ["httpx._multipart.FileField.render_data"], "httpx/_multipart.py"],
+      [14, 214, "io.BufferedReader.read", ["httpx._multipart.FileField.render_data"], "httpx/_multipart.py"],
+      [14, 217, "io.BufferedReader.read", ["httpx._multipart.FileField.render_data"], "httpx/_multipart.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "render_memory",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "multipart_file",
+    "paths": [
+      [25, 25, "builtins.open"],
+      [299, 210, "io.BufferedReader.seek", [
+        "MultipartStream.__aiter__",
+        "httpx._multipart.MultipartStream.iter_chunks",
+        "httpx._multipart.FileField.render",
+        "httpx._multipart.FileField.render_data"
+      ], "httpx/_multipart.py", "STRATO004", "httpx/_multipart.py"],
+      [299, 214, "io.BufferedReader.read", [
+        "MultipartStream.__aiter__",
+        "httpx._multipart.MultipartStream.iter_chunks",
+        "httpx._multipart.FileField.render",
+        "httpx._multipart.FileField.render_data"
+      ], "httpx/_multipart.py", "STRATO004", "httpx/_multipart.py"],
+      [299, 217, "io.BufferedReader.read", [
+        "MultipartStream.__aiter__",
+        "httpx._multipart.MultipartStream.iter_chunks",
+        "httpx._multipart.FileField.render",
+        "httpx._multipart.FileField.render_data"
+      ], "httpx/_multipart.py", "STRATO004", "httpx/_multipart.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "multipart_memory",
+    "paths": []
   }
 ]

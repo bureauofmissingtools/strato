@@ -58,5 +58,20 @@
     "module": "redis/asyncio/retry.py",
     "entry": "Retry.call_with_retry",
     "paths": []
+  },
+  {
+    "module": "redis/asyncio/connection.py",
+    "entry": "Connection._connect",
+    "prefix": ["redis.asyncio.connection.SSLConnection._connection_arguments"],
+    "paths": [
+      [698, 838, "ssl.SSLContext.load_cert_chain", [
+        "redis.asyncio.connection.SSLConnection._connection_arguments",
+        "redis.asyncio.connection.RedisSSLContext.get"
+      ]],
+      [698, 840, "ssl.SSLContext.load_verify_locations", [
+        "redis.asyncio.connection.SSLConnection._connection_arguments",
+        "redis.asyncio.connection.RedisSSLContext.get"
+      ]]
+    ]
   }
 ]

@@ -85,7 +85,7 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     ),
     (
         "grp",
-        "getgrnam",
+        "getgrgid getgrnam",
         "Offload the group lookup",
         BlockingCategory::Other,
     ),
@@ -115,31 +115,31 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     ),
     (
         "io.BufferedRandom",
-        "flush read readinto readline readlines write writelines",
+        "flush read readinto readline readlines seek write writelines",
         "Offload the file operation",
         BlockingCategory::FileIo,
     ),
     (
         "io.BufferedReader",
-        "close peek read readinto readline readlines",
+        "close peek read readinto readline readlines seek",
         "Offload the file operation",
         BlockingCategory::FileIo,
     ),
     (
         "io.BufferedWriter",
-        "flush write writelines",
+        "flush seek write writelines",
         "Offload the file operation",
         BlockingCategory::FileIo,
     ),
     (
         "io.FileIO",
-        "flush read readinto readline readlines write writelines",
+        "flush read readinto readline readlines seek write writelines",
         "Offload the file operation",
         BlockingCategory::FileIo,
     ),
     (
         "io.TextIOWrapper",
-        "flush read readline readlines write writelines",
+        "flush read readline readlines seek write writelines",
         "Offload the file operation",
         BlockingCategory::FileIo,
     ),
@@ -165,6 +165,12 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     (
         "os",
         "access chdir chmod chown fdatasync fstat fstatvfs fsync ftruncate fwalk link listdir lstat makedirs mkdir open pread pwrite readlink readv remove removedirs rename renames replace rmdir scandir stat statvfs symlink truncate unlink utime walk writev",
+        "Use run_in_executor",
+        BlockingCategory::FileIo,
+    ),
+    (
+        "os.DirEntry",
+        "stat",
         "Use run_in_executor",
         BlockingCategory::FileIo,
     ),
@@ -200,7 +206,7 @@ const BUILTIN_FAMILIES: &[(&str, &str, &str, BlockingCategory)] = &[
     ),
     (
         "pwd",
-        "getpwnam",
+        "getpwnam getpwuid",
         "Offload the user account lookup",
         BlockingCategory::Other,
     ),
@@ -582,8 +588,7 @@ pub(crate) fn is_nonblocking(
     names: &std::collections::BTreeSet<String>,
     call: &crate::types::SemanticCall,
 ) -> bool {
-    use crate::types::CallableParam::{Keyword, Position};
-    use strato_ty_adapter::predicates::BUFFERED_INPUT;
+    use strato_ty_adapter::predicates::{BUFFERED_INPUT, RAW_FILE};
     if call.nonblocking_socket || uses_only_in_memory_ca_data(names, &call.arguments) {
         return true;
     }
@@ -611,6 +616,9 @@ pub(crate) fn is_nonblocking(
         match key.as_str() {
             strato_ty_adapter::predicates::FUTURE_READY => ready = *value,
             strato_ty_adapter::predicates::SQLITE_LOCAL if *value => return true,
+            RAW_FILE if !requires_stream(conditions, call, &[RAW_FILE], "raw file") => {
+                return true;
+            }
             BUFFERED_INPUT
                 if !requires_stream(conditions, call, &[BUFFERED_INPUT], "buffered reader") =>
             {
@@ -620,6 +628,17 @@ pub(crate) fn is_nonblocking(
             _ => {}
         }
     }
+    nonblocking_poll(conditions, names, call, offset, ready)
+}
+
+fn nonblocking_poll(
+    conditions: &mut crate::rules::Conditions,
+    names: &std::collections::BTreeSet<String>,
+    call: &crate::types::SemanticCall,
+    offset: u64,
+    ready: bool,
+) -> bool {
+    use crate::types::CallableParam::{Keyword, Position};
     let mut zero = |position: u64, name: &str| {
         let position = position + offset;
         let matches = |param: &crate::types::CallableParam| match param {
@@ -642,7 +661,10 @@ pub(crate) fn is_nonblocking(
         false
     };
     names.iter().any(|name| match name.as_str() {
-        "io.BufferedReader.read" | "_io.BufferedReader.read" => zero(0, "size"),
+        "io.BufferedReader.read"
+        | "_io.BufferedReader.read"
+        | "io.FileIO.read"
+        | "_io.FileIO.read" => zero(0, "size"),
         "queue.Queue.get"
         | "queue.SimpleQueue.get"
         | "_queue.SimpleQueue.get"

@@ -1016,3 +1016,70 @@ async def escaped(fn): Escaped(fn)
         &["escaped", "explicit", "mutated", "override", "spread"],
     );
 }
+
+#[test]
+fn path_factories_prove_membership_but_not_the_platform_subclass() {
+    assert_handlers(
+        r"
+import time
+from pathlib import Path as DiskPath, PurePath
+def handle(value):
+    if not isinstance(value, (PurePath, str)):
+        time.sleep(1)
+def concrete(value):
+    if type(value) is not DiskPath:
+        time.sleep(1)
+class Other:
+    def expanduser(self):
+        return ()
+async def direct():
+    handle(DiskPath('data'))
+async def expanded():
+    name = DiskPath('~').expanduser()
+    handle(name)
+async def explicit_pair():
+    handle((DiskPath('data'), 'extra'))
+async def annotated(value: DiskPath):
+    handle(value)
+async def unrelated():
+    handle(Other().expanduser())
+async def platform():
+    concrete(DiskPath('data'))
+",
+        &["annotated", "explicit_pair", "platform", "unrelated"],
+    );
+}
+
+#[test]
+fn a_proven_branch_wins_a_tie_for_a_shared_sink_without_hiding_other_sinks() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("main.py"),
+        r"
+import time
+from pathlib import Path, PurePath
+def read():
+    time.sleep(1)
+def fallback():
+    read()
+    time.sleep(2)
+def verified():
+    read()
+def load(value, flag):
+    if isinstance(value, (PurePath, str)):
+        verified()
+    if flag:
+        fallback()
+async def default(flag):
+    load(Path('~').expanduser(), flag)
+",
+    )
+    .unwrap();
+    let result = analyze_path_with_options(root.path(), &AnalysisOptions::defaults()).unwrap();
+    let paths = &result.report.diagnostics;
+    assert_eq!(paths.len(), 2, "{paths:#?}");
+    let shared = paths.iter().find(|d| d.chain.len() == 5).unwrap();
+    assert_eq!(shared.chain[2].function, "verified");
+    let separate = paths.iter().find(|d| d.chain.len() == 4).unwrap();
+    assert_eq!(separate.chain[2].function, "fallback");
+}

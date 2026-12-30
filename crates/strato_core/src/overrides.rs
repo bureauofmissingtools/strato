@@ -1,6 +1,7 @@
 //! Bundled third-party behavior. Only reviewed, unambiguous versions can
 //! change the database. A project policy is always applied last.
 pub(crate) mod installed;
+pub(crate) mod source;
 
 use crate::{
     AnalysisOptions,
@@ -59,6 +60,8 @@ static REVISION: LazyLock<String> = LazyLock::new(|| {
 #[serde(deny_unknown_fields)]
 struct Library {
     module: String,
+    #[serde(default)]
+    source_delegates: BTreeMap<String, String>,
     #[serde(default)]
     base: Rules,
     #[serde(default)]
@@ -178,6 +181,19 @@ impl Library {
         }
         self.base.validate(&self.module, &BTreeSet::new())?;
         let names = self.base.entries().map(|e| e.name).collect::<BTreeSet<_>>();
+        let modeled = |name: &str| {
+            name.rsplit_once('.').is_some_and(|(owner, member)| {
+                self.base
+                    .aliases
+                    .get(owner)
+                    .is_some_and(|alias| names.contains(&format!("{alias}.{member}")))
+            })
+        };
+        for (from, to) in &self.source_delegates {
+            if from == to || !modeled(from) || !modeled(to) {
+                return Err("source delegation requires two distinct modeled methods");
+            }
+        }
         for (i, r) in self.release.iter().enumerate() {
             if r.versions.is_empty()
                 || r.evidence.trim().is_empty()
@@ -468,6 +484,10 @@ remove = ["example.old"]
             SAMPLE.replace("example.old", "example.typo"),
             SAMPLE.replace("owner = \"example\"", "owner = \"unrelated\""),
             SAMPLE.replace("verified", ""),
+            SAMPLE.replace(
+                "[[base.blocking]]",
+                "[source_delegates]\n\"example.A.x\" = \"example.B.y\"\n[[base.blocking]]",
+            ),
             SAMPLE.replace("3.11", "3.100"),
             SAMPLE.replace("linux", "nonexistent"),
         ] {

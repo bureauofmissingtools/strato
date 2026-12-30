@@ -20,6 +20,7 @@ mod sockets;
 mod sqlite;
 mod streams;
 mod syntax;
+mod tls;
 mod warmup;
 use syntax::SyntaxCollector;
 
@@ -262,6 +263,7 @@ impl StratoTyFacade {
                 execution_scope: Some("<module>@0".into()),
                 caches: CacheFacts::default(),
                 submitted: BTreeSet::new(),
+                raw_tables: BTreeSet::new(),
                 thread_apis: source.contains("get_ident") || source.contains("get_running_loop"),
                 objects: objects::Locals::default(),
                 dispatch: objects::Dispatch::new(source.as_str()),
@@ -491,11 +493,7 @@ impl StratoTyFacade {
                 .map(|origin| origin.name)
                 .or_else(|| crate::instance::instance_alias(model, expr, &self.self_returning))
         {
-            if let ResolvedTarget::ExternalQualifiedNames(names) = &mut resolved {
-                names.insert(alias);
-            } else {
-                resolved = external(alias);
-            }
+            add_alias(&mut resolved, alias);
         }
         if let ResolvedTarget::ExternalQualifiedNames(names) = &mut resolved
             && let Some(alias) = crate::nonblocking::file_alias(self, model, expr, names)
@@ -510,6 +508,9 @@ impl StratoTyFacade {
                 .and_then(|member| member.definition(db, &model.program_environment()))
         {
             return self.definition_target(method);
+        }
+        if let Some(method) = self.tls_method(model, expr) {
+            add_alias(&mut resolved, method);
         }
         resolved
     }
@@ -681,6 +682,16 @@ pub(crate) fn module_name<'db>(
         .map(|module| module.name(db).to_string())
 }
 
+fn add_alias(target: &mut ResolvedTarget, alias: String) {
+    match target {
+        ResolvedTarget::FirstPartyDefinition(_) => {}
+        ResolvedTarget::ExternalQualifiedNames(names) => {
+            names.insert(alias);
+        }
+        ResolvedTarget::Unknown => *target = external(alias),
+    }
+}
+
 fn external(name: String) -> ResolvedTarget {
     ResolvedTarget::ExternalQualifiedNames(BTreeSet::from([name]))
 }
@@ -747,7 +758,27 @@ fn imported_origin(
         Expr::Name(name) => {
             let reaching = model.reaching_definitions(name)?;
             let [def] = reaching.definitions() else {
-                return None;
+                // Multiple unaliased imports of a package and its submodules
+                // all bind the same top-level package when stubs are absent.
+                if !reaching.identifies_all_bindings() || reaching.definitions().is_empty() {
+                    return None;
+                }
+                for binding in reaching.definitions() {
+                    let DefinitionKind::Import(import) = binding.kind(db) else {
+                        return None;
+                    };
+                    let parsed = parsed_module(db, binding.python_file(db)).load(db);
+                    let alias = import.alias(&parsed);
+                    if alias.asname.is_some()
+                        || alias.name.as_str().split('.').next()? != name.id.as_str()
+                    {
+                        return None;
+                    }
+                }
+                return Some(Imported {
+                    name: name.id.to_string(),
+                    instance: false,
+                });
             };
             let parsed = || parsed_module(db, def.python_file(db)).load(db);
             match def.kind(db) {
@@ -827,6 +858,7 @@ struct SemanticCollector<'s, 'db> {
     caches: CacheFacts,
     submitted: BTreeSet<DefinitionKey>,
     thread_apis: bool,
+    raw_tables: BTreeSet<String>,
     objects: objects::Locals,
     dispatch: objects::Dispatch,
     imports: imports::Imports,
@@ -1043,6 +1075,7 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
             self.visit_stmt(stmt);
             if i > 0 && self.calls.len() != first {
                 self.awaited_result(&body[i - 1], stmt, first);
+                self.guarded_file(&body[i - 1], stmt, first);
             }
         }
         self.conditions.truncate(base);
@@ -1082,7 +1115,9 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                         return;
                     }
                     Stmt::For(f) => {
-                        if !f.is_async {
+                        if f.is_async {
+                            self.async_iterator(&f.iter);
+                        } else {
                             self.iteration(&f.iter, f.range(), operations::Iteration::Both);
                         }
                         self.consume(&f.iter, Use::Iterate);
@@ -1164,6 +1199,12 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                 self.conditions = conditions;
                 self.execution_scope = previous;
                 self.scope = old;
+                return;
+            }
+            Expr::YieldFrom(delegated) => {
+                let start = self.calls.len();
+                self.consume(&delegated.value, Use::Iterate);
+                self.forward_stream(&delegated.value, start);
                 return;
             }
             Expr::Starred(starred) if starred.ctx == ast::ExprContext::Load => {

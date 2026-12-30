@@ -15,6 +15,13 @@
   },
   {
     "module": "mcp/server/fastmcp/resources/types.py",
+    "entry": "DirectoryResource.read",
+    "paths": [
+      [204, 204, "pathlib.Path.is_file"]
+    ]
+  },
+  {
+    "module": "mcp/server/fastmcp/resources/types.py",
     "entry": "FileResource.read",
     "paths": []
   }

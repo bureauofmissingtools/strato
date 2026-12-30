@@ -283,3 +283,206 @@ async def inspect(item: Item, other, flag):
     );
     assert_eq!(hits, [(10, "pathlib.Path.stat".into())]);
 }
+
+#[test]
+fn only_a_table_of_unbuffered_files_supplies_raw_io_to_a_cast() {
+    let hits = operations(
+        r"import io, inspect
+from typing import IO, cast
+class Backend:
+    def open_file(self, path):
+        return open(path, 'r+b', buffering=0)
+    def operate(self, file: object):
+        file = cast(IO[bytes], file)
+        file.seek(123)
+        file.read(0)
+        file.read(8)
+        file.write(b'abc')
+class Handles:
+    def __init__(self, backend: Backend):
+        self.backend = backend
+        self.files: dict[str,object] = {}
+        self.memory: dict[str,object] = {}
+    async def put(self, path):
+        value = self.backend.open_file(path)
+        if inspect.isawaitable(value):
+            value = await value
+        self.files[path] = value
+        self.memory[path] = io.BytesIO()
+    async def use(self, path):
+        f = self.files.get(path)
+        if f:
+            self.backend.operate(f)
+    async def other(self, path, unknown):
+        f = self.memory.get(path)
+        self.backend.operate(f)
+        self.backend.operate(unknown)
+        self.backend.operate(io.BytesIO())
+",
+    );
+    assert_eq!(
+        hits,
+        [
+            (5, "builtins.open".into()),
+            (8, "io.FileIO.seek".into()),
+            (10, "io.FileIO.read".into()),
+            (11, "io.FileIO.write".into()),
+        ]
+    );
+}
+
+#[test]
+fn exit_stack_returns_the_entered_file_only_for_a_known_manager() {
+    let hits = operations(
+        r"from contextlib import ExitStack as Stack
+import io, json
+class Custom:
+    def enter_context(self, arg):
+        return io.StringIO()
+async def read():
+    with Stack() as stack:
+        first = stack.enter_context(open('input'))
+        json.load(first)
+        memory = stack.enter_context(io.StringIO())
+        json.load(memory)
+        other = Custom().enter_context(open('input'))
+        json.load(other)
+        first = memory
+        json.load(first)
+",
+    );
+    assert_eq!(
+        hits,
+        [
+            (8, "builtins.open".into()),
+            (9, "json.load".into()),
+            (12, "builtins.open".into()),
+        ]
+    );
+}
+
+#[test]
+fn path_or_stream_fallback_is_specific_to_the_caller_and_argument() {
+    let hits = operations(
+        r"from contextlib import ExitStack
+import io, json
+def load(src):
+    with ExitStack() as stack:
+        if not hasattr(src, 'read'):
+            src = stack.enter_context(open(src))
+        return json.load(fp=src)
+def save(dst):
+    with ExitStack() as stack:
+        if not hasattr(dst, 'write'):
+            dst = stack.enter_context(open(dst, 'w'))
+        json.dump({}, dst)
+async def disk():
+    load('jobs.json')
+    save('jobs.json')
+async def memory():
+    load(io.StringIO())
+    save(io.StringIO())
+async def unrelated(src, other):
+    with ExitStack() as stack:
+        if not hasattr(src, 'read'):
+            src = stack.enter_context(open(src))
+        return json.load(other)
+class Buffer:
+    def read(self):
+        return '{}'
+async def custom():
+    load(Buffer())
+async def existing():
+    with open('existing') as src:
+        load(src)
+class Input:
+    def __fspath__(self):
+        return 'data.json'
+async def path_like():
+    load(Input())
+",
+    );
+    assert_eq!(
+        hits,
+        [
+            (6, "builtins.open".into()),
+            (6, "builtins.open".into()),
+            (7, "json.load".into()),
+            (7, "json.load".into()),
+            (7, "json.load".into()),
+            (11, "builtins.open".into()),
+            (12, "json.dump".into()),
+            (22, "builtins.open".into()),
+            (30, "builtins.open".into()),
+        ]
+    );
+}
+
+#[test]
+fn rebinding_during_argument_evaluation_cancels_the_guarded_stream() {
+    let hits = operations(
+        r"from contextlib import ExitStack
+import io, json
+async def save(dst):
+    with ExitStack() as stack:
+        if not hasattr(dst, 'write'):
+            dst = stack.enter_context(open(dst, 'w'))
+        json.dump((dst := io.StringIO()).getvalue(), dst)
+",
+    );
+    assert_eq!(hits, [(6, "builtins.open".into())]);
+}
+
+#[test]
+fn unknown_writes_and_invalid_factories_cannot_prove_a_file() {
+    let source = r"import io
+from typing import IO, cast
+def save(f):
+    f = cast(IO[bytes], f)
+    f.write(b'data')
+class Registry:
+    def __init__(self):
+        self.data = {}
+    def create(self, path):
+        return open(path, 'wb', buffering=0)
+    async def store(self, path, other):
+        result = self.create(path)
+        self.data[path] = result
+    async def read(self, path):
+        f = self.data.get (path)
+        save(f)
+";
+    let writes = |source: &str| {
+        operations(source)
+            .into_iter()
+            .filter(|(_, name)| name == "io.FileIO.write")
+            .count()
+    };
+    assert_eq!(writes(source), 1);
+    for mutation in [
+        "if path: self.data[path] = io.BytesIO()",
+        "self.data.update({path: io.BytesIO()})",
+        "other(self.data)",
+        "self.data = other",
+    ] {
+        let changed = source.replace(
+            "self.data[path] = result",
+            &format!("self.data[path] = result\n        {mutation}"),
+        );
+        assert_eq!(writes(&changed), 0, "{mutation}");
+    }
+    for changed in [
+        source.replace("'wb', ", ""),
+        source.replace("'wb'", "'w'"),
+        source.replace(
+            "return open",
+            "if path: return io.BytesIO()\n        return open",
+        ),
+        source.replace(
+            "self.data[path] = result",
+            "if path: result = await other()\n        self.data[path] = result",
+        ),
+    ] {
+        assert_eq!(writes(&changed), 0, "{changed}");
+    }
+}

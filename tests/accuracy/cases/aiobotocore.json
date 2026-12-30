@@ -18,5 +18,60 @@
     "module": "aiobotocore/waiter.py",
     "entry": "AIOWaiter.wait",
     "paths": []
+  },
+  {
+    "module": "aiobotocore/httpsession.py",
+    "entry": "AIOHTTPSession.send",
+    "paths": [
+      [175, 127, "ssl.SSLContext.load_verify_locations", [
+        "AIOHTTPSession._get_session",
+        "aiobotocore.httpsession.AIOHTTPSession._create_connector",
+        "aiobotocore.httpsession.AIOHTTPSession._setup_proxy_ssl_context"
+      ]],
+      [175, 130, "ssl.SSLContext.load_cert_chain", [
+        "AIOHTTPSession._get_session",
+        "aiobotocore.httpsession.AIOHTTPSession._create_connector",
+        "aiobotocore.httpsession.AIOHTTPSession._setup_proxy_ssl_context"
+      ]],
+      [175, 132, "ssl.SSLContext.load_cert_chain", [
+        "AIOHTTPSession._get_session",
+        "aiobotocore.httpsession.AIOHTTPSession._create_connector",
+        "aiobotocore.httpsession.AIOHTTPSession._setup_proxy_ssl_context"
+      ]],
+      [175, 157, "ssl.SSLContext.load_cert_chain", [
+        "AIOHTTPSession._get_session",
+        "aiobotocore.httpsession.AIOHTTPSession._create_connector"
+      ]],
+      [175, 165, "ssl.SSLContext.load_verify_locations", [
+        "AIOHTTPSession._get_session",
+        "aiobotocore.httpsession.AIOHTTPSession._create_connector"
+      ]]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "chunk_file",
+    "paths": [
+      [12, 12, "builtins.open"],
+      [49, 49, "io.BufferedReader.read", [
+        "AioAwsChunkedWrapper.read",
+        "AioAwsChunkedWrapper._make_chunk"
+      ], "aiobotocore/httpchecksum.py", "STRATO001", "aiobotocore/httpchecksum.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "chunk_memory",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "chunk_async",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "chunk_unknown",
+    "paths": []
   }
 ]

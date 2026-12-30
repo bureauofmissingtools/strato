@@ -20,6 +20,16 @@
     ]
   },
   {
+    "module": "tortoise/contrib/fastapi/__init__.py",
+    "entry": "RegisterTortoise.__aenter__",
+    "paths": [
+      [479, 368, "builtins.open", ["RegisterTortoise.init_orm", "Tortoise.init", "tortoise.Tortoise._get_config_from_config_file"], "tortoise/__init__.py", "STRATO002", "tortoise/__init__.py"],
+      [479, 369, "yaml.safe_load", ["RegisterTortoise.init_orm", "Tortoise.init", "tortoise.Tortoise._get_config_from_config_file"], "tortoise/__init__.py", "STRATO002", "tortoise/__init__.py"],
+      [479, 371, "builtins.open", ["RegisterTortoise.init_orm", "Tortoise.init", "tortoise.Tortoise._get_config_from_config_file"], "tortoise/__init__.py", "STRATO002", "tortoise/__init__.py"],
+      [479, 372, "json.load", ["RegisterTortoise.init_orm", "Tortoise.init", "tortoise.Tortoise._get_config_from_config_file"], "tortoise/__init__.py", "STRATO002", "tortoise/__init__.py"]
+    ]
+  },
+  {
     "module": "tortoise/contrib/test/__init__.py",
     "entry": "IsolatedTestCase._setUpDB",
     "paths": []

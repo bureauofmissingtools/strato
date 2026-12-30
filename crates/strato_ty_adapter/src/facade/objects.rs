@@ -1,6 +1,7 @@
 //! Receiver evidence for a particular invocation. Keep only concrete
 //! construction and copies from proven parameters. A declared annotation
 //! never constitutes evidence that a particular override was selected.
+mod collections;
 mod dispatch;
 mod optional;
 
@@ -23,6 +24,7 @@ enum Source {
     Exact(Vec<String>),
     // open() selects an implementation by mode. We know the backing, not its class.
     File { buffered_reader: bool },
+    RawFile,
     Parameter(String),
 }
 
@@ -30,6 +32,9 @@ enum Source {
 pub(super) struct Object {
     source: Source,
     literal_truth: Option<bool>,
+    // A declared stream method can rule out a path fallback without
+    // proving that the object itself is file-backed.
+    stream_methods: [bool; 2],
     // A parameter can inherit unmodified fields from the caller. Once it
     // escapes, forward only its own type and later definite writes.
     inherit: bool,
@@ -41,6 +46,7 @@ impl Object {
         Self {
             source,
             literal_truth: None,
+            stream_methods: [false; 2],
             inherit: true,
             fields: BTreeMap::new(),
         }
@@ -98,6 +104,10 @@ impl Object {
             return;
         }
         match &self.source {
+            Source::RawFile => {
+                out.known.push(predicates::evidence(name, "file"));
+                out.known.push(predicates::evidence(name, "raw file"));
+            }
             Source::File { buffered_reader } => {
                 out.known.push(predicates::evidence(name, "file"));
                 if *buffered_reader {
@@ -107,6 +117,11 @@ impl Object {
             }
             Source::Exact(types) => {
                 out.known.push(predicates::concrete(name, types));
+                for (present, method) in self.stream_methods.into_iter().zip(["read", "write"]) {
+                    if present {
+                        out.known.push(predicates::evidence(name, method));
+                    }
+                }
                 out.known
                     .push((format!("{name} is None"), types[0] == "NoneType"));
                 if let Some(truth) = self.literal_truth {
@@ -203,6 +218,9 @@ impl<'db> SemanticCollector<'_, 'db> {
             Expr::Name(name) => Some(Object::new(Source::Parameter(name.id.to_string()))),
             Expr::Call(call) => {
                 if let Some(buffered_reader) = self.file_open_mode(call) {
+                    if !buffered_reader && self.raw_open(call) {
+                        return Some(Object::new(Source::RawFile));
+                    }
                     return Some(Object::new(Source::File { buffered_reader }));
                 }
                 if let Some(pipes) = self.popen_pipes(call) {
@@ -222,7 +240,14 @@ impl<'db> SemanticCollector<'_, 'db> {
                 if depth < MAX_FIELDS
                     && let Some(def) = classes::definition(self.model, &call.func)
                 {
-                    self.initial_fields(&mut result.fields, def, call, depth, false);
+                    self.initial_fields(
+                        &mut result.fields,
+                        def,
+                        call,
+                        depth,
+                        false,
+                        Some(&mut result.stream_methods),
+                    );
                 }
                 Some(result)
             }
@@ -317,7 +342,7 @@ impl<'db> SemanticCollector<'_, 'db> {
             return;
         };
         let mut fields = BTreeMap::new();
-        self.initial_fields(&mut fields, def, constructor, 0, true);
+        self.initial_fields(&mut fields, def, constructor, 0, true, None);
         let mut out = Arguments::default();
         for (field, value) in fields {
             if value.literal_truth.is_some() {
@@ -408,6 +433,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         call: &ast::ExprCall,
         depth: usize,
         context: bool,
+        mut stream_methods: Option<&mut [bool; 2]>,
     ) {
         let db = self.model.db();
         for _ in 0..32 {
@@ -421,11 +447,19 @@ impl<'db> SemanticCollector<'_, 'db> {
             let class = c.node(&module);
             let model = SemanticModel::new(db, def.program_file(db));
             let mut methods = class.body.iter().filter_map(Stmt::as_function_def_stmt);
-            if methods
-                .clone()
-                .any(|f| matches!(f.name.as_str(), "__setattr__" | "__getattr__"))
-            {
-                return;
+            for method in methods.clone() {
+                if matches!(method.name.as_str(), "__setattr__" | "__getattr__") {
+                    return;
+                }
+                if let Some(flags) = stream_methods.as_mut()
+                    && method.decorator_list.is_empty()
+                {
+                    match method.name.as_str() {
+                        "read" => flags[0] = true,
+                        "write" => flags[1] = true,
+                        _ => {}
+                    }
+                }
             }
             let Some(init) = methods.find(|f| f.name.as_str() == "__init__") else {
                 if let [base] = class.bases()
@@ -442,6 +476,9 @@ impl<'db> SemanticCollector<'_, 'db> {
             let Some(receiver) = init.parameters.iter_non_variadic_params().next() else {
                 return;
             };
+            if !context && depth < MAX_FIELDS && class.decorator_list.is_empty() {
+                self.stream_fields(result, &model, class, init, call);
+            }
             let mut fields = BTreeMap::new();
             for (index, stmt) in init.body.iter().enumerate() {
                 let (target, value) = match stmt {

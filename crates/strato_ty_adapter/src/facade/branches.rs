@@ -138,9 +138,14 @@ impl SemanticCollector<'_, '_> {
                 let def = self.local_definition(name)?;
                 let db = self.model.db();
                 let scope = def.scope(db);
-                if !def.kind(db).is_parameter_def()
-                    || self.model.scope(name.into()) == Some(scope.file_scope_id(db))
-                {
+                if self.model.scope(name.into()) == Some(scope.file_scope_id(db)) {
+                    if !suffix.is_empty() {
+                        return None;
+                    }
+                    let module = self.facade.load_module(self.model.file());
+                    return keywords::pop_key(def.kind(db).value(&module)?.as_call_expr()?);
+                }
+                if !def.kind(db).is_parameter_def() {
                     return None;
                 }
                 let module = self.facade.load_module(self.model.file());
@@ -152,6 +157,47 @@ impl SemanticCollector<'_, '_> {
                 ))
             })?;
         Some((format!("{key}{suffix}"), expected))
+    }
+
+    // A sequence of guarded clears cannot turn a missing argument into
+    // a present one. Nor can a fallback evaluated only when it was True.
+    // This is a necessary condition, never a guarantee that the arm runs.
+    fn cleared_parameter(
+        &self,
+        name: &ast::ExprName,
+        definitions: &[Definition<'_>],
+        suffix: &str,
+    ) -> bool {
+        let db = self.model.db();
+        let module = self.facade.load_module(self.model.file());
+        let mut parameter = false;
+        for def in definitions {
+            if def.file(db) != self.model.file()
+                || self.model.scope(name.into()) != Some(def.scope(db).file_scope_id(db))
+            {
+                return false;
+            }
+            match def.kind(db) {
+                kind if kind.is_parameter_def() => parameter = true,
+                DefinitionKind::Assignment(assign) if assign.unpack().is_none() => {
+                    if assign.value(&module).is_none_literal_expr() {
+                        continue;
+                    }
+                    let guards = self
+                        .objects
+                        .conditional_writes
+                        .get(&assign.target(&module).start());
+                    if suffix != " is None"
+                        || !guards
+                            .is_some_and(|g| g.contains(&(format!("{} is True", name.id), true)))
+                    {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        parameter
     }
 
     // After "if guard: x = ...", a later test of x can only pass if
@@ -172,6 +218,12 @@ impl SemanticCollector<'_, '_> {
                 (name, suffix, true)
             }
             Expr::Compare(cmp)
+                if matches!(cmp.operands.as_ref(), [_, Expr::BooleanLiteral(b)] if b.value)
+                    && matches!(cmp.ops.as_ref(), [CmpOp::Is | CmpOp::IsNot]) =>
+            {
+                (&cmp.operands[0], " is True".into(), cmp.ops[0] == CmpOp::Is)
+            }
+            Expr::Compare(cmp)
                 if matches!(cmp.operands.as_ref(), [_, Expr::NoneLiteral(_)])
                     && matches!(cmp.ops.as_ref(), [CmpOp::Is | CmpOp::IsNot]) =>
             {
@@ -183,6 +235,20 @@ impl SemanticCollector<'_, '_> {
         let Some(reaching) = self.model.reaching_definitions(n) else {
             return;
         };
+        if reaching.definitions().len() > 1
+            && reaching.identifies_all_bindings()
+            && matches!(suffix.as_str(), " is True" | " is None")
+            && self.cleared_parameter(n, reaching.definitions(), &suffix)
+        {
+            let value = suffix == " is True";
+            let arm = if value == expected {
+                &mut *positive
+            } else {
+                &mut *negative
+            };
+            arm.push((format!("{}{suffix}", n.id), value));
+            arm.push(predicates::opaque());
+        }
         let [a, b] = reaching.definitions() else {
             return;
         };
@@ -553,6 +619,9 @@ impl SemanticCollector<'_, '_> {
         let module = self.facade.load_module(self.model.file());
         match self.origin(&module, arg) {
             Some(Expr::Name(n)) => out.forwarded.push((name.to_owned(), n.id.to_string())),
+            Some(Expr::Call(c)) if !self.raw_tables.is_empty() && self.raw_file_lookup(c) => {
+                out.known.push(predicates::evidence(name, "raw file"));
+            }
             Some(value) => self.value_facts(name, value, out),
             None if self.module_object(arg) => out.known.push(predicates::evidence(name, "shared")),
             None => {}
@@ -620,6 +689,14 @@ impl SemanticCollector<'_, '_> {
             let before = (out.known.len(), out.forwarded.len());
             self.argument_facts(name, &attr.value, out);
             self.forward_optional(&attr.value, name, out);
+            if attr.attr.as_str() == "read"
+                && def.is_some_and(|method| self.chunked_reader(attr, method).is_some())
+            {
+                out.known.push(predicates::evidence(
+                    &format!("{name}._raw"),
+                    "chunked reader",
+                ));
+            }
             if before.1 == out.forwarded.len()
                 && !out.known[before.0..]
                     .iter()
@@ -640,6 +717,7 @@ impl SemanticCollector<'_, '_> {
         &self,
         call: &ast::ExprCall,
         def: Option<Definition<'_>>,
+        ty: Option<Type<'_>>,
     ) -> Arguments {
         let mut out = Arguments::default();
         for kw in &call.arguments.keywords {
@@ -648,7 +726,6 @@ impl SemanticCollector<'_, '_> {
             }
         }
         let db = self.model.db();
-        let ty = call.func.inferred_type(self.model);
         let parsed;
         let f = if let Some(def) = def
             && let DefinitionKind::Function(f) = def.kind(db)
@@ -692,6 +769,9 @@ impl SemanticCollector<'_, '_> {
         }
         let spread = call.arguments.args.iter().any(Expr::is_starred_expr)
             || call.arguments.keywords.iter().any(|kw| kw.arg.is_none());
+        if !spread && f.decorator_list.is_empty() {
+            keywords::pop_defaults(call, f, &mut out);
+        }
         let mut positional = call
             .arguments
             .args

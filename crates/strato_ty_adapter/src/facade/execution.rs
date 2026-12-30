@@ -1,7 +1,13 @@
 //! Separate eager evaluation (including arguments and class bodies) from
 //! execution of suspended callables and delayed generator expressions.
 
-use super::{SemanticCollector, lambda_name, operations::Iteration, qualify};
+mod factory;
+pub(super) use factory::unique_return;
+mod worker;
+
+use super::{
+    SemanticCollector, constructors::FACTORY_OWNER, lambda_name, operations::Iteration, qualify,
+};
 use crate::{
     callbacks::{self, Use},
     targets::{AdapterCallKind as Kind, CallableParam, DefinitionKey, ResolvedTarget},
@@ -9,7 +15,7 @@ use crate::{
 use ruff_python_ast::{self as ast, Expr, visitor::source_order::SourceOrderVisitor};
 use ruff_text_size::Ranged;
 use ty_python_core::definition::{Definition, DefinitionKind};
-use ty_python_semantic::SemanticModel;
+use ty_python_semantic::{HasType, SemanticModel};
 
 impl<'db> SemanticCollector<'_, 'db> {
     pub(super) fn target(&self, expr: &Expr) -> ResolvedTarget {
@@ -224,7 +230,11 @@ impl<'db> SemanticCollector<'_, 'db> {
         let definition_path = signature.filter(|_| external).map(|d| {
             std::path::PathBuf::from(d.file(self.model.db()).path(self.model.db()).to_string())
         });
-        let mut bindings = self.argument_bindings(call, signature);
+        let mut bindings =
+            self.argument_bindings(call, signature, call.func.inferred_type(self.model));
+        if let Some(owner) = def.and_then(|method| self.factory_owner(&call.func, method)) {
+            bindings.known.push((FACTORY_OWNER.into(), owner));
+        }
         if let Some(snapshot) = self.objects.context_calls.get(&call.start())
             && target.definition() == Some(&snapshot.method)
         {
@@ -346,6 +356,7 @@ impl<'db> SemanticCollector<'_, 'db> {
     fn unknown_call(&mut self, call: &ast::ExprCall, kind: Kind, usage: Use) {
         if let Expr::Attribute(attr) = &*call.func {
             self.connection_target(call, attr);
+            self.chunked_read(call, attr);
             let index = self.calls.len();
             self.emit_member(
                 &attr.value,
@@ -369,6 +380,46 @@ impl<'db> SemanticCollector<'_, 'db> {
         ));
     }
 
+    fn resolve_call(
+        &mut self,
+        call: &ast::ExprCall,
+        mut target: ResolvedTarget,
+        kind: Kind,
+        usage: Use,
+    ) -> Option<ResolvedTarget> {
+        if target.is_unknown()
+            && let Some(mapped) = self.mapped_call(call)
+        {
+            target = mapped;
+        }
+        self.offloaded_stream(call, &mut target);
+        if target.is_unknown() {
+            if let Some((init, ty)) = self.factory_initializer(&call.func) {
+                let bindings = self.argument_bindings(call, None, Some(ty));
+                let fact = self.push(call.range(), init);
+                fact.conditions.push((FACTORY_OWNER.into(), true));
+                fact.bindings = bindings.known;
+                fact.forwarded = bindings.forwarded;
+                return None;
+            }
+            if let Some((method, owner)) = self.factory_member(&call.func, usage) {
+                let bindings = self.argument_bindings(call, Some(method), Some(owner));
+                let args = self.arguments(call);
+                let fact = self.push(call.range(), self.facade.definition_target(method));
+                fact.kind = kind;
+                fact.bindings = bindings.known;
+                fact.forwarded = bindings.forwarded;
+                fact.arguments = args;
+                return None;
+            }
+        }
+        if target.is_unknown() {
+            self.unknown_call(call, kind, usage);
+            return None;
+        }
+        Some(target)
+    }
+
     pub(super) fn emit_call(
         &mut self,
         call: &ast::ExprCall,
@@ -376,6 +427,11 @@ impl<'db> SemanticCollector<'_, 'db> {
         usage: Use,
         resumed: bool,
     ) {
+        if target.is_unknown()
+            && let Some(member) = self.worker_item(&call.func)
+        {
+            target = member;
+        }
         let def = target
             .definition()
             .and_then(|_| callbacks::callable(self.model, &call.func));
@@ -421,17 +477,10 @@ impl<'db> SemanticCollector<'_, 'db> {
         } else if resumed {
             return;
         }
-        if target.is_unknown()
-            && let Some(mapped) = self.mapped_call(call)
-        {
-            target = mapped;
-        }
         let kind = self.call_kind(call);
-        self.offloaded_stream(call, &mut target);
-        if target.is_unknown() {
-            self.unknown_call(call, kind, usage);
+        let Some(mut target) = self.resolve_call(call, target, kind, usage) else {
             return;
-        }
+        };
         self.bind_local_arguments(call, &target);
         let mut args = self.arguments(call);
         if let Some(def) = def {
@@ -445,6 +494,7 @@ impl<'db> SemanticCollector<'_, 'db> {
             Vec::new()
         };
         let (definition_path, mut bindings) = self.call_inputs(call, &target, def);
+        self.raw_stream_input(call, &mut target, &mut bindings);
         self.stream_input(call, &mut target, &mut bindings);
         let nonblocking_socket = matches!(&target, ResolvedTarget::ExternalQualifiedNames(names)
         if names.iter().any(|name| match name.as_str() {
@@ -466,6 +516,11 @@ impl<'db> SemanticCollector<'_, 'db> {
         if kind == Kind::MethodCall
             && let Expr::Attribute(attr) = &*call.func
         {
+            if usage == Use::Await
+                && let Some(def) = def
+            {
+                self.resolve_storage(attr, call, index, def);
+            }
             self.member_site(attr, index, Some((call, usage)));
         }
     }
@@ -781,6 +836,8 @@ impl<'db> SemanticCollector<'_, 'db> {
 
     pub(super) fn class(&mut self, class: &ast::StmtClassDef) {
         self.index_class(class);
+        let tables = self.raw_file_tables(class);
+        let outer_tables = std::mem::replace(&mut self.raw_tables, tables);
         self.apply_decorators(&class.decorator_list);
         if let Some(args) = &class.arguments {
             self.visit_arguments(args);
@@ -790,6 +847,7 @@ impl<'db> SemanticCollector<'_, 'db> {
             .scope
             .replace(qualify(self.scope.as_deref(), class.name.as_str()));
         self.visit_body(&class.body);
+        self.raw_tables = outer_tables;
         self.scope = old;
     }
 }

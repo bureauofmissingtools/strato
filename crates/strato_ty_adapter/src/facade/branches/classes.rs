@@ -37,7 +37,8 @@ fn standard(name: &str, result: &mut Vec<String>) -> Option<()> {
         "builtins.int" | "builtins.float" | "builtins.complex" | "builtins.str"
         | "builtins.bytes" | "builtins.bytearray" | "builtins.list" | "builtins.tuple"
         | "builtins.dict" | "builtins.set" | "builtins.frozenset" | "builtins.object"
-        | "io.IOBase" | "abc.ABC" => {}
+        | "io.IOBase" | "abc.ABC" | "pathlib.PurePath" => {}
+        "pathlib.Path" => result.push("pathlib.PurePath".into()),
         "_io.BytesIO" | "_io.BufferedReader" | "_io.BufferedWriter" | "_io.BufferedRandom"
         | "_io.BufferedRWPair" => {
             result.extend(["io.BufferedIOBase".into(), "io.IOBase".into()]);
@@ -53,6 +54,14 @@ fn standard(name: &str, result: &mut Vec<String>) -> Option<()> {
 }
 
 fn ancestry<'db>(model: &SemanticModel<'db>, root: Definition<'db>) -> Option<Vec<String>> {
+    walk_bases(model, root, false)
+}
+
+fn walk_bases<'db>(
+    model: &SemanticModel<'db>,
+    root: Definition<'db>,
+    async_manager: bool,
+) -> Option<Vec<String>> {
     let db = model.db();
     let mut work = vec![root];
     let mut seen = Vec::new();
@@ -66,6 +75,11 @@ fn ancestry<'db>(model: &SemanticModel<'db>, root: Definition<'db>) -> Option<Ve
         if file.path(db).is_vendored_path() {
             let module = module_name(db, def.program_file(db))?;
             let name = format!("{module}.{}", def.name(db)?);
+            // Concrete implementations of both hooks suffice for this standard
+            // base. Its structural protocol cannot justify nominal type tests.
+            if async_manager && def != root && name == "contextlib.AbstractAsyncContextManager" {
+                continue;
+            }
             // A user subclass of an ABC inherits its registration behavior.
             if def != root && module == "io" {
                 return None;
@@ -102,6 +116,19 @@ fn ancestry<'db>(model: &SemanticModel<'db>, root: Definition<'db>) -> Option<Ve
         }
         classes.push(class_key(file.path(db).as_ref(), class));
         let owner = SemanticModel::new(db, def.program_file(db));
+        if async_manager
+            && class
+                .body
+                .iter()
+                .filter_map(ruff_python_ast::Stmt::as_function_def_stmt)
+                .flat_map(|method| &method.decorator_list)
+                .any(|d| {
+                    super::super::imported_symbol(&owner, &d.expression, false).as_deref()
+                        == Some("abc.abstractmethod")
+                })
+        {
+            return None;
+        }
         for base in class.bases() {
             work.push(definition(&owner, base)?);
         }
@@ -110,7 +137,7 @@ fn ancestry<'db>(model: &SemanticModel<'db>, root: Definition<'db>) -> Option<Ve
     Some(classes)
 }
 
-pub(super) fn builtin_check(model: &SemanticModel<'_>, func: &Expr) -> Option<()> {
+pub(in crate::facade) fn builtin_check(model: &SemanticModel<'_>, func: &Expr) -> Option<()> {
     let db = model.db();
     let ty @ Type::FunctionLiteral(_) = func.inferred_type(model)? else {
         return None;
@@ -181,10 +208,18 @@ pub(super) fn exact_test(
     let class = ancestry(model, definition(model, expected)?)?
         .into_iter()
         .next()?;
+    // Path() and PurePath() select concrete subclasses at runtime. Only
+    // isinstance can use the cross-platform ancestry recorded here.
+    if matches!(class.as_str(), "pathlib.Path" | "pathlib.PurePath") {
+        return None;
+    }
     Some(predicates::exact_test(&param, &class))
 }
 
-fn constructed_class<'db>(model: &SemanticModel<'db>, expr: &Expr) -> Option<Definition<'db>> {
+pub(in crate::facade) fn constructed_class<'db>(
+    model: &SemanticModel<'db>,
+    expr: &Expr,
+) -> Option<Definition<'db>> {
     let Expr::Call(call) = expr else {
         return None;
     };
@@ -207,7 +242,21 @@ pub(in crate::facade) fn constructor(
     model: &SemanticModel<'_>,
     expr: &Expr,
 ) -> Option<Vec<String>> {
+    if let Expr::Call(call) = expr
+        && let Expr::Attribute(attr) = call.func.as_ref()
+        && attr.attr.as_str() == "expanduser"
+        && call.arguments.is_empty()
+    {
+        let classes = ancestry(model, constructed_class(model, &attr.value)?)?;
+        return (classes[0] == "pathlib.Path").then_some(classes);
+    }
     ancestry(model, constructed_class(model, expr)?)
+}
+
+pub(in crate::facade) fn constructs_manager(model: &SemanticModel<'_>, expr: &Expr) -> bool {
+    constructed_class(model, expr)
+        .and_then(|root| walk_bases(model, root, true))
+        .is_some_and(|bases| !bases.iter().any(|base| base == "abc.ABC"))
 }
 
 // An external base can preclude a full nominal proof. A concrete

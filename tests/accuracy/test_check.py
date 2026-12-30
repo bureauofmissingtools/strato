@@ -49,7 +49,8 @@ class AccuracyTests(unittest.TestCase):
     def test_caller_runs_keep_native_reviews_and_check_the_added_source(self):
         for name in check.CALLERS:
             with self.subTest(name=name):
-                original, caller = check.variants(name, {})
+                variants = check.variants(name, {})
+                original, caller = next(variants), next(variants)
                 self.assertEqual(original[:2], ("original", {}))
                 self.assertEqual(caller[0], "caller")
                 self.assertEqual(set(caller[1]), {check.CALLER_MODULE})
@@ -63,6 +64,28 @@ class AccuracyTests(unittest.TestCase):
                         # The pinned terminal files are available only in the CLI run.
                         entries = {key: () for key in review.paths}
                         check.validate_sources(Review(review.module, entries), caller[1])
+
+    def test_inline_scan_does_not_inherit_the_caller(self):
+        module = "scrapy/utils/reactor.py"
+        source = "\n".join(old for old, _ in INLINE["scrapy"].edits).encode()
+        scans = []
+
+        def inspect(_binary, root, files, _reviews, label, *_args):
+            self.assertEqual((root / module).read_bytes(), files[module])
+            self.assertEqual(
+                (root / check.CALLER_MODULE).exists(), label == "scrapy/caller"
+            )
+            scans.append(label)
+            return True
+
+        with (
+            patch("sys.argv", ["check.py", __file__, "--project", "scrapy"]),
+            patch.object(check, "check_pins", return_value={"scrapy": {"sources": 1}}),
+            patch.object(check.workloads, "archive_sources", return_value={module: source}),
+            patch.object(check, "scan", side_effect=inspect),
+        ):
+            check.main()
+        self.assertEqual(scans, ["scrapy/original", "scrapy/caller", "scrapy/inline"])
 
     def test_caller_and_review_must_match(self):
         with patch.dict(check.CALLERS, clear=True), self.assertRaisesRegex(

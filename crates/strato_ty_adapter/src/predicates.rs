@@ -23,6 +23,8 @@ pub const SQLITE_LOCAL: &str = " sqlite local";
 pub const DISK_PATH: &str = " disk path";
 /// Receiver of a generic read or cast that requires proven file backing.
 pub const BUFFERED_INPUT: &str = " buffered input";
+/// A generic stream operation requiring a concrete unbuffered file.
+pub const RAW_FILE: &str = " raw file";
 const OPAQUE: &str = " opaque";
 const ANY: &str = " any ";
 

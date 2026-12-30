@@ -3,7 +3,9 @@
 //! on each individual route, including when simulating a migration.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
+mod chunked;
 mod fallback;
+mod fields;
 mod inherited;
 mod registries;
 mod resources;
@@ -27,6 +29,7 @@ pub(crate) struct Dispatch {
     // Only the collector appends sites. Receiver resolution mutates calls,
     // so its working copies can share this index with the tracked file.
     sites: Arc<Vec<Site>>,
+    stored: Vec<(usize, String, String)>,
     sqlite_apis: bool,
     resources: resources::Resources,
     registries: registries::Registries,
@@ -186,6 +189,11 @@ impl SemanticCollector<'_, '_> {
         }
         let (receiver, inherited_only) = if let Some(obj) = self.object(&attr.value) {
             (obj, false)
+        } else if method.is_some()
+            && self.calls.len() == index
+            && let Some(path) = self.item_path(&attr.value)
+        {
+            (Object::new(Source::Parameter(path)), false)
         } else if !self.resuming.is_empty()
             && method.is_some()
             && let Some(path) = self.inherited_field(&attr.value)
@@ -251,6 +259,10 @@ impl SemanticCollector<'_, '_> {
             omitted,
         });
     }
+}
+
+pub(super) fn single_store(class: &ast::StmtClassDef, field: &str) -> bool {
+    fallback::field_writes(class).is_some_and(|writes| !writes.repeated.contains(field))
 }
 
 fn lookup<'a>(
@@ -409,12 +421,13 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
                 continue;
             };
             match &site.receiver.source {
-                Source::File { .. } => {}
+                Source::RawFile | Source::File { .. } => {}
                 Source::Exact(types) => direct.push(((i, j), types[0].clone())),
                 Source::Parameter(_) => flow.uses.entry(caller).or_default().sites.push((i, j)),
             }
         }
     }
+    fields::resolve(files, &classes);
     registries::resolve(files);
     resources::resolve(files, &classes);
     inherited::resolve(files, &classes, &flow);

@@ -27,6 +27,17 @@
   },
   {
     "module": "discord/player.py",
+    "entry": "FFmpegOpusAudio.from_probe",
+    "paths": [
+      [533, 205, "subprocess.Popen", [
+        "discord.player.FFmpegOpusAudio.__init__",
+        "discord.player.FFmpegAudio.__init__",
+        "discord.player.FFmpegAudio._spawn_process"
+      ], "discord/player.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "discord/player.py",
     "entry": "FFmpegOpusAudio.probe",
     "paths": []
   }

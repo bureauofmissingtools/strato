@@ -640,11 +640,8 @@ pub(crate) fn diagnostic_for_reason(
     let message_subject = special_subject(chain, code).unwrap_or(root_name);
     let diagnostic_chain = report_chain(chain, root_name, context);
     let related_locations = related_locations(chain, code, root_name, context, input);
-    let mut help = help_text(
-        code,
-        input.graph.database_name(reason.root_cause),
-        input.blocking_database,
-    );
+    let database_name = input.graph.database_name(reason.root_cause);
+    let mut help = help_text(code, database_name, input.blocking_database);
 
     if let Some(note) = &reason.uncertainty {
         help = format!("{note}. {help}");
@@ -673,7 +670,8 @@ pub(crate) fn diagnostic_for_reason(
         category: input
             .blocking_database
             .entries
-            .get(sink)
+            .get(database_name)
+            .or_else(|| input.blocking_database.entries.get(sink))
             .map_or(crate::types::BlockingCategory::Other, |entry| {
                 entry.category
             }),

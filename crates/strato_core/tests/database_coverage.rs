@@ -538,3 +538,52 @@ async def run(other):
     lines.sort_unstable();
     assert_eq!(lines, [5, 9, 10, 13]);
 }
+
+#[test]
+fn filesystem_metadata_and_seek_require_concrete_receivers() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r"import asyncio, grp, io, os, pwd
+from typing import BinaryIO
+
+async def inspect(path: str, raw: io.FileIO, reader: io.BufferedReader,
+                  random: io.BufferedRandom, writer: io.BufferedWriter, text: io.TextIOWrapper):
+    pwd.getpwuid(1000)
+    grp.getgrgid(1000)
+    with os.scandir(path) as entries:
+        for entry in entries:
+            entry.stat(follow_symlinks=False)
+    raw.seek(0)
+    reader.seek(0)
+    random.seek(1)
+    writer.seek(2)
+    text.seek(0)
+
+async def quiet(unknown, stream: BinaryIO, entry: os.DirEntry):
+    io.BytesIO().seek(0)
+    io.StringIO().seek(0)
+    unknown.seek(1)
+    unknown.stat()
+    stream.seek(0)
+    await asyncio.to_thread(entry.stat)
+    await asyncio.to_thread(pwd.getpwuid, 1000)
+
+def rewind(stream: BinaryIO):
+    stream.seek(0)
+
+async def disk(path: str):
+    with open(path, 'rb') as source:
+        rewind(source)
+
+async def memory():
+    rewind(io.BytesIO())
+";
+    std::fs::write(dir.path().join("main.py"), source).unwrap();
+    let result = analyze_path_with_options(dir.path(), &AnalysisOptions::defaults()).unwrap();
+    let lines: Vec<_> = result
+        .report
+        .diagnostics
+        .iter()
+        .map(|hit| hit.terminal_location.line)
+        .collect();
+    assert_eq!(lines, [6, 7, 8, 10, 11, 12, 13, 14, 15, 27, 30]);
+}

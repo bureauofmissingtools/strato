@@ -13,5 +13,66 @@
     "module": "scrapy/spidermiddlewares/depth.py",
     "entry": "DepthMiddleware.process_spider_output_async",
     "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "build_queue",
+    "paths": [
+      [25, 484, "pathlib.Path.exists", [
+        "strato_caller._build_queue",
+        "scrapy.core.scheduler.Scheduler.__init__",
+        "scrapy.core.scheduler.Scheduler._dqdir"
+      ], "scrapy/core/scheduler.py", "STRATO004"],
+      [25, 485, "pathlib.Path.mkdir", [
+        "strato_caller._build_queue",
+        "scrapy.core.scheduler.Scheduler.__init__",
+        "scrapy.core.scheduler.Scheduler._dqdir"
+      ], "scrapy/core/scheduler.py", "STRATO004"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "build_queue_offloaded",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "resume_queue",
+    "paths": [
+      [35, 491, "pathlib.Path.exists", [
+        "scrapy.core.scheduler.Scheduler.open",
+        "scrapy.core.scheduler.Scheduler._dq",
+        "scrapy.core.scheduler.Scheduler._read_dqs_state"
+      ], "scrapy/core/scheduler.py"],
+      [35, 493, "pathlib.Path.open", [
+        "scrapy.core.scheduler.Scheduler.open",
+        "scrapy.core.scheduler.Scheduler._dq",
+        "scrapy.core.scheduler.Scheduler._read_dqs_state"
+      ], "scrapy/core/scheduler.py"],
+      [35, 494, "json.load", [
+        "scrapy.core.scheduler.Scheduler.open",
+        "scrapy.core.scheduler.Scheduler._dq",
+        "scrapy.core.scheduler.Scheduler._read_dqs_state"
+      ], "scrapy/core/scheduler.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "resume_queue_offloaded",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "open_feed",
+    "paths": [
+      [43, 196, "pathlib.Path.exists", ["scrapy.extensions.feedexport.FileFeedStorage.open"], "scrapy/extensions/feedexport.py"],
+      [43, 197, "pathlib.Path.mkdir", ["scrapy.extensions.feedexport.FileFeedStorage.open"], "scrapy/extensions/feedexport.py"],
+      [43, 198, "pathlib.Path.open", ["scrapy.extensions.feedexport.FileFeedStorage.open"], "scrapy/extensions/feedexport.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "open_feed_offloaded",
+    "paths": []
   }
 ]

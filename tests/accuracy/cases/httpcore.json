@@ -23,8 +23,12 @@
   {
     "module": "httpcore/_async/http_proxy.py",
     "entry": "AsyncTunnelHTTPConnection.handle_async_request",
-    "prefix": ["httpcore._ssl.default_ssl_context"],
     "paths": [
+      [142, 8, "ssl.SSLContext.load_verify_locations", [
+        "AsyncHTTPConnection.handle_async_request",
+        "AsyncHTTPConnection._connect",
+        "httpcore._ssl.default_ssl_context"
+      ], "httpcore/_ssl.py", "STRATO002", "httpcore/_async/connection.py"],
       [303, 8, "ssl.SSLContext.load_verify_locations", [
         "httpcore._ssl.default_ssl_context"
       ], "httpcore/_ssl.py"]
@@ -37,6 +41,25 @@
       [250, 8, "ssl.SSLContext.load_verify_locations", [
         "httpcore._ssl.default_ssl_context"
       ], "httpcore/_ssl.py"]
+    ]
+  },
+  {
+    "module": "httpcore/_async/connection_pool.py",
+    "entry": "AsyncConnectionPool.handle_async_request",
+    "paths": [
+      [142, 8, "ssl.SSLContext.load_verify_locations", [
+        "AsyncHTTPConnection.handle_async_request",
+        "AsyncHTTPConnection._connect",
+        "httpcore._ssl.default_ssl_context"
+      ], "httpcore/_ssl.py", "STRATO002", "httpcore/_async/connection.py"],
+      [250, 8, "ssl.SSLContext.load_verify_locations", [
+        "AsyncSocks5Connection.handle_async_request",
+        "httpcore._ssl.default_ssl_context"
+      ], "httpcore/_ssl.py", "STRATO002", "httpcore/_async/socks_proxy.py"],
+      [303, 8, "ssl.SSLContext.load_verify_locations", [
+        "AsyncTunnelHTTPConnection.handle_async_request",
+        "httpcore._ssl.default_ssl_context"
+      ], "httpcore/_ssl.py", "STRATO002", "httpcore/_async/http_proxy.py"]
     ]
   },
   {

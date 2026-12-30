@@ -45,5 +45,38 @@
     "module": "strato_caller.py",
     "entry": "receive_in_worker",
     "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "direct_connect",
+    "paths": [
+      [15, 324, "socket.create_connection", ["websockets.sync.client.connect"], "websockets/sync/client.py"],
+      [15, 385, "threading.Thread.join", ["websockets.sync.client.connect"], "websockets/sync/client.py"],
+      [15, 93, "threading.Event.wait", [
+        "websockets.sync.client.connect",
+        "websockets.sync.client.ClientConnection.handshake"
+      ], "websockets/sync/client.py"],
+      [15, 993, "threading.Thread.join", [
+        "websockets.sync.client.connect",
+        "websockets.sync.client.ClientConnection.handshake",
+        "websockets.sync.connection.Connection.send_context"
+      ], "websockets/sync/connection.py"],
+      [15, 1011, "threading.Thread.join", [
+        "websockets.sync.client.connect",
+        "websockets.sync.client.ClientConnection.handshake",
+        "websockets.sync.connection.Connection.send_context"
+      ], "websockets/sync/connection.py"],
+      [15, 1029, "socket.socket.sendall", [
+        "websockets.sync.client.connect",
+        "websockets.sync.client.ClientConnection.handshake",
+        "websockets.sync.connection.Connection.send_context",
+        "websockets.sync.connection.Connection.send_data"
+      ], "websockets/sync/connection.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "connect_on_worker",
+    "paths": []
   }
 ]

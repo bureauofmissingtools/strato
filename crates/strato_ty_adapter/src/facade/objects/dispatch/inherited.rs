@@ -17,6 +17,7 @@ pub(super) struct Hooks {
     required: BTreeSet<String>,
     empty: BTreeSet<String>,
     initialized: BTreeMap<String, String>,
+    constructed: BTreeMap<String, Vec<String>>,
 }
 
 fn field<'a>(expr: &'a Expr, owner: &str) -> Option<&'a str> {
@@ -88,6 +89,46 @@ impl SemanticCollector<'_, '_> {
             .then(|| format!("{}.{}", alias.name, attr.attr))
     }
 
+    // A later super().__init__ may replace the field. Require a complete
+    // chain of local bases with no other stores or dynamic dispatch.
+    fn base_preserves(&self, class: &ast::StmtClassDef, field: &str) -> Option<()> {
+        let db = self.model.db();
+        let module = self.facade.load_module(self.model.file());
+        let mut bases = class.bases();
+        for _ in 0..32 {
+            if bases.is_empty() {
+                return Some(());
+            }
+            let [base] = bases else { return None };
+            let def = super::classes::definition(self.model, base)?;
+            let DefinitionKind::Class(c) = def.kind(db) else {
+                return None;
+            };
+            if def.file(db) != self.model.file() {
+                return None;
+            }
+            let parent = c.node(&module);
+            if !parent.decorator_list.is_empty()
+                || !parent.keywords().is_empty()
+                || super::fallback::field_writes(parent)?.names.contains(field)
+                || parent
+                    .body
+                    .iter()
+                    .filter_map(Stmt::as_function_def_stmt)
+                    .any(|f| {
+                        matches!(
+                            f.name.as_str(),
+                            "__new__" | "__setattr__" | "__getattribute__"
+                        ) || f.name.as_str() == field
+                    })
+            {
+                return None;
+            }
+            bases = parent.bases();
+        }
+        None
+    }
+
     pub(super) fn inherited_hooks(&self, class: &ast::StmtClassDef, entry: &Class) -> Hooks {
         let mut hooks = Hooks::default();
         for f in class.body.iter().filter_map(Stmt::as_function_def_stmt) {
@@ -105,6 +146,21 @@ impl SemanticCollector<'_, '_> {
             };
             let receiver = &init.params[0];
             for stmt in &f.body {
+                // A subclass can extend a concrete hook using its own
+                // resource. Require a direct construction, not an annotation
+                // alone, and preserve the receiver only for this entry.
+                if entry.local_parent
+                    && class.decorator_list.is_empty()
+                    && class.keywords().is_empty()
+                    && !entry.members.contains_key("__new__")
+                    && let Stmt::AnnAssign(a) = stmt
+                    && let Some(name) = field(&a.target, receiver)
+                    && let Some(value) = a.value.as_deref()
+                    && let Some(types) = super::classes::constructor(self.model, value)
+                    && types[0].starts_with("class:")
+                {
+                    hooks.constructed.insert(name.into(), types);
+                }
                 let Stmt::Assign(a) = stmt else { continue };
                 let [target] = a.targets.as_slice() else {
                     continue;
@@ -147,18 +203,22 @@ impl SemanticCollector<'_, '_> {
                 }
             }
         }
-        if !hooks.empty.is_empty() || !hooks.initialized.is_empty() {
-            let repeated = super::fallback::repeated_fields(class);
+        if !hooks.empty.is_empty() || !hooks.initialized.is_empty() || !hooks.constructed.is_empty()
+        {
+            let repeated = super::fallback::field_writes(class);
             let stable = |name: &String| {
                 repeated
                     .as_ref()
-                    .is_some_and(|writes| !writes.contains(name))
+                    .is_some_and(|writes| !writes.repeated.contains(name))
                     && !entry.members.contains_key(name)
                     && !entry.members.contains_key("__setattr__")
                     && !entry.members.contains_key("__getattribute__")
             };
             hooks.empty.retain(stable);
             hooks.initialized.retain(|name, _| stable(name));
+            hooks
+                .constructed
+                .retain(|name, _| stable(name) && self.base_preserves(class, name).is_some());
         }
         hooks
     }
@@ -176,7 +236,9 @@ pub(super) fn resolve(
             continue;
         };
         let hooks = &parent.inherited;
-        if (hooks.required.is_empty() && child.inherited.initialized.is_empty())
+        if (hooks.required.is_empty()
+            && child.inherited.initialized.is_empty()
+            && child.inherited.constructed.is_empty())
             || !child.inherited.required.is_empty()
             || !hooks
                 .required
@@ -203,15 +265,45 @@ pub(super) fn resolve(
                     continue;
                 }
                 let original = &file.calls[site.index];
-                let mut call = if path == &entry.params[0] && hooks.required.contains(&site.member)
-                {
+                let mut call = if path == &entry.params[0] {
                     let Some(Some(m)) = child.members.get(&site.member) else {
                         continue;
                     };
                     if !site.executes(m) {
                         continue;
                     }
-                    site.specialize(original, m, None)
+                    let mut call = site.specialize(original, m, None);
+                    if !hooks.required.contains(&site.member) {
+                        let Some(Some(base)) = parent.members.get(&site.member) else {
+                            continue;
+                        };
+                        if original.target.definition() != Some(&base.key)
+                            || child.inherited.constructed.is_empty()
+                        {
+                            continue;
+                        }
+                        let Some(calls) = flow.uses.get(m.key.as_str()) else {
+                            continue;
+                        };
+                        let mut bound = false;
+                        for (field, types) in &child.inherited.constructed {
+                            let path = format!("{}.{field}", m.params[0]);
+                            if calls.sites.iter().any(|&(f, j)| {
+                                f == i
+                                    && matches!(
+                                        &file.dispatch.sites[j].receiver.source,
+                                        Source::Parameter(p) if *p == path
+                                    )
+                            }) {
+                                call.bindings.push(predicates::concrete(&path, types));
+                                bound = true;
+                            }
+                        }
+                        if !bound {
+                            continue;
+                        }
+                    }
+                    call
                 } else {
                     let Some((receiver, field)) = path.split_once('.') else {
                         continue;

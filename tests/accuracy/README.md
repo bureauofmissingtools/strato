@@ -8,7 +8,7 @@ python3 -m unittest discover -s tests/accuracy
 python3 tests/accuracy/check.py target/release/strato --fetch
 ```
 
-A successful run checks **52 projects**, prints one `OK` line for each of 71 scans and exits 0. Repeat `--project NAME` to select a subset. After the first download, omit `--fetch` to use only the local archive cache. The [Linux wheel job](../../.github/workflows/checks.yml) runs the same checks against the installed CLI.
+A successful run checks **52 projects**, prints one `OK` line for each of 75 scans and exits 0. Repeat `--project NAME` to select a subset. After the first download, omit `--fetch` to use only the local archive cache. The [Linux wheel job](../../.github/workflows/checks.yml) runs the same checks against the installed CLI.
 
 For an audit, add `--audit-dir /tmp/strato-before` and repeat with a second binary and a fresh directory. Each project and variant gets an isolated source tree, the full `report.json` and per-scope counts in `scores.json`. A mismatch still exits 1 after checking the remaining cases. Inspect both reports and source before classifying discrepancies. A changed chain can count as both missing and unexpected for a single operation.
 
@@ -47,11 +47,13 @@ performance comparisons.
 
 ## Application cases
 
-The 44 JSON case files check 282 expected paths and 109 entries expected to stay quiet. Some quiet entries exercise unknown dispatch. Silence there does not prove safety. The [original eight cases](#original-cases) have separate expectations.
+The 44 JSON case files check 375 expected paths and 122 entries expected to stay quiet. Some quiet entries exercise unknown dispatch. Silence there does not prove safety. The [original eight cases](#original-cases) have separate expectations.
 
-The 17 projects previously covered only by performance benchmarks added 76 path checks and 59 quiet entries to the JSON cases. Reviewers compared all 295 paths from the unmodified archives against source, grouping repeated call chains by operation. They also looked for missed operations, checked guards and worker boundaries, and reviewed the controlled variants. Selected checks cannot estimate precision or recall across the packages. For instance, the aiosqlite findings are in packaged tests, and unresolved calls can hide other work.
+The initial review of the 17 projects previously covered only by performance benchmarks added 76 path checks and 59 quiet entries to the JSON cases. Reviewers compared all 295 paths from the unmodified archives against source, grouping repeated call chains by operation. They also looked for missed operations, checked guards and worker boundaries, and reviewed the controlled variants. Selected checks cannot estimate precision or recall across the packages. For instance, the aiosqlite findings are in packaged tests, and unresolved calls can hide other work.
 
-Six extra scans stage a [caller](callers/) as `strato_caller.py` beside the original sources. They compare inline and worker calls for APScheduler, Click, Jinja2, Pydantic, SQLAlchemy and websockets. The first scan always uses the original archive. Click and Pydantic have only caller cases, so the original scan requires zero findings. The caller scan repeats any native checks.
+Ten extra scans stage a [caller](callers/) as `strato_caller.py` beside the original sources. APScheduler, Click, Jinja2, Pydantic, Scrapy, SQLAlchemy and websockets compare inline and worker calls. The aiobotocore, AsyncSSH and HTTPX callers distinguish real files from memory streams. The first scan always uses the original archive. Click and Pydantic have only caller cases, so the original scan requires zero findings. The caller scan repeats any native checks. The runner removes the caller before staging an inline control.
+
+The [follow-up audit](https://linear.app/missing-tools/issue/BUE-457) adds checks for TLS file loads, redirects, subprocesses, file metadata and streaming operations. It checks synchronous database execution with SQLAlchemy source present, default SSH key selection and a direct websocket connection with proxies disabled. The Scrapy caller selects concrete queue and feed classes. The original scan leaves runtime-selected implementations unresolved.
 
 Five more [inline controls](reviews.py) turn quiet entries into positive checks. In temporary copies, aiobotocore and ARQ use blocking sleeps, Scrapy replaces a deferred wait with a sleep, and Notebook checks the filesystem directly. FastAPI first dispatches a known file open to a worker and then calls it inline. Every project has at least one expected blocking path across its scans.
 

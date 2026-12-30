@@ -15,6 +15,8 @@ Strato reads installed distribution metadata in the environment its Python resol
 - Strato skips version-specific rules if it finds conflicting versions or inconsistent metadata. An absent package causes no warning.
 - [Project settings](./appendix-d-configuration-schema.md#blocking-rules) take precedence. Use the public name in `blocking.remove`. A local implementation with the same name still gets analyzed from source.
 
+When you scan SQLAlchemy itself, Strato also checks whether synchronous `Session.execute` delegates to `Connection.execute`. It requires both implementations in the selected source and a resolved call that passes the connection on to another synchronous operation. This lets Strato flag the session call even when the database driver is chosen at runtime.
+
 To supply metadata explicitly, pass `--site-packages DIR` to `check`. Point it at the directory containing the metadata directories, such as the output of a targeted wheel installation. Relative paths start at the working directory. Repeated options combine the supplied directories and replace automatic metadata discovery. They leave import paths unchanged. Use the environment matching the analyzed code.
 
 ## Respond to a warning

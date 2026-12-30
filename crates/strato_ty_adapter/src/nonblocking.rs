@@ -108,14 +108,15 @@ fn numeric_flag(model: &SemanticModel<'_>, flag: &Expr) -> Option<NumericFlag> {
     }
 }
 
-/// A numeric host flag disables DNS. A literal integer port or a numeric
-/// service flag also rules out a service-name lookup.
+/// A numeric host flag disables DNS. A missing service (None), integer port
+/// or numeric service flag also rules out a service-name lookup.
 pub(crate) fn numeric_address(model: &SemanticModel<'_>, call: &ExprCall) -> bool {
     let Some(flags) = call.arguments.find_argument_value("flags", 5) else {
         return false;
     };
-    if let Some(Expr::NumberLiteral(port)) = call.arguments.find_argument_value("port", 1)
-        && matches!(port.value, Number::Int(_))
+    if let Some(port) = call.arguments.find_argument_value("port", 1)
+        && (port.is_none_literal_expr()
+            || matches!(port, Expr::NumberLiteral(n) if matches!(n.value, Number::Int(_))))
         && matches!(numeric_flag(model, flags), Some(NumericFlag::Host))
     {
         return true;

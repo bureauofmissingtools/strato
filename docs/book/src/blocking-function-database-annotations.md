@@ -62,4 +62,4 @@ Run `strato check .`. Expect STRATO001 for `slow()`. A stub supplies metadata. S
 
 ## Override precedence
 
-For a resolved function, `@non_blocking` takes priority over `@blocking`, which takes priority over custom rules, followed by built-ins. Built-in rules target external symbols. You can explicitly name a first-party function in configuration. A rule cannot repair [a missing call edge](./supporting-systems.md#inspect-coverage).
+For a resolved function, `@non_blocking` takes priority over `@blocking`, which takes priority over custom rules, followed by built-ins. Built-in rules normally target external symbols. A [library override](./library-overrides.md#how-selection-works) can also recognize a synchronous API by checking how the selected source delegates work. You can explicitly name a first-party function in configuration. A rule cannot repair [a missing call edge](./supporting-systems.md#inspect-coverage).

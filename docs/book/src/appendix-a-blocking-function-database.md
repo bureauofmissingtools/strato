@@ -1,6 +1,6 @@
 # Blocking functions
 
-The 376 general entries come from [the standard library rules](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Run `strato check --explain-coverage` for reviewed versions. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
+The 384 general entries come from [the standard library rules](https://github.com/bureauofmissingtools/strato/blob/main/crates/strato_core/src/database.rs) and [the library catalog](./library-overrides.md). Run `strato check --explain-coverage` for reviewed versions. The short hints suggest a starting point. See [complete migrations](./problem-statement-motivation.md) for examples. Implementation aliases can resolve to the same rule. The [configuration](./appendix-d-configuration-schema.md#blocking-rules) can extend or remove entries. Calls to `load_verify_locations` with only in-memory CA data are exempt from the built-in file rule.
 
 For `zipfile.ZipFile`, Strato looks for a filesystem path. An in-memory archive or an unknown stream does not trigger the constructor rule. Extraction has a separate rule. For `ssl.create_default_context`, Strato needs a recognizable path passed as `cafile` or `capath`. A dynamically assembled trust configuration may escape detection.
 
@@ -16,7 +16,7 @@ The rules identify APIs that can block. Strato exempts recognized polling forms 
 
 An `smtplib` client can resolve the local hostname even when constructed without a remote host. An empty remote host and a supplied non-None `local_hostname` avoid both the connection and the lookup.
 
-Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and a literal integer port because it needs no DNS or service-name lookup.
+Strato also skips `socket.getaddrinfo` with `socket.AI_NUMERICHOST` and either a literal integer port or `None` because it needs no DNS or service-name lookup.
 
 Library rules match the receiver and operation together. For example, `boto3.client.get_object` represents a [client operation](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_object.html) such as `boto3.client("s3").get_object(...)`. Constructing the client alone does not trigger that rule. The Redis rules cover the synchronous [Redis client](https://redis.io/docs/latest/develop/clients/redis-py/) and exclude `redis.asyncio`.
 
@@ -169,6 +169,7 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `io.BufferedRandom.readinto` | Offload the file operation |
 | `io.BufferedRandom.readline` | Offload the file operation |
 | `io.BufferedRandom.readlines` | Offload the file operation |
+| `io.BufferedRandom.seek` | Offload the file operation |
 | `io.BufferedRandom.write` | Offload the file operation |
 | `io.BufferedRandom.writelines` | Offload the file operation |
 | `io.BufferedReader.close` | Offload the file operation |
@@ -177,7 +178,9 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `io.BufferedReader.readinto` | Offload the file operation |
 | `io.BufferedReader.readline` | Offload the file operation |
 | `io.BufferedReader.readlines` | Offload the file operation |
+| `io.BufferedReader.seek` | Offload the file operation |
 | `io.BufferedWriter.flush` | Offload the file operation |
+| `io.BufferedWriter.seek` | Offload the file operation |
 | `io.BufferedWriter.write` | Offload the file operation |
 | `io.BufferedWriter.writelines` | Offload the file operation |
 | `io.FileIO` | Offload the file operation |
@@ -186,18 +189,21 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `io.FileIO.readinto` | Offload the file operation |
 | `io.FileIO.readline` | Offload the file operation |
 | `io.FileIO.readlines` | Offload the file operation |
+| `io.FileIO.seek` | Offload the file operation |
 | `io.FileIO.write` | Offload the file operation |
 | `io.FileIO.writelines` | Offload the file operation |
 | `io.TextIOWrapper.flush` | Offload the file operation |
 | `io.TextIOWrapper.read` | Offload the file operation |
 | `io.TextIOWrapper.readline` | Offload the file operation |
 | `io.TextIOWrapper.readlines` | Offload the file operation |
+| `io.TextIOWrapper.seek` | Offload the file operation |
 | `io.TextIOWrapper.write` | Offload the file operation |
 | `io.TextIOWrapper.writelines` | Offload the file operation |
 | `io.open` | Use aiofiles.open() |
 | `json.dump` | Offload the file operation |
 | `json.load` | Offload the file operation |
 | `mailbox.Maildir.add` | Offload the mailbox write |
+| `os.DirEntry.stat` | Use run_in_executor |
 | `os.access` | Use run_in_executor |
 | `os.chdir` | Use run_in_executor |
 | `os.chmod` | Use run_in_executor |
@@ -409,9 +415,11 @@ Strato can resolve [SQLModel sessions](https://sqlmodel.tiangolo.com/tutorial/se
 | `concurrent.futures.Future.result` | Use await asyncio.wrap_future(future) |
 | `concurrent.futures.as_completed` | Await wrapped futures with asyncio.wait |
 | `concurrent.futures.wait` | Await wrapped futures with asyncio.wait |
+| `grp.getgrgid` | Offload the group lookup |
 | `grp.getgrnam` | Offload the group lookup |
 | `oscrypto.asymmetric.generate_pair` | Offload key generation |
 | `pwd.getpwnam` | Offload the user account lookup |
+| `pwd.getpwuid` | Offload the user account lookup |
 | `queue.LifoQueue.get` | Use asyncio.Queue for async coordination |
 | `queue.LifoQueue.join` | Use asyncio.Queue for async coordination |
 | `queue.LifoQueue.put` | Use asyncio.Queue for async coordination |

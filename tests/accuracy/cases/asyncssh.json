@@ -1,5 +1,24 @@
 [
   {
+    "module": "asyncssh/agent.py",
+    "entry": "SSHAgentClient.add_keys",
+    "paths": [
+      [364, 279, "builtins.open", [
+        "asyncssh.public_key.load_keypairs",
+        "asyncssh.public_key.read_private_key",
+        "asyncssh.misc.read_file",
+        "asyncssh.misc.open_file"
+      ], "asyncssh/misc.py"],
+      [367, 279, "builtins.open", [
+        "asyncssh.public_key.load_default_keypairs",
+        "asyncssh.public_key.load_keypairs",
+        "asyncssh.public_key.read_private_key_list",
+        "asyncssh.misc.read_file",
+        "asyncssh.misc.open_file"
+      ], "asyncssh/misc.py"]
+    ]
+  },
+  {
     "module": "asyncssh/channel.py",
     "entry": "SSHServerChannel._finish_agent_req_request",
     "paths": [
@@ -72,6 +91,117 @@
   {
     "module": "asyncssh/x11.py",
     "entry": "_lookup_host",
+    "paths": []
+  },
+  {
+    "module": "asyncssh/sftp.py",
+    "entry": "SFTPServerHandler._process_read",
+    "paths": [
+      [6007, 7218, "io.FileIO.seek", ["asyncssh.sftp.SFTPServer.read"]],
+      [6007, 7219, "io.FileIO.read", ["asyncssh.sftp.SFTPServer.read"]],
+      [6016, 7282, "os.fstat", ["asyncssh.sftp.SFTPServer.fstat"]],
+      [6845, 476, "pwd.getpwuid", ["SFTPServer.convert_attrs", "asyncssh.sftp.SFTPAttrs.from_local", "asyncssh.sftp._lookup_user"]],
+      [6845, 492, "grp.getgrgid", ["SFTPServer.convert_attrs", "asyncssh.sftp.SFTPAttrs.from_local", "asyncssh.sftp._lookup_group"]]
+    ]
+  },
+  {
+    "module": "asyncssh/sftp.py",
+    "entry": "SFTPServerHandler._process_write",
+    "paths": [
+      [6045, 7242, "io.FileIO.seek", ["asyncssh.sftp.SFTPServer.write"]],
+      [6045, 7243, "io.FileIO.write", ["asyncssh.sftp.SFTPServer.write"]]
+    ]
+  },
+  {
+    "module": "asyncssh/sftp.py",
+    "entry": "SFTPServerHandler._process_copy_data",
+    "paths": [
+      [6598, 7218, "io.FileIO.seek", ["asyncssh.sftp.SFTPServer.read"]],
+      [6598, 7219, "io.FileIO.read", ["asyncssh.sftp.SFTPServer.read"]],
+      [6603, 7242, "io.FileIO.seek", ["asyncssh.sftp.SFTPServer.write"]],
+      [6603, 7243, "io.FileIO.write", ["asyncssh.sftp.SFTPServer.write"]]
+    ]
+  },
+  {
+    "module": "asyncssh/sftp.py",
+    "entry": "LocalFS.scandir",
+    "paths": [
+      [7792, 7792, "os.scandir"],
+      [7799, 7799, "os.DirEntry.stat"],
+      [7799, 476, "pwd.getpwuid", ["asyncssh.sftp.SFTPAttrs.from_local", "asyncssh.sftp._lookup_user"]],
+      [7799, 492, "grp.getgrgid", ["asyncssh.sftp.SFTPAttrs.from_local", "asyncssh.sftp._lookup_group"]]
+    ]
+  },
+  {
+    "module": "asyncssh/connection.py",
+    "entry": "SSHServerConnection.validate_host_based_auth",
+    "prefix": ["asyncssh.connection.SSHConnection._match_known_hosts"],
+    "paths": [
+      [5999, 279, "builtins.open", [
+        "asyncssh.connection.SSHConnection._match_known_hosts",
+        "asyncssh.known_hosts.match_known_hosts",
+        "asyncssh.known_hosts.read_known_hosts",
+        "asyncssh.misc.read_file",
+        "asyncssh.misc.open_file"
+      ], "asyncssh/misc.py"]
+    ]
+  },
+  {
+    "module": "asyncssh/connection.py",
+    "entry": "SSHClientConnection.create_process",
+    "prefix": ["SSHClientProcess.redirect"],
+    "paths": [
+      [920, 279, "builtins.open", ["SSHClientProcess.redirect", "SSHProcess._create_reader", "asyncssh.misc.open_file"], "asyncssh/misc.py", "STRATO002", "asyncssh/process.py"],
+      [922, 279, "builtins.open", ["SSHClientProcess.redirect", "SSHProcess._create_reader", "asyncssh.misc.open_file"], "asyncssh/misc.py", "STRATO002", "asyncssh/process.py"],
+      [924, 924, "os.fdopen", ["SSHClientProcess.redirect", "SSHProcess._create_reader"], "asyncssh/process.py", "STRATO001", "asyncssh/process.py"],
+      [926, 926, "os.fdopen", ["SSHClientProcess.redirect", "SSHProcess._create_reader"], "asyncssh/process.py", "STRATO001", "asyncssh/process.py"],
+      [936, 120, "os.fstat", ["SSHClientProcess.redirect", "SSHProcess._create_reader", "asyncssh.process._is_regular_file"], "asyncssh/process.py", "STRATO002", "asyncssh/process.py"],
+      [986, 279, "builtins.open", ["SSHClientProcess.redirect", "SSHProcess._create_writer", "asyncssh.misc.open_file"], "asyncssh/misc.py", "STRATO002", "asyncssh/process.py"],
+      [988, 279, "builtins.open", ["SSHClientProcess.redirect", "SSHProcess._create_writer", "asyncssh.misc.open_file"], "asyncssh/misc.py", "STRATO002", "asyncssh/process.py"],
+      [990, 990, "os.fdopen", ["SSHClientProcess.redirect", "SSHProcess._create_writer"], "asyncssh/process.py", "STRATO001", "asyncssh/process.py"],
+      [994, 994, "os.fdopen", ["SSHClientProcess.redirect", "SSHProcess._create_writer"], "asyncssh/process.py", "STRATO001", "asyncssh/process.py"],
+      [1005, 120, "os.fstat", ["SSHClientProcess.redirect", "SSHProcess._create_writer", "asyncssh.process._is_regular_file"], "asyncssh/process.py", "STRATO002", "asyncssh/process.py"],
+      [1015, 1015, "os.fdopen", ["SSHClientProcess.redirect", "SSHProcess._create_writer"], "asyncssh/process.py", "STRATO001", "asyncssh/process.py"]
+    ]
+  },
+  {
+    "module": "asyncssh/connection.py",
+    "entry": "SSHClientConnection.create_subprocess",
+    "prefix": ["SSHClientProcess.redirect"],
+    "paths": [
+      [920, 279, "builtins.open", ["SSHClientProcess.redirect", "SSHProcess._create_reader", "asyncssh.misc.open_file"], "asyncssh/misc.py", "STRATO002", "asyncssh/process.py"],
+      [922, 279, "builtins.open", ["SSHClientProcess.redirect", "SSHProcess._create_reader", "asyncssh.misc.open_file"], "asyncssh/misc.py", "STRATO002", "asyncssh/process.py"],
+      [924, 924, "os.fdopen", ["SSHClientProcess.redirect", "SSHProcess._create_reader"], "asyncssh/process.py", "STRATO001", "asyncssh/process.py"],
+      [926, 926, "os.fdopen", ["SSHClientProcess.redirect", "SSHProcess._create_reader"], "asyncssh/process.py", "STRATO001", "asyncssh/process.py"],
+      [936, 120, "os.fstat", ["SSHClientProcess.redirect", "SSHProcess._create_reader", "asyncssh.process._is_regular_file"], "asyncssh/process.py", "STRATO002", "asyncssh/process.py"],
+      [986, 279, "builtins.open", ["SSHClientProcess.redirect", "SSHProcess._create_writer", "asyncssh.misc.open_file"], "asyncssh/misc.py", "STRATO002", "asyncssh/process.py"],
+      [988, 279, "builtins.open", ["SSHClientProcess.redirect", "SSHProcess._create_writer", "asyncssh.misc.open_file"], "asyncssh/misc.py", "STRATO002", "asyncssh/process.py"],
+      [990, 990, "os.fdopen", ["SSHClientProcess.redirect", "SSHProcess._create_writer"], "asyncssh/process.py", "STRATO001", "asyncssh/process.py"],
+      [994, 994, "os.fdopen", ["SSHClientProcess.redirect", "SSHProcess._create_writer"], "asyncssh/process.py", "STRATO001", "asyncssh/process.py"],
+      [1005, 120, "os.fstat", ["SSHClientProcess.redirect", "SSHProcess._create_writer", "asyncssh.process._is_regular_file"], "asyncssh/process.py", "STRATO002", "asyncssh/process.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "read_local",
+    "paths": [
+      [7, 7, "builtins.open"],
+      [7717, 7717, "io.BufferedReader.seek", ["LocalFile.read"], "asyncssh/sftp.py", "STRATO001", "asyncssh/sftp.py"],
+      [7718, 7718, "io.BufferedReader.read", ["LocalFile.read"], "asyncssh/sftp.py", "STRATO001", "asyncssh/sftp.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "write_local",
+    "paths": [
+      [12, 12, "builtins.open"],
+      [7723, 7723, "io.FileIO.seek", ["LocalFile.write"], "asyncssh/sftp.py", "STRATO001", "asyncssh/sftp.py"],
+      [7724, 7724, "io.FileIO.write", ["LocalFile.write"], "asyncssh/sftp.py", "STRATO001", "asyncssh/sftp.py"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "memory_only",
     "paths": []
   }
 ]

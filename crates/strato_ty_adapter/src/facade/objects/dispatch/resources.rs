@@ -29,17 +29,17 @@ struct Helper {
     method: String,
 }
 
-fn field<'a>(expr: &'a Expr, receiver: &str) -> Option<&'a str> {
+pub(super) fn field<'a>(expr: &'a Expr, receiver: &str) -> Option<&'a str> {
     let attr = expr.as_attribute_expr()?;
     (attr.value.as_name_expr()?.id.as_str() == receiver).then(|| attr.attr.as_str())
 }
 
 #[derive(Default)]
-struct Body<'a> {
-    returns: Vec<&'a Expr>,
+pub(super) struct Body<'a> {
+    pub(super) returns: Vec<&'a Expr>,
     writes: Vec<(&'a Expr, &'a Expr)>,
-    calls: Vec<&'a ast::ExprCall>,
-    stores: Vec<&'a Expr>,
+    pub(super) calls: Vec<&'a ast::ExprCall>,
+    pub(super) stores: Vec<&'a Expr>,
 }
 
 impl<'a> SourceOrderVisitor<'a> for Body<'a> {

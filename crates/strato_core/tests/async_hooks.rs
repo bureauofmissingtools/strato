@@ -156,3 +156,32 @@ async def caller():
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].chain[0].function, "AbstractManager.__aenter__");
 }
+
+#[test]
+fn concrete_contextlib_manager_enters_the_awaited_hooks() {
+    let hits = analyze(
+        r"
+import time
+from contextlib import AbstractAsyncContextManager as Manager
+from abc import abstractmethod as required
+class Ready(Manager):
+    async def __aenter__(self):
+        time.sleep(1)
+        return self
+    async def __aexit__(self, *args): pass
+class Abstract(Ready):
+    @required
+    def pending(self): ...
+async def start():
+    async with Ready(): pass
+async def unknown(obj: Ready):
+    async with obj: pass
+async def invalid():
+    async with Abstract(): pass
+",
+        true,
+    );
+    let mut entries: Vec<_> = hits.iter().map(|d| d.chain[0].function.as_str()).collect();
+    entries.sort_unstable();
+    assert_eq!(entries, ["Ready.__aenter__", "start"], "{hits:?}");
+}

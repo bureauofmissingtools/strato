@@ -550,3 +550,83 @@ async def request():
     assert_eq!(hit.chain[0].function, "request");
     assert_eq!(hit.terminal_location.line, 4);
 }
+
+#[test]
+fn source_delegation_requires_a_live_synchronous_route_and_both_catalog_rules() {
+    let dir = project(
+        r"from sqlalchemy.orm import Session
+import asyncio
+async def query(db: Session):
+    return db.execute('SELECT 1')
+async def offloaded(db: Session):
+    return await asyncio.to_thread(db.execute, 'SELECT 1')
+",
+    );
+    let root = dir.path();
+    for (package, init) in [
+        ("orm", "from .session import Session as Session"),
+        ("engine", "from .base import Connection as Connection"),
+    ] {
+        let path = root.join("sqlalchemy").join(package);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("__init__.py"), init).unwrap();
+    }
+    fs::write(root.join("sqlalchemy/__init__.py"), "").unwrap();
+    let connection = root.join("sqlalchemy/engine/base.py");
+    let session = root.join("sqlalchemy/orm/session.py");
+    let config = root.join("pyproject.toml");
+    let run = || {
+        analyze_path_with_options(root, &AnalysisOptions::defaults())
+            .unwrap()
+            .report
+            .diagnostics
+    };
+    let delegate = r"from ..engine import Connection
+class Session:
+    conn: Connection
+    def execute(self, stmt):
+        return self.forward(stmt, True)
+    def forward(self, stmt, enabled):
+        if enabled:
+            return self.conn.execute(stmt)
+";
+    fs::write(&session, delegate).unwrap();
+    fs::write(
+        &connection,
+        "class Connection:\n    def execute(self, stmt): pass",
+    )
+    .unwrap();
+    assert_eq!(run(), []);
+    fs::write(
+        &connection,
+        "from driver import cursor
+def dispatch(connection, stmt):
+    return cursor(connection).execute(stmt)
+class Connection:
+    def execute(self, stmt):
+        return dispatch(self, stmt)
+",
+    )
+    .unwrap();
+    fs::write(&session, delegate.replace("True", "False")).unwrap();
+    assert_eq!(run(), []);
+    fs::write(&session, delegate).unwrap();
+    let hits = run();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].chain[0].function, "query");
+    assert_eq!(
+        hits[0].category,
+        strato_core::types::BlockingCategory::DatabaseIo
+    );
+    for name in [
+        "sqlalchemy.orm.Session.execute",
+        "sqlalchemy.engine.Connection.execute",
+    ] {
+        fs::write(
+            &config,
+            format!("[tool.strato.blocking]\nremove=['{name}']\n"),
+        )
+        .unwrap();
+        assert_eq!(run(), []);
+    }
+}

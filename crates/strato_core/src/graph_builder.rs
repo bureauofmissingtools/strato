@@ -37,6 +37,12 @@ pub fn build_call_graph(
         builder.add_file_edges(path, calls);
     }
     builder.graph.finish_edges();
+    crate::overrides::source::apply(
+        &mut builder.graph,
+        syntax_by_path,
+        semantic_facts,
+        blocking_database,
+    );
     crate::context::index_loop_entries(&mut builder.graph, syntax_by_path, semantic_facts);
     builder.graph.index_caches(semantic_facts);
     builder.graph.index_imports(semantic_facts);

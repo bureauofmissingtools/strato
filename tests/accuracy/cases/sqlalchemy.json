@@ -18,14 +18,14 @@
     "module": "strato_caller.py",
     "entry": "wait_for_item",
     "paths": [
-      [7, 192, "threading.Condition.wait", ["sqlalchemy.util.queue.Queue.get"], "sqlalchemy/util/queue.py"]
+      [10, 192, "threading.Condition.wait", ["sqlalchemy.util.queue.Queue.get"], "sqlalchemy/util/queue.py"]
     ]
   },
   {
     "module": "strato_caller.py",
     "entry": "wait_with_timeout",
     "paths": [
-      [11, 201, "threading.Condition.wait", ["sqlalchemy.util.queue.Queue.get"], "sqlalchemy/util/queue.py"]
+      [14, 201, "threading.Condition.wait", ["sqlalchemy.util.queue.Queue.get"], "sqlalchemy/util/queue.py"]
     ]
   },
   {
@@ -36,6 +36,18 @@
   {
     "module": "strato_caller.py",
     "entry": "wait_on_worker",
+    "paths": []
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "sync_query",
+    "paths": [
+      [26, 26, "sqlalchemy.orm.session.Session.execute"]
+    ]
+  },
+  {
+    "module": "strato_caller.py",
+    "entry": "async_query",
     "paths": []
   }
 ]

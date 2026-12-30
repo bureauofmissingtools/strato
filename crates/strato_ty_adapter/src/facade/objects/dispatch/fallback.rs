@@ -8,9 +8,9 @@ use ruff_python_ast::{
 use std::collections::BTreeSet;
 
 #[derive(Default)]
-struct Writes {
-    names: BTreeSet<String>,
-    repeated: BTreeSet<String>,
+pub(super) struct Writes {
+    pub(super) names: BTreeSet<String>,
+    pub(super) repeated: BTreeSet<String>,
     dynamic: bool,
 }
 
@@ -32,10 +32,10 @@ impl<'a> SourceOrderVisitor<'a> for Writes {
     }
 }
 
-pub(super) fn repeated_fields(class: &ast::StmtClassDef) -> Option<BTreeSet<String>> {
+pub(super) fn field_writes(class: &ast::StmtClassDef) -> Option<Writes> {
     let mut writes = Writes::default();
     writes.visit_body(&class.body);
-    (!writes.dynamic).then_some(writes.repeated)
+    (!writes.dynamic).then_some(writes)
 }
 
 impl Class {
