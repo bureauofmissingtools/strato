@@ -73,7 +73,7 @@ jobs:
 
   notify:
     needs: publish
-    if: github.repository == 'bureauofmissingtools/strato' && github.ref == 'refs/heads/main'
+    if: github.repository_owner == 'bureauofmissingtools' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
