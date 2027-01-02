@@ -1,6 +1,7 @@
 # Strato performance benchmarks
 
-See the [large-project results](performance-2027-01-02.md),
+See the [PostHog cold scan and peak memory results](cold-2027-01-02.md),
+[large-project results](performance-2027-01-02.md),
 [ty inference results](inference-2026-12-26.md),
 [earlier peak memory comparison](memory-2026-12-26.md),
 [installed-package benchmarks](performance-2026-12-26-fresh.md) and
