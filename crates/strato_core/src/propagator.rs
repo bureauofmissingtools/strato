@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet},
 };
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -125,6 +125,10 @@ pub fn propagate_blocking(graph: &mut CallGraph) -> PropagationResult {
     result
 }
 
+// Source offsets of all callable definitions on potentially reportable
+// routes. Stub-only paths are retained with an empty set.
+pub(crate) type ReportFiles<'a> = hashbrown::HashMap<&'a Utf8Path, BTreeSet<u32>>;
+
 impl PropagationResult {
     pub(crate) fn has_entries(&self) -> bool {
         !self.blocking_reasons.is_empty() || !self.entries.is_empty()
@@ -134,17 +138,20 @@ impl PropagationResult {
     // Follow all blocking alternatives before applying guards or selection.
     // A synthetic edge also attributes its invocation to the forwarder's file,
     // even if the forwarder itself has no outgoing blocking edge.
-    pub(crate) fn report_files<'g>(&self, graph: &'g CallGraph) -> Option<HashSet<&'g Utf8Path>> {
+    pub(crate) fn report_files<'g>(&self, graph: &'g CallGraph) -> Option<ReportFiles<'g>> {
         // Public callers can supply their own materialized reasons.
         if !self.blocking_reasons.is_empty() {
             return None;
         }
-        let mut files = HashSet::new();
+        let mut files = ReportFiles::new();
         let mut include = |id: NodeId| {
             let node = &graph.nodes()[id.0];
-            if node.location.is_some() {
+            if let Some(location) = node.location {
                 let (path, _) = node.identity.rsplit_once(':')?;
-                files.insert(Utf8Path::new(path));
+                files
+                    .entry(Utf8Path::new(path))
+                    .or_default()
+                    .insert(location.start);
             }
             Some(())
         };
@@ -172,7 +179,9 @@ impl PropagationResult {
                 }
             }
         }
-        files.extend(graph.stub_origins().map(|(_, path, _)| path));
+        for (_, path, _) in graph.stub_origins() {
+            files.entry(path).or_default();
+        }
         Some(files)
     }
 
@@ -196,20 +205,74 @@ impl PropagationResult {
     }
 }
 
-fn transmitting_edges(graph: &CallGraph) -> (Vec<Vec<&CallEdge>>, bool) {
-    let mut filtered = false;
-    let mut outgoing = vec![Vec::new(); graph.nodes().len()];
-    for edge in graph.edges() {
-        if !edge_is_protected(edge)
-            && graph.nodes()[edge.from.0].blocking_status != BlockingStatus::KnownNonBlocking
-            && graph.nodes()[edge.to.0].blocking_status != BlockingStatus::KnownNonBlocking
-        {
-            outgoing[edge.from.0].push(edge);
-        } else {
-            filtered = true;
+// The graph is already in caller order. Store references together and one
+// start offset per node, rather than allocating a vector for each caller.
+struct Outgoing<'g> {
+    edges: Vec<&'g CallEdge>,
+    offsets: Vec<usize>,
+}
+
+impl<'g> Outgoing<'g> {
+    fn new(graph: &'g CallGraph, include: impl Fn(&CallEdge) -> bool) -> Self {
+        let mut edges = Vec::with_capacity(graph.edges().len());
+        let mut sorted = true;
+        let mut last = NodeId(0);
+        for edge in graph.edges() {
+            if include(edge) {
+                sorted &= last <= edge.from;
+                last = edge.from;
+                edges.push(edge);
+            }
+        }
+        if !sorted {
+            // A graph assembled directly need not have called finish_edges.
+            // Preserve traversal order within each caller in that case too.
+            edges.sort_by_key(|e| e.from);
+        }
+        let mut outgoing = Self {
+            edges,
+            offsets: Vec::with_capacity(graph.nodes().len() + 1),
+        };
+        outgoing.index(graph.nodes().len());
+        outgoing
+    }
+
+    fn index(&mut self, nodes: usize) {
+        self.offsets.clear();
+        for (i, edge) in self.edges.iter().enumerate() {
+            if self.offsets.len() <= edge.from.0 {
+                self.offsets.resize(edge.from.0 + 1, i);
+            }
+        }
+        self.offsets.resize(nodes + 1, self.edges.len());
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(&CallEdge) -> bool) {
+        let before = self.edges.len();
+        self.edges.retain(|edge| keep(edge));
+        if self.edges.len() != before {
+            self.index(self.offsets.len() - 1);
         }
     }
-    (outgoing, filtered)
+
+    fn get(&self, id: usize) -> &[&'g CallEdge] {
+        &self.edges[self.offsets[id]..self.offsets[id + 1]]
+    }
+}
+
+fn transmits(graph: &CallGraph, edge: &CallEdge) -> bool {
+    !edge_is_protected(edge)
+        && graph.nodes()[edge.from.0].blocking_status != BlockingStatus::KnownNonBlocking
+        && graph.nodes()[edge.to.0].blocking_status != BlockingStatus::KnownNonBlocking
+}
+
+// After propagation, routes can discard unresolved destinations once when
+// building the index, instead of checking them on every visit to the caller.
+fn route_edges(graph: &CallGraph) -> Outgoing<'_> {
+    Outgoing::new(graph, |edge| {
+        graph.nodes()[edge.to.0].blocking_status != BlockingStatus::Unknown
+            && transmits(graph, edge)
+    })
 }
 
 #[derive(Clone, Copy, Default)]
@@ -280,62 +343,66 @@ fn propagate_with_entries(
     include_structure: bool,
     independent: impl Fn(&CallEdge) -> bool,
 ) -> PropagationResult {
-    let (mut outgoing, filtered) = transmitting_edges(graph);
-    // Tarjan emits sinks first. Only edges that transmit the effect participate
-    // in cycles, so each component can be classified once in this order.
-    let mut sccs = components(&outgoing);
-    let mut blocking = vec![false; graph.nodes().len()];
-    for component in &sccs {
-        if component.iter().any(|id| {
+    let mut outgoing = Outgoing::new(graph, |edge| transmits(graph, edge));
+    let filtered = outgoing.edges.len() != graph.edges().len();
+    let nodes = graph.nodes().len();
+    let mut blocking = vec![false; nodes];
+    let mut component_of = vec![0; nodes];
+    let mut sccs = Vec::new();
+    // Tarjan emits sinks first. Classify each component as soon as it
+    // leaves the stack. A project's private report needs only the minimum
+    // member as an ordering key, even for a cycle containing sync helpers.
+    visit_components(&outgoing, |component| {
+        let key = component.iter().min().expect("nonempty component").0;
+        let blocked = component.iter().any(|id| {
             graph.nodes()[id.0].blocking_status == BlockingStatus::KnownBlocking
-                || outgoing[id.0].iter().any(|edge| blocking[edge.to.0])
-        }) {
-            for id in component {
-                blocking[id.0] = true;
-            }
+                || outgoing.get(id.0).iter().any(|edge| blocking[edge.to.0])
+        });
+        for id in component {
+            blocking[id.0] = blocked;
+            component_of[id.0] = key;
         }
-    }
-    sccs.sort_unstable_by_key(|component| component[0]);
-    let mut component_of = vec![0; graph.nodes().len()];
-    index_components(&mut component_of, &sccs);
+        if include_structure && !filtered {
+            sccs.push(sorted_members(component));
+        }
+    });
+
     // An independent entry still transmits blocking to its callers. Ignore
-    // incoming async calls only for root selection, after propagation. If a
-    // removed edge was recursive, decompose the entry graph again so that one
-    // origin's shorter path cannot hide another's in the same component.
+    // incoming async calls only for root selection, after propagation.
     let mut split = false;
-    for edges in &mut outgoing {
-        edges.retain(|edge| {
-            if edge.from != edge.to && graph.nodes()[edge.from.0].is_async && independent(edge) {
-                split |= component_of[edge.from.0] == component_of[edge.to.0];
-                return false;
+    outgoing.retain(|edge| {
+        if edge.from != edge.to && graph.nodes()[edge.from.0].is_async && independent(edge) {
+            split |= component_of[edge.from.0] == component_of[edge.to.0];
+            return false;
+        }
+        true
+    });
+    if split {
+        // A recursive edge was removed. Recompute membership in Tarjan
+        // emission order, preserving ties between independent origins.
+        let mut index = 0;
+        visit_components(&outgoing, |component| {
+            for id in component {
+                component_of[id.0] = index;
             }
-            true
+            index += 1;
         });
     }
-    let entry_sccs = split.then(|| components(&outgoing));
-    if let Some(groups) = &entry_sccs {
-        index_components(&mut component_of, groups);
-    }
-    let entries = entry_groups(
-        graph,
-        &outgoing,
-        entry_sccs.as_deref().unwrap_or(&sccs),
-        &component_of,
-        &blocking,
-    );
-    // Private project checks only consume the entry groups and blocking flags.
+    let entries = entry_groups(graph, &outgoing.edges, &component_of, &blocking);
+    drop(outgoing);
+
     // Only the public graph API needs a second Tarjan pass for structural
     // cycles closed by protected edges, or the sorted condensation metadata.
-    let (sccs, condensation_edges) = if include_structure {
+    let condensation_edges = if include_structure {
         if filtered {
             sccs = tarjan_scc(graph);
+        } else {
+            sccs.sort_unstable_by_key(|component| component[0]);
         }
-        if filtered || split {
-            index_components(&mut component_of, &sccs);
-        }
-        (sccs, condensed_edges(graph, &component_of))
+        index_components(&mut component_of, &sccs);
+        condensed_edges(graph, &component_of)
     } else {
-        (Vec::new(), Vec::new())
+        Vec::new()
     };
     for (index, blocked) in blocking.into_iter().enumerate() {
         if blocked && graph.nodes()[index].blocking_status == BlockingStatus::Unknown {
@@ -380,8 +447,7 @@ fn condensed_edges(graph: &CallGraph, component_of: &[usize]) -> Vec<CondensedEd
 
 fn entry_groups(
     graph: &CallGraph,
-    outgoing: &[Vec<&CallEdge>],
-    components: &[Vec<NodeId>],
+    edges: &[&CallEdge],
     component_of: &[usize],
     blocking: &[bool],
 ) -> Vec<Vec<NodeId>> {
@@ -389,8 +455,8 @@ fn entry_groups(
         let node = &graph.nodes()[id.0];
         node.is_async && node.location.is_some() && !graph.dependencies.contains(&id)
     };
-    let mut nested = vec![false; components.len()];
-    for edge in outgoing.iter().flatten() {
+    let mut nested = vec![false; graph.nodes().len()];
+    for edge in edges {
         if is_async(edge.from)
             && is_async(edge.to)
             && component_of[edge.from.0] != component_of[edge.to.0]
@@ -398,19 +464,17 @@ fn entry_groups(
             nested[component_of[edge.to.0]] = true;
         }
     }
-
-    components
+    // Order just the surviving async entries, not every declaration.
+    let mut entries: Vec<_> = graph
+        .nodes()
         .iter()
-        .enumerate()
-        .filter(|(index, component)| !nested[*index] && blocking[component[0].0])
-        .map(|(_, component)| {
-            component
-                .iter()
-                .copied()
-                .filter(|id| is_async(*id))
-                .collect::<Vec<_>>()
-        })
-        .filter(|group| !group.is_empty())
+        .map(|node| node.id)
+        .filter(|id| blocking[id.0] && !nested[component_of[id.0]] && is_async(*id))
+        .collect();
+    entries.sort_unstable_by_key(|id| (component_of[id.0], *id));
+    entries
+        .chunk_by(|a, b| component_of[a.0] == component_of[b.0])
+        .map(<[NodeId]>::to_vec)
         .collect()
 }
 
@@ -483,6 +547,9 @@ struct Trace<'g> {
     // longer path through a selected file that reaches the same target.
     in_selection: bool,
     parent: Option<(usize, &'g CallEdge)>,
+    // Previous visit to this node in the same intervention. Queue entries
+    // own the argument facts, so the visited index need not clone them.
+    previous: Option<std::num::NonZeroUsize>,
 }
 
 impl Trace<'_> {
@@ -516,6 +583,7 @@ impl Trace<'_> {
             warm: graph.caches.entry(node),
             in_selection,
             parent: None,
+            previous: None,
         }
     }
 }
@@ -527,7 +595,7 @@ impl Trace<'_> {
 /// original shortest explanation.
 pub(crate) struct RouteIndex<'g> {
     graph: &'g CallGraph,
-    outgoing: Vec<Vec<&'g CallEdge>>,
+    outgoing: Outgoing<'g>,
     groups: &'g [Vec<NodeId>],
     group_of: BTreeMap<NodeId, usize>,
 }
@@ -542,7 +610,7 @@ impl<'g> RouteIndex<'g> {
             .collect();
         Self {
             graph,
-            outgoing: transmitting_edges(graph).0,
+            outgoing: route_edges(graph),
             groups,
             group_of,
         }
@@ -585,7 +653,7 @@ fn explanations(
     selected: Option<&[bool]>,
     visit: impl FnMut(NodeId, BlockingReason),
 ) {
-    let (outgoing, _) = transmitting_edges(graph);
+    let outgoing = route_edges(graph);
     trace_routes(graph, &outgoing, entries, &BTreeSet::new(), selected, visit);
 }
 
@@ -639,9 +707,45 @@ fn prefer_proven_sibling(
     next[index..].rotate_right(1);
 }
 
+// Only membership is relevant here. The pending queue decides visit order.
+// A node normally has one context. Index additional contexts in the existing
+// queue, whose entries remain live until this intervention finishes.
+#[derive(Default)]
+struct Visits {
+    count: usize,
+    last: Option<std::num::NonZeroUsize>,
+}
+
+impl Visits {
+    fn admit(&mut self, trace: &mut Trace<'_>, queue: &[Trace<'_>]) -> bool {
+        // Widen to an unknown input, never to a guessed dispatch target.
+        if self.count >= 128 {
+            trace.facts = Facts::default();
+            trace.warm = 0;
+            trace.widened = true;
+        }
+        let mut cursor = self.last;
+        while let Some(index) = cursor {
+            let other = &queue[index.get() - 1];
+            if trace.in_selection == other.in_selection
+                && trace.context == other.context
+                && trace.warm == other.warm
+                && trace.facts == other.facts
+            {
+                return false;
+            }
+            cursor = other.previous;
+        }
+        trace.previous = self.last;
+        self.last = std::num::NonZeroUsize::new(queue.len() + 1);
+        self.count += 1;
+        true
+    }
+}
+
 fn trace_routes<'a>(
     graph: &CallGraph,
-    outgoing: &[Vec<&CallEdge>],
+    outgoing: &Outgoing<'_>,
     entries: impl IntoIterator<Item = &'a Vec<NodeId>>,
     excluded: &BTreeSet<NodeId>,
     selected: Option<&[bool]>,
@@ -651,8 +755,7 @@ fn trace_routes<'a>(
     for group in entries {
         let initialized = graph.initialized_before(group);
         let mut queue = Vec::new();
-        let mut visited = BTreeSet::new();
-        let mut contexts = BTreeMap::<NodeId, usize>::new();
+        let mut visits = BTreeMap::<NodeId, Visits>::new();
         let mut reported = BTreeSet::new();
         let mut pending: BTreeMap<(Option<Site>, usize), Vec<Trace<'_>>> = BTreeMap::new();
         for &node in group {
@@ -673,39 +776,22 @@ fn trace_routes<'a>(
         while let Some(((boundary, depth), batch)) = pending.pop_first() {
             if active != boundary {
                 queue.truncate(prefix_len);
-                visited.clear();
-                contexts.clear();
+                visits.clear();
                 reported.clear();
                 active = boundary;
             }
             for mut trace in batch {
                 let node = trace.node;
-                // Limit combinations within one intervention. Widen to an
-                // unknown input, never to a guessed dispatch target.
-                let count = contexts.entry(node).or_default();
-                if *count >= 128 {
-                    trace.facts = Facts::default();
-                    trace.warm = 0;
-                    trace.widened = true;
-                }
-                if !visited.insert((
-                    node,
-                    trace.in_selection,
-                    trace.context,
-                    trace.warm,
-                    trace.facts.clone(),
-                )) {
+                if !visits.entry(node).or_default().admit(&mut trace, &queue) {
                     continue;
                 }
-                *count += 1;
                 let cursor = queue.len();
                 queue.push(trace);
-                for &edge in &outgoing[node.0] {
+                for &edge in outgoing.get(node.0) {
                     let callee = &graph.nodes()[edge.to.0];
                     // A callback edge can bypass its forwarder in the adjacency
                     // list. Offloading the forwarder also removes that edge.
-                    if callee.blocking_status == BlockingStatus::Unknown
-                        || initialized.skips(edge)
+                    if initialized.skips(edge)
                         || excluded.contains(&edge.to)
                         || edge.via.is_some_and(|via| excluded.contains(&via))
                         || queue[cursor].rules_out(edge)
@@ -744,6 +830,7 @@ fn trace_routes<'a>(
                             widened: queue[cursor].widened,
                             in_selection,
                             parent: Some((cursor, edge)),
+                            previous: None,
                         });
                         prefer_proven_sibling(next, cursor, edge, &queue[cursor].facts);
                     }
@@ -827,46 +914,52 @@ fn edge_is_protected(edge: &CallEdge) -> bool {
 /// Decompose all edges in the supplied graph, including protected calls.
 #[must_use]
 pub fn tarjan_scc(graph: &CallGraph) -> Vec<Vec<NodeId>> {
-    let mut outgoing = vec![Vec::new(); graph.nodes().len()];
-    for edge in graph.edges() {
-        outgoing[edge.from.0].push(edge);
-    }
-    let mut sccs = components(&outgoing);
+    let outgoing = Outgoing::new(graph, |_| true);
+    let mut sccs = Vec::new();
+    visit_components(&outgoing, |scc| sccs.push(sorted_members(scc)));
     sccs.sort_unstable_by_key(|component| component[0]);
     sccs
 }
 
-// Explicit DFS frames keep deeply nested call graphs off the Rust stack.
-pub(crate) fn components(outgoing: &[Vec<&CallEdge>]) -> Vec<Vec<NodeId>> {
+fn sorted_members(component: &[NodeId]) -> Vec<NodeId> {
+    let mut members = component.to_vec();
+    members.sort_unstable();
+    members
+}
+
+// Reuse DFS frames for each root. Visit each component as a slice of the
+// active stack so even a forest of singletons needs no per-component heap
+// allocation. Both sentinels exceed every possible index of a graph node.
+fn visit_components(outgoing: &Outgoing<'_>, mut visit: impl FnMut(&[NodeId])) {
+    const UNSEEN: usize = usize::MAX;
+    const FINISHED: usize = usize::MAX - 1;
+    let nodes = outgoing.offsets.len() - 1;
     let mut next = 0;
-    let mut indices = vec![None; outgoing.len()];
-    let mut low = vec![0; outgoing.len()];
+    let mut indices = vec![UNSEEN; nodes];
+    let mut low = vec![0; nodes];
     let mut stack = Vec::new();
-    let mut active = vec![false; outgoing.len()];
-    let mut components = Vec::new();
-    for root in 0..outgoing.len() {
-        if indices[root].is_some() {
+    let mut frames = Vec::new();
+    for root in 0..nodes {
+        if indices[root] != UNSEEN {
             continue;
         }
-        let mut frames = vec![(root, 0)];
+        frames.push((root, 0));
         while let Some((id, cursor)) = frames.last_mut() {
             let id = *id;
             if *cursor == 0 {
-                indices[id] = Some(next);
+                indices[id] = next;
                 low[id] = next;
                 next += 1;
-                stack.push(id);
-                active[id] = true;
+                stack.push(NodeId(id));
             }
-            if let Some(edge) = outgoing[id].get(*cursor) {
+            if let Some(edge) = outgoing.get(id).get(*cursor) {
                 *cursor += 1;
                 let child = edge.to.0;
-                if let Some(index) = indices[child] {
-                    if active[child] {
-                        low[id] = low[id].min(index);
-                    }
-                } else {
+                if indices[child] == UNSEEN {
                     frames.push((child, 0));
+                } else {
+                    // Edges into finished components cannot lower this link.
+                    low[id] = low[id].min(indices[child]);
                 }
                 continue;
             }
@@ -874,21 +967,21 @@ pub(crate) fn components(outgoing: &[Vec<&CallEdge>]) -> Vec<Vec<NodeId>> {
             if let Some(&(parent, _)) = frames.last() {
                 low[parent] = low[parent].min(low[id]);
             }
-            if Some(low[id]) == indices[id] {
-                let mut component = Vec::new();
-                while let Some(member) = stack.pop() {
-                    active[member] = false;
-                    component.push(NodeId(member));
+            if low[id] == indices[id] {
+                let mut start = stack.len();
+                loop {
+                    start -= 1;
+                    let member = stack[start].0;
+                    indices[member] = FINISHED;
                     if member == id {
                         break;
                     }
                 }
-                component.sort_unstable();
-                components.push(component);
+                visit(&stack[start..]);
+                stack.truncate(start);
             }
         }
     }
-    components
 }
 
 #[cfg(test)]
@@ -1053,6 +1146,63 @@ mod tests {
         ] {
             assert_eq!(SourceContext::from_path(path), expected, "{path}");
         }
+    }
+
+    #[test]
+    fn private_entries_use_the_smallest_member_even_if_it_is_synchronous() {
+        let mut graph = CallGraph::default();
+        let helper = function(&mut graph, "helper", false, BlockingStatus::Unknown, 0);
+        let other = function(&mut graph, "other", true, BlockingStatus::Unknown, 1);
+        let left = function(&mut graph, "left", true, BlockingStatus::Unknown, 2);
+        let right = function(&mut graph, "right", true, BlockingStatus::Unknown, 3);
+        let sink = external(&mut graph, "sleep", BlockingStatus::KnownBlocking);
+        let unused = function(&mut graph, "unused", true, BlockingStatus::Unknown, 4);
+        // Interleave callers and leave the two trailing nodes without edges.
+        call(&mut graph, right, helper, false, 5);
+        call(&mut graph, other, sink, false, 6);
+        call(&mut graph, left, right, false, 7);
+        call(&mut graph, helper, left, false, 8);
+        call(&mut graph, left, sink, false, 9);
+        call(&mut graph, other, right, true, 10);
+        let result = super::propagate_with_entries(&mut graph, false, |_| false);
+        assert_eq!(result.entries, [vec![left, right], vec![other]]);
+        assert_eq!(result.sccs, Vec::<Vec<super::NodeId>>::new());
+        assert_eq!(
+            result.condensation_edges,
+            Vec::<super::CondensedEdge>::new()
+        );
+        assert_eq!(
+            tarjan_scc(&graph),
+            [
+                vec![helper, left, right],
+                vec![other],
+                vec![sink],
+                vec![unused]
+            ]
+        );
+        assert_eq!(
+            graph.nodes()[unused.0].blocking_status,
+            BlockingStatus::Unknown
+        );
+    }
+
+    #[test]
+    fn splitting_a_recursive_entry_preserves_sink_first_order() {
+        let mut graph = CallGraph::default();
+        let a = function(&mut graph, "a", true, BlockingStatus::Unknown, 0);
+        let b = function(&mut graph, "b", true, BlockingStatus::Unknown, 1);
+        let helper = function(&mut graph, "helper", false, BlockingStatus::Unknown, 2);
+        let sink = external(&mut graph, "sleep", BlockingStatus::KnownBlocking);
+        call(&mut graph, a, helper, false, 3);
+        call(&mut graph, helper, b, false, 4);
+        call(&mut graph, b, a, false, 5);
+        call(&mut graph, b, sink, false, 6);
+        graph.finish_edges();
+        // Ignore the recursive edge only while choosing entries. The sync
+        // intermediary leaves both origins independent, with b visited first.
+        let result = super::propagate_with_entries(&mut graph, false, |edge| edge.to == a);
+        assert_eq!(result.entries, [vec![b], vec![a]]);
+        assert_eq!(tarjan_scc(&graph), [vec![a, b, helper], vec![sink]]);
     }
 
     #[test]
@@ -1413,6 +1563,35 @@ mod tests {
             })
             .collect::<BTreeMap<_, _>>();
         assert_eq!(by_site, BTreeMap::from([(1, 32), (3, 31), (4, 31)]));
+    }
+
+    #[test]
+    fn visits_keep_distinct_contexts_and_widen_only_after_the_limit() {
+        let mut graph = CallGraph::default();
+        let entry = function(&mut graph, "run", true, BlockingStatus::Unknown, 0);
+        let mut visits = super::Visits::default();
+        let mut queue = Vec::new();
+        for i in 0..=128 {
+            let mut trace = super::Trace::entry(&graph, entry, true);
+            trace.facts = super::Facts::Owned(vec![(format!("x equals {i}"), true)]);
+            trace.warm = 1;
+            assert!(visits.admit(&mut trace, &queue));
+            assert_eq!(trace.widened, i == 128);
+            queue.push(trace);
+            // A duplicate must not consume any of the 128 distinct slots.
+            let mut duplicate = super::Trace::entry(&graph, entry, true);
+            duplicate.facts = queue[0].facts.clone();
+            duplicate.warm = 1;
+            if i == 127 {
+                continue;
+            }
+            assert!(!visits.admit(&mut duplicate, &queue));
+        }
+        let mut other = super::Trace::entry(&graph, entry, false);
+        assert!(visits.admit(&mut other, &queue));
+        assert!(other.widened);
+        assert_eq!(other.warm, 0);
+        assert!(other.facts.is_empty());
     }
 
     #[test]

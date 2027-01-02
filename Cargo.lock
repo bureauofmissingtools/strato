@@ -2383,6 +2383,7 @@ version = "0.1.0"
 dependencies = [
  "camino",
  "globset",
+ "hashbrown 0.17.2",
  "ignore",
  "pep440_rs",
  "serde",

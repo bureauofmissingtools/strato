@@ -252,7 +252,7 @@ pub(super) fn resolve(
             if entry.usage != Some(Use::Await) || child.members.contains_key(name) {
                 continue;
             }
-            let Some(uses) = flow.uses.get(entry.key.as_str()) else {
+            let Some(uses) = flow.lookup(entry.key.as_str()) else {
                 continue;
             };
             for &(i, j) in &uses.sites {
@@ -282,7 +282,7 @@ pub(super) fn resolve(
                         {
                             continue;
                         }
-                        let Some(calls) = flow.uses.get(m.key.as_str()) else {
+                        let Some(calls) = flow.lookup(m.key.as_str()) else {
                             continue;
                         };
                         let mut bound = false;

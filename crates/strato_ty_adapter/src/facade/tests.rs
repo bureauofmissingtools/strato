@@ -131,6 +131,76 @@ def main(dynamic):
 }
 
 #[test]
+fn invocation_requires_a_reachable_parameter_call() {
+    let (_tempdir, facade, file) = facade_with_source(
+        r"
+def work(): return 1
+def direct(fn): return fn()
+def ordinary(fn): return work()
+def rebound(fn):
+    fn = work
+    return fn()
+def skipped(fn):
+    if False:
+        fn()
+async def handler():
+    direct(work)
+    ordinary(work)
+    rebound(work)
+    skipped(work)
+",
+    );
+    let facts = facade.semantic_facts_in_file(file).unwrap();
+    for (expression, count) in [
+        ("direct(work)", 1),
+        ("ordinary(work)", 0),
+        ("rebound(work)", 0),
+        ("skipped(work)", 0),
+    ] {
+        let call = facts
+            .calls
+            .iter()
+            .find(|call| call.expression == expression)
+            .unwrap();
+        assert_eq!(call.invoked.len(), count, "{expression}");
+    }
+}
+
+#[test]
+fn passing_a_copy_invalidates_its_original_parameter_fields() {
+    let (_tempdir, facade, file) = facade_with_source(
+        r"
+def relay(data): return data
+async def handler(source):
+    first = source
+    copied = first
+    relay(copied)
+    relay(source)
+    relay(first)
+",
+    );
+    let facts = facade.semantic_facts_in_file(file).unwrap();
+    for (expression, forwarded) in [
+        ("relay(copied)", "source"),
+        ("relay(source)", "source!"),
+        ("relay(first)", "source!"),
+    ] {
+        let call = facts
+            .calls
+            .iter()
+            .find(|call| call.expression == expression)
+            .unwrap();
+        assert!(
+            call.forwarded
+                .iter()
+                .any(|(name, path)| name == "data" && path == forwarded),
+            "{expression}: {:?}",
+            call.forwarded
+        );
+    }
+}
+
+#[test]
 fn facade_resolves_module_attribute_call_to_external_qualified_alias() {
     let (_tempdir, facade, file) = facade_with_source(
         r"
@@ -298,4 +368,89 @@ client.factory().send
             assert_eq!(symbol(5, true), None);
         })
         .unwrap();
+}
+
+#[test]
+fn graph_facts_keep_sites_and_do_not_replace_full_semantics() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let root = camino::Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
+    let path = root.join("example.py");
+    let source = "import time\nasync def pause(): time.sleep(0.1)\n";
+    std::fs::write(&path, source).unwrap();
+    let sources = BTreeMap::from([(path, Arc::new(source.to_owned()))]);
+    let project =
+        StratoProject::resume(None, root.as_std_path(), &sources, &[], &[], "3.12").unwrap();
+    let full = StratoTyFacade::new(project);
+    let mut graph = full.clone();
+    graph.use_graph_facts();
+    let (expected, _) = full.begin_enrollment(&[]);
+    let mut ranges = expected.clone();
+    let calls = &mut ranges[0].1.as_mut().unwrap().calls;
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.expression == "time.sleep(0.1)")
+    );
+    for call in calls {
+        call.expression.clear();
+    }
+    assert_eq!(graph.begin_enrollment(&[]).0, ranges);
+    assert_eq!(full.begin_enrollment(&[]).0, expected);
+}
+
+#[test]
+fn overlapping_enrollments_keep_separate_expression_modes() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let root = camino::Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
+    let path = root.join("example.py");
+    let dep = root.join("dep.py");
+    let source = "from dep import wait\nasync def pause(): wait()\n";
+    std::fs::write(&path, source).unwrap();
+    std::fs::write(&dep, "import time\ndef wait(): time.sleep(0.1)\n").unwrap();
+    let sources = BTreeMap::from([(path, Arc::new(source.to_owned()))]);
+    let project =
+        StratoProject::resume(None, root.as_std_path(), &sources, &[], &[], "3.12").unwrap();
+    let full = StratoTyFacade::new(project);
+    let mut graph = full.clone();
+    graph.use_graph_facts();
+    let (_, mut complete) = full.begin_enrollment(std::slice::from_ref(&root));
+    let (_, mut compact) = graph.begin_enrollment(std::slice::from_ref(&root));
+    assert!(
+        compact
+            .include(&dep)
+            .unwrap()
+            .calls
+            .iter()
+            .all(|c| c.expression.is_empty())
+    );
+    assert!(
+        complete
+            .include(&dep)
+            .unwrap()
+            .calls
+            .iter()
+            .any(|c| c.expression == "time.sleep(0.1)")
+    );
+    let finished = compact.finish();
+    assert!(
+        finished[0]
+            .1
+            .as_ref()
+            .unwrap()
+            .calls
+            .iter()
+            .all(|c| c.expression.is_empty())
+    );
+    let finished = complete.finish();
+    assert!(
+        finished[0]
+            .1
+            .as_ref()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|c| c.expression == "wait()")
+    );
 }

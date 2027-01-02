@@ -78,7 +78,7 @@ impl CallGraph {
         }
         let mut modules = Vec::new();
         let mut by_path = HashMap::new();
-        for node in &self.nodes {
+        for node in self.nodes() {
             if let Some(path) = node.identity.strip_suffix(":<module>@0") {
                 by_path.insert(path, modules.len());
                 modules.push(node.id);
@@ -94,7 +94,7 @@ impl CallGraph {
             }
         }
         let mut owners = Vec::new();
-        for node in &self.nodes {
+        for node in self.nodes() {
             if node.is_async
                 && let Some((path, _)) = node.identity.rsplit_once(':')
                 && let Some(&owner) = by_path.get(path)

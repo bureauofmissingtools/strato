@@ -66,34 +66,34 @@ pub fn classify_annotations(
             let Some(enclosing) = call.enclosing_qualified_name.as_deref() else {
                 continue;
             };
-            let enclosing_key = format!("{path}:{enclosing}");
-            if let SemanticTarget::ExternalQualifiedNames(names) = &call.target
-                && names.iter().any(|name| {
-                    is_sync_adapter(name) || name == "tornado.concurrent.run_on_executor"
-                })
+            let SemanticTarget::ExternalQualifiedNames(names) = &call.target else {
+                continue;
+            };
+            if names
+                .iter()
+                .any(|name| is_sync_adapter(name) || name == "tornado.concurrent.run_on_executor")
             {
-                effects.offloaded.insert(enclosing_key);
+                effects.offloaded.insert(format!("{path}:{enclosing}"));
                 continue;
             }
-            if let SemanticTarget::ExternalQualifiedNames(names) = &call.target
-                && let Some(kind) = names.iter().find_map(|name| match name.as_str() {
-                    "builtins.property"
-                    | "builtins.property.getter"
-                    | "functools.cached_property" => Some(CallableKind::Property),
-                    "builtins.property.setter" => Some(CallableKind::PropertySetter),
-                    "builtins.property.deleter" => Some(CallableKind::PropertyDeleter),
-                    "builtins.staticmethod" => Some(CallableKind::StaticMethod),
-                    "builtins.classmethod" => Some(CallableKind::ClassMethod),
-                    _ => None,
-                })
-            {
-                effects.kinds.insert(enclosing_key, kind);
+            if let Some(kind) = names.iter().find_map(|name| match name.as_str() {
+                "builtins.property" | "builtins.property.getter" | "functools.cached_property" => {
+                    Some(CallableKind::Property)
+                }
+                "builtins.property.setter" => Some(CallableKind::PropertySetter),
+                "builtins.property.deleter" => Some(CallableKind::PropertyDeleter),
+                "builtins.staticmethod" => Some(CallableKind::StaticMethod),
+                "builtins.classmethod" => Some(CallableKind::ClassMethod),
+                _ => None,
+            }) {
+                effects.kinds.insert(format!("{path}:{enclosing}"), kind);
                 continue;
             }
             let Some(annotation) = annotation_kind(&call.target, call.callable_param.as_ref())
             else {
                 continue;
             };
+            let enclosing_key = format!("{path}:{enclosing}");
             match annotation {
                 AnnotationKind::Blocking => {
                     if let Some(reason) = &call.reason {
@@ -147,5 +147,7 @@ fn annotation_kind(
 }
 
 fn is_strato_annotation(name: &str, annotation: &str) -> bool {
-    name == format!("strato.{annotation}") || name == format!("strato._annotations.{annotation}")
+    name.strip_prefix("strato.").is_some_and(|suffix| {
+        suffix == annotation || suffix.strip_prefix("_annotations.") == Some(annotation)
+    })
 }

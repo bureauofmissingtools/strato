@@ -155,6 +155,16 @@ enum Root {
     Allocation(TextSize),
 }
 
+impl Root {
+    fn from_origin(origin: &Expr) -> Option<Self> {
+        match origin {
+            Expr::Name(name) => Some(Self::Parameter(name.id.to_string())),
+            Expr::Call(call) => Some(Self::Allocation(call.start())),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct ContextCall {
     pub(super) method: DefinitionKey,
@@ -173,15 +183,6 @@ pub(super) struct Locals {
 }
 
 impl<'db> SemanticCollector<'_, 'db> {
-    fn root(&self, expr: &Expr) -> Option<Root> {
-        let module = self.facade.load_module(self.model.file());
-        match self.origin(&module, expr)? {
-            Expr::Name(name) => Some(Root::Parameter(name.id.to_string())),
-            Expr::Call(call) => Some(Root::Allocation(call.start())),
-            _ => None,
-        }
-    }
-
     pub(super) fn parameter_path(&self, expr: &Expr) -> Option<String> {
         if let Source::Parameter(path) = self.object(expr)?.source {
             Some(path)
@@ -203,19 +204,28 @@ impl<'db> SemanticCollector<'_, 'db> {
         }
         let module = self.facade.load_module(self.model.file());
         let origin = self.origin(&module, expr)?;
-        let root = match origin {
-            Expr::Name(name) => Root::Parameter(name.id.to_string()),
-            Expr::Call(call) => Root::Allocation(call.start()),
-            Expr::Attribute(attr) => {
-                if let Some(snapshot) = self.objects.reads.get(&attr.start()) {
-                    return snapshot.clone();
-                }
-                let owner = self.object_at(&attr.value, depth + 1)?;
-                return owner.field(attr.attr.as_str());
+        self.object_from_origin(origin, depth)
+    }
+
+    // Use the same reaching definition for scalar facts, object snapshots,
+    // and mutations. Chasing a chain of copies can involve several ty queries.
+    pub(super) fn object_from_origin(&self, origin: &Expr, depth: usize) -> Option<Object> {
+        if self.objects.depth == 0 || depth > MAX_FIELDS {
+            return None;
+        }
+        if let Expr::Attribute(attr) = origin {
+            if let Some(snapshot) = self.objects.reads.get(&attr.start()) {
+                return snapshot.clone();
             }
-            _ => return None,
-        };
-        if let Some(value) = self.objects.values.get(&root) {
+            let owner = self.object_at(&attr.value, depth + 1)?;
+            return owner.field(attr.attr.as_str());
+        }
+        let root = Root::from_origin(origin)?;
+        self.root_object(&root, origin, depth)
+    }
+
+    fn root_object(&self, root: &Root, origin: &Expr, depth: usize) -> Option<Object> {
+        if let Some(value) = self.objects.values.get(root) {
             return Some(value.clone());
         }
         match origin {
@@ -265,11 +275,8 @@ impl<'db> SemanticCollector<'_, 'db> {
         }
         if expr.is_name_expr() {
             let module = self.facade.load_module(self.model.file());
-            if let Some(origin) = self.origin(&module, expr)
-                && let Some(literal) = Object::literal(origin)
-            {
-                return Some(literal);
-            }
+            let origin = self.origin(&module, expr)?;
+            return Object::literal(origin).or_else(|| self.object_from_origin(origin, depth));
         }
         Object::literal(expr).or_else(|| self.object_at(expr, depth))
     }
@@ -548,13 +555,20 @@ impl<'db> SemanticCollector<'_, 'db> {
         let Some(attr) = target.as_attribute_expr() else {
             return;
         };
-        let Some(root) = self.root(&attr.value) else {
+        let module = self.facade.load_module(self.model.file());
+        let Some((origin, root)) = self
+            .origin(&module, &attr.value)
+            .and_then(|origin| Some((origin, Root::from_origin(origin)?)))
+        else {
             if let Expr::Attribute(parent) = attr.value.as_ref() {
                 self.escape(&parent.value);
             }
             return;
         };
-        let Some(mut owner) = self.object(&attr.value) else {
+        if self.objects.depth == 0 {
+            return;
+        }
+        let Some(mut owner) = self.root_object(&root, origin, 0) else {
             return;
         };
         if matches!(&root,Root::Parameter(name) if name=="self") {
@@ -587,7 +601,13 @@ impl<'db> SemanticCollector<'_, 'db> {
         if !expr.is_name_expr() {
             return;
         }
-        let Some(root) = self.root(expr) else { return };
+        let module = self.facade.load_module(self.model.file());
+        let Some(origin) = self.origin(&module, expr) else {
+            return;
+        };
+        let Some(root) = Root::from_origin(origin) else {
+            return;
+        };
         if matches!(&root,Root::Parameter(name) if name=="self") {
             if let Some((call, index, kw)) = argument {
                 self.register_receiver(expr, call, index, kw);
@@ -595,7 +615,14 @@ impl<'db> SemanticCollector<'_, 'db> {
                 self.objects.optional.clear();
             }
         }
-        if let Some(mut obj) = self.object(expr) {
+        if self.objects.depth == 0 {
+            return;
+        }
+        // Avoid cloning the entire snapshot just to discard all its fields.
+        if let Some(obj) = self.objects.values.get_mut(&root) {
+            obj.invalidate();
+            obj.passed |= argument.is_some();
+        } else if let Some(mut obj) = self.root_object(&root, origin, 0) {
             obj.invalidate();
             obj.passed |= argument.is_some();
             self.objects.values.insert(root, obj);

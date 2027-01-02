@@ -19,14 +19,14 @@ use ty_python_semantic::{HasType, SemanticModel};
 
 impl<'db> SemanticCollector<'_, 'db> {
     pub(super) fn target(&self, expr: &Expr) -> ResolvedTarget {
+        if let Expr::Lambda(lambda) = expr {
+            return self.lambda_target(self.scope.as_deref(), lambda);
+        }
         let target = self
             .references
             .get(&expr.range())
             .cloned()
             .unwrap_or_else(|| self.facade.reference(self.model, expr));
-        if let Expr::Lambda(lambda) = expr {
-            return self.lambda_target(self.scope.as_deref(), lambda);
-        }
         // A lambda or partial has no named function definition in ty.
         // Use its single reaching assignment, never a same-named local.
         if target.is_unknown()
@@ -362,7 +362,7 @@ impl<'db> SemanticCollector<'_, 'db> {
                 &attr.value,
                 attr.attr.as_str(),
                 call.range(),
-                ResolvedTarget::Unknown,
+                attr.value.inferred_type(self.model),
             );
             let resolved = self.calls.len() > index;
             if resolved {

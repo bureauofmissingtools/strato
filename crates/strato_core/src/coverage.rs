@@ -8,6 +8,7 @@ use crate::{
     },
 };
 use serde::Serialize;
+use strato_ty_adapter::targets::UnresolvedSite;
 
 /// A one-based Unicode source position.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -97,6 +98,42 @@ pub struct Coverage {
     pub policy_failures: Vec<&'static str>,
 }
 
+// Produce sorted positions while scanning only up to the last unresolved
+// site. Avoid building a per-file line index and searching it for each call.
+// Two operations can share a byte offset (e.g. implicit protocol dispatch),
+// so keep the public secondary ordering by operation, including duplicates.
+fn unresolved_positions(source: &str, sites: &[UnresolvedSite]) -> Vec<UnresolvedCall> {
+    let mut ordered = sites.iter().collect::<Vec<_>>();
+    ordered.sort_unstable_by(|a, b| {
+        a.location
+            .start
+            .cmp(&b.location.start)
+            .then_with(|| a.implicit_operation.cmp(&b.implicit_operation))
+    });
+    let mut cursor = 0;
+    let mut line = 1;
+    let mut column = 1;
+    ordered
+        .into_iter()
+        .map(|site| {
+            let offset = site.location.start as usize;
+            let span = &source[cursor..offset];
+            let mut start = 0;
+            for (index, _) in span.match_indices('\n') {
+                line += 1;
+                column = 1;
+                start = index + 1;
+            }
+            column += span[start..].chars().count();
+            cursor = offset;
+            UnresolvedCall {
+                position: Position { line, column },
+                implicit_operation: site.implicit_operation.clone(),
+            }
+        })
+        .collect()
+}
+
 impl Coverage {
     pub(crate) fn collect(
         manifest: &FileManifest,
@@ -150,22 +187,7 @@ impl Coverage {
                 output.analyzed_files.insert(path.clone());
             }
             if let Some(sites) = facts.unresolved_sites.get(&file.path) {
-                let starts = std::iter::once(0)
-                    .chain(file.source.match_indices('\n').map(|(i, _)| i + 1))
-                    .collect::<Vec<_>>();
-                let mut positions = sites
-                    .iter()
-                    .map(|s| {
-                        let offset = s.location.start as usize;
-                        let line = starts.partition_point(|&i| i <= offset);
-                        let column = file.source[starts[line - 1]..offset].chars().count() + 1;
-                        UnresolvedCall {
-                            position: Position { line, column },
-                            implicit_operation: s.implicit_operation.clone(),
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                positions.sort();
+                let positions = unresolved_positions(&file.source, sites);
                 output.unresolved_sites.insert(path, positions);
             }
         }
@@ -200,7 +222,7 @@ impl Coverage {
 
     /// Attach just enough lexical evidence to compare independent check artifacts.
     /// Skip ambiguous callee names, including repeated calls in the same scope.
-    pub(crate) fn add_call_origins(&mut self, report: &Report, input: &ReportInput<'_>) {
+    pub(crate) fn add_call_origins(&mut self, report: &Report, input: &ReportInput<'_, &str>) {
         let mut terminals = BTreeMap::<_, BTreeSet<_>>::new();
         for d in &report.diagnostics {
             let loc = &d.terminal_location;
@@ -210,6 +232,9 @@ impl Coverage {
                 .insert((loc.line, loc.column));
         }
         for (path, syntax) in input.syntax_by_path {
+            if syntax.call_sites.is_empty() {
+                continue;
+            }
             let file = relative_path(path, input.project_root);
             let observed = terminals.get(&file);
             let unresolved = self.unresolved_sites.get(&file);
@@ -219,15 +244,18 @@ impl Coverage {
             let Some(source) = input.source_text_by_path.get(path) else {
                 continue;
             };
-            let starts = std::iter::once(0)
-                .chain(source.match_indices('\n').map(|(i, _)| i + 1))
-                .collect::<Vec<_>>();
             let asynchronous: BTreeSet<_> = syntax
                 .functions
                 .iter()
                 .filter(|f| f.is_async)
                 .map(|f| f.qualified_name.as_str())
                 .collect();
+            if asynchronous.is_empty() && observed.is_none() {
+                continue;
+            }
+            let starts = std::iter::once(0)
+                .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+                .collect::<Vec<_>>();
             let calls = syntax
                 .call_sites
                 .iter()
@@ -249,6 +277,9 @@ impl Coverage {
             }
             let mut origins = BTreeMap::new();
             for (c, key) in syntax.call_sites.iter().zip(calls) {
+                if key.is_none() && observed.is_none() {
+                    continue;
+                }
                 let offset = c.location.start as usize;
                 let line = starts.partition_point(|&i| i <= offset);
                 let column = source[starts[line - 1]..offset].chars().count() + 1;
@@ -328,5 +359,44 @@ impl Coverage {
             self.policy_failures.push("findings");
         }
         i32::from(!self.policy_failures.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Position, UnresolvedCall, UnresolvedSite, unresolved_positions};
+    use strato_ty_adapter::targets::SourceLocation;
+
+    #[test]
+    fn ordered_unicode_coordinates_keep_coincident_protocols() {
+        let source = "π = λ()\r\n\n✓.read()";
+        let site = |start, operation: Option<&str>| UnresolvedSite {
+            location: SourceLocation { start, end: start },
+            implicit_operation: operation.map(str::to_owned),
+        };
+        let sites = [
+            site(15, Some("__exit__")),
+            site(5, None),
+            site(15, None),
+            site(15, Some("__enter__")),
+            site(7, None),
+            site(5, None),
+        ];
+        let position = |line, column, operation: Option<&str>| UnresolvedCall {
+            position: Position { line, column },
+            implicit_operation: operation.map(str::to_owned),
+        };
+        assert_eq!(
+            unresolved_positions(source, &sites),
+            [
+                position(1, 5, None),
+                position(1, 5, None),
+                position(1, 6, None),
+                position(3, 2, None),
+                position(3, 2, Some("__enter__")),
+                position(3, 2, Some("__exit__")),
+            ]
+        );
+        assert_eq!(unresolved_positions("", &[]), Vec::<UnresolvedCall>::new());
     }
 }

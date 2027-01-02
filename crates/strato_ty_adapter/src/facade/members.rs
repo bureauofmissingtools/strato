@@ -18,6 +18,35 @@ enum Selection<'db> {
     Complex,
 }
 
+// Only look these up on instances. On a class the metaclass can supply
+// them even when the class itself has no such binding.
+const INSTANCE_PROTOCOLS: &[&str] = &[
+    "__bool__",
+    "__len__",
+    "__contains__",
+    "__iter__",
+    "__next__",
+    "__aiter__",
+    "__anext__",
+    "__enter__",
+    "__exit__",
+    "__aenter__",
+    "__aexit__",
+    "__setitem__",
+    "__delitem__",
+    "__str__",
+    "__repr__",
+    "__format__",
+    "__int__",
+    "__float__",
+    "__eq__",
+    "__ne__",
+    "__lt__",
+    "__le__",
+    "__gt__",
+    "__ge__",
+];
+
 pub(super) fn method<'db>(
     model: &SemanticModel<'db>,
     ty: Type<'db>,
@@ -34,6 +63,9 @@ pub(super) fn method<'db>(
         "__new__" => Some("__new__"),
         "__call__" if instance => Some("__call__"),
         "__getitem__" => Some("__getitem__"),
+        _ if instance && name.starts_with("__") => {
+            INSTANCE_PROTOCOLS.iter().copied().find(|&n| n == name)
+        }
         _ => None,
     };
     let receiver = match query.map(|n| *select(db, root, n, instance)) {
@@ -96,13 +128,15 @@ fn try_select<'db>(
         let index = semantic_index(db, def.program_file(db));
         let scope = index.try_node_scope(NodeWithScopeRef::Class(class))?;
         let table = index.place_table(scope);
-        // Class decorators may synthesize an initializer. A custom
-        // metaclass or a receiver write can change lookup precedence.
+        // Class decorators can synthesize methods (including comparisons
+        // and repr). A custom metaclass or a receiver write can change
+        // lookup precedence.
         if class
             .keywords()
             .iter()
             .any(|kw| kw.arg.as_ref().is_none_or(|n| n.as_str() == "metaclass"))
-            || (!class.decorator_list.is_empty() && name == "__init__")
+            || (!class.decorator_list.is_empty()
+                && !matches!(name, "__new__" | "__call__" | "__getitem__"))
         {
             return None;
         }
@@ -174,6 +208,11 @@ class Base(Generic[T]):
     def __init__(self, x: T): pass
     def __call__(self): pass
     def __getitem__(self, item): pass
+    def __bool__(self): return True
+    def __iter__(self): yield 1
+    def __repr__(self): return 'base'
+    def __enter__(self): return self
+    def __len__(self): return 1
 class Child(Base[int]): pass
 class Sibling(Base[int]): pass
 class Diamond(Child, Sibling): pass
@@ -190,17 +229,24 @@ class Meta(type):
 class Custom(metaclass=Meta): pass
 class Shadow(Child):
     __getitem__ = None
+    __bool__ = None
 class Decorated:
     @staticmethod
     def __call__(): pass
+    @staticmethod
+    def __len__(): return 1
 class Written:
     def f(self): self.__call__ = lambda: None
+    def g(self): self.__len__ = lambda: 1
 a = Child(1)
 b = Both(1)
 c = Decorated()
 d = Written()
 e = Shadow(1)
 f = Diamond(1)
+g = Generated(1)
+h = Custom()
+i = Empty()
 ",
         )
         .unwrap();
@@ -222,7 +268,10 @@ f = Diamond(1)
                 continue;
             };
             let table = super::super::member_types(db, model.program(), ty);
-            for name in ["__init__", "__new__", "__call__", "__getitem__"] {
+            for name in ["__init__", "__new__", "__call__", "__getitem__"]
+                .into_iter()
+                .chain(super::INSTANCE_PROTOCOLS.iter().copied())
+            {
                 let full =
                     table
                         .get(name)
@@ -234,6 +283,6 @@ f = Diamond(1)
             }
             checked += 1;
         }
-        assert!(checked >= 19, "{checked}");
+        assert!(checked >= 22, "{checked}");
     }
 }

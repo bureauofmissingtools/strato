@@ -3,7 +3,9 @@
 mod caches;
 mod imports;
 
-use std::collections::{BTreeMap, HashMap, hash_map::Entry};
+use std::{collections::BTreeMap, hash::BuildHasher};
+
+use hashbrown::{DefaultHashBuilder, HashTable, hash_table::Entry};
 
 use crate::types::SourceLocation;
 
@@ -116,6 +118,25 @@ pub struct CallEdge {
     pub forwarded: Vec<(String, String)>,
 }
 
+// The index stores only ordinals. The canonical strings live on the
+// nodes, so a long module path is never allocated twice for lookup.
+#[derive(Debug, Clone, Default)]
+struct Declarations {
+    nodes: Vec<CallGraphNode>,
+    by_identity: HashTable<NodeId>,
+    hasher: DefaultHashBuilder,
+}
+
+// The lookup table is derived solely from the ordered declarations. Its
+// randomized bucket assignment must not affect equality or iteration.
+impl PartialEq for Declarations {
+    fn eq(&self, other: &Self) -> bool {
+        self.nodes == other.nodes
+    }
+}
+
+impl Eq for Declarations {}
+
 /// Deterministic call graph.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallGraph {
@@ -124,9 +145,7 @@ pub struct CallGraph {
     pub(crate) primed: std::collections::BTreeSet<NodeId>,
     // Later direct receiver calls preceded by a first-use forwarder.
     pub(super) repeats: std::collections::BTreeSet<(NodeId, u32, NodeId)>,
-    nodes: Vec<CallGraphNode>,
-    // Lookup only. The nodes vector defines output order.
-    node_by_identity: HashMap<String, NodeId>,
+    declarations: Declarations,
     stub_origins: BTreeMap<NodeId, (camino::Utf8PathBuf, SourceLocation)>,
     edges: Vec<CallEdge>,
     database_names: BTreeMap<NodeId, String>,
@@ -141,14 +160,21 @@ pub struct CallGraph {
 
 impl CallGraph {
     pub(crate) fn reserve_declarations(&mut self, count: usize) {
-        self.nodes.reserve(count);
-        self.node_by_identity.reserve(count);
+        let Declarations {
+            nodes,
+            by_identity,
+            hasher,
+        } = &mut self.declarations;
+        // Leave space for external blocking roots. An exact declaration
+        // reservation otherwise doubles the full allocation for one alias.
+        nodes.reserve(count + count.min(128));
+        by_identity.reserve(count, |id| hasher.hash_one(&nodes[id.0].identity));
     }
 
     /// Returns all nodes in stable id order.
     #[must_use]
     pub fn nodes(&self) -> &[CallGraphNode] {
-        &self.nodes
+        &self.declarations.nodes
     }
 
     /// Returns all edges in deterministic order.
@@ -162,9 +188,12 @@ impl CallGraph {
     #[must_use]
     pub fn node(&self, key: &str) -> Option<&CallGraphNode> {
         if let Some(id) = self.node_id(key) {
-            return self.nodes.get(id.0);
+            return self.nodes().get(id.0);
         }
-        let mut matches = self.nodes.iter().filter(|node| node.qualified_name == key);
+        let mut matches = self
+            .nodes()
+            .iter()
+            .filter(|node| node.qualified_name == key);
         let only = matches.next()?;
         matches.next().is_none().then_some(only)
     }
@@ -172,7 +201,13 @@ impl CallGraph {
     /// Returns a node id by lookup key.
     #[must_use]
     pub fn node_id(&self, key: &str) -> Option<NodeId> {
-        self.node_by_identity.get(key).copied()
+        let declarations = &self.declarations;
+        declarations
+            .by_identity
+            .find(declarations.hasher.hash_one(key), |id| {
+                declarations.nodes[id.0].identity == key
+            })
+            .copied()
     }
 
     pub(crate) fn add_node(
@@ -202,14 +237,23 @@ impl CallGraph {
         location: Option<SourceLocation>,
         blocking_status: BlockingStatus,
     ) -> NodeId {
-        let entry = match self.node_by_identity.entry(identity) {
+        let Declarations {
+            nodes,
+            by_identity,
+            hasher,
+        } = &mut self.declarations;
+        let entry = match by_identity.entry(
+            hasher.hash_one(&identity),
+            |id| nodes[id.0].identity == identity,
+            |id| hasher.hash_one(&nodes[id.0].identity),
+        ) {
             Entry::Occupied(entry) => return *entry.get(),
             Entry::Vacant(entry) => entry,
         };
-        let id = NodeId(self.nodes.len());
-        self.nodes.push(CallGraphNode {
+        let id = NodeId(nodes.len());
+        nodes.push(CallGraphNode {
             id,
-            identity: entry.key().clone(),
+            identity,
             qualified_name,
             kind,
             is_async,
@@ -234,7 +278,7 @@ impl CallGraph {
     ) -> impl Iterator<Item = (&str, &camino::Utf8Path, SourceLocation)> {
         self.stub_origins.iter().map(|(id, (path, location))| {
             (
-                self.nodes[id.0].identity.as_str(),
+                self.nodes()[id.0].identity.as_str(),
                 path.as_path(),
                 *location,
             )
@@ -249,11 +293,52 @@ impl CallGraph {
     pub(crate) fn database_name(&self, id: NodeId) -> &str {
         self.database_names
             .get(&id)
-            .unwrap_or(&self.nodes[id.0].qualified_name)
+            .unwrap_or(&self.nodes()[id.0].qualified_name)
     }
 
     pub(crate) fn add_edge(&mut self, edge: CallEdge) {
         self.edges.push(edge);
+    }
+
+    /// Join a worker's edges in file order. Workers share the first
+    /// `base` node IDs and assign temporary IDs above that boundary to
+    /// external aliases, in local first-use order. Resolve those aliases
+    /// centrally so that the first occurrence always wins.
+    pub(super) fn join_edges(&mut self, base: usize, part: Self) {
+        let mapped = part
+            .declarations
+            .nodes
+            .into_iter()
+            .map(|node| {
+                self.add_node_with_identity(
+                    node.identity,
+                    node.qualified_name,
+                    node.kind,
+                    node.is_async,
+                    node.location,
+                    node.blocking_status,
+                )
+            })
+            .collect::<Vec<_>>();
+        let remap = |id: NodeId| if id.0 < base { id } else { mapped[id.0 - base] };
+        for (id, reason) in part.reasons {
+            self.reasons.insert(remap(id), reason);
+        }
+        for (id, origin) in part.stub_origins {
+            self.record_stub_origin(remap(id), origin);
+        }
+        self.implicit_async
+            .extend(part.implicit_async.into_iter().map(remap));
+        self.edges.extend(part.edges.into_iter().map(|mut edge| {
+            edge.from = remap(edge.from);
+            edge.to = remap(edge.to);
+            edge.via = edge.via.map(remap);
+            edge
+        }));
+    }
+
+    pub(super) fn reserve_edges(&mut self, count: usize) {
+        self.edges.reserve(count);
     }
 
     /// Canonicalize once after all files have contributed their semantic edges.
@@ -263,7 +348,7 @@ impl CallGraph {
     }
 
     pub(crate) fn set_blocking_status(&mut self, id: NodeId, status: BlockingStatus) {
-        if let Some(node) = self.nodes.get_mut(id.0) {
+        if let Some(node) = self.declarations.nodes.get_mut(id.0) {
             node.blocking_status = status;
         }
     }
@@ -271,7 +356,7 @@ impl CallGraph {
     /// Deterministic node snapshot useful for tests and evidence.
     #[must_use]
     pub fn node_snapshots(&self) -> Vec<String> {
-        self.nodes
+        self.nodes()
             .iter()
             .map(|node| {
                 format!(
@@ -295,11 +380,11 @@ impl CallGraph {
         self.edges
             .iter()
             .map(|edge| {
-                let from = &self.nodes[edge.from.0].qualified_name;
-                let to = &self.nodes[edge.to.0].qualified_name;
+                let from = &self.nodes()[edge.from.0].qualified_name;
+                let to = &self.nodes()[edge.to.0].qualified_name;
                 let via = edge.via.map_or_else(
                     || "-".to_string(),
-                    |id| self.nodes[id.0].qualified_name.clone(),
+                    |id| self.nodes()[id.0].qualified_name.clone(),
                 );
                 format!(
                     "{from} -> {to} [{:?} executor={} via={} protected={}]",
@@ -307,5 +392,48 @@ impl CallGraph {
                 )
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BlockingStatus, CallGraph, CallableKind, NodeId};
+
+    #[test]
+    fn declaration_lookup_survives_growth_duplicate_names_and_cloning() {
+        let build = || {
+            let mut graph = CallGraph::default();
+            graph.reserve_declarations(2);
+            for i in 0..128 {
+                let id = graph.add_node_with_identity(
+                    format!("/pkg/submodule_{i}.py:run@1"),
+                    "run".to_owned(),
+                    CallableKind::Function,
+                    false,
+                    None,
+                    BlockingStatus::Unknown,
+                );
+                assert_eq!(id, NodeId(i));
+            }
+            graph
+        };
+        let graph = build();
+        assert_eq!(graph, build());
+        let mut copy = graph.clone();
+        assert!(copy.node("run").is_none());
+        for node in graph.nodes() {
+            assert_eq!(copy.node(&node.identity), Some(node));
+            assert_eq!(
+                copy.add_node(
+                    node.identity.clone(),
+                    CallableKind::Method,
+                    true,
+                    None,
+                    BlockingStatus::KnownBlocking
+                ),
+                node.id
+            );
+        }
+        assert_eq!(graph, copy);
     }
 }

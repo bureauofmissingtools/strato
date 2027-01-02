@@ -473,7 +473,7 @@ pub(crate) fn load(
 ) -> (SemanticFacts, Dependencies) {
     let mut deps = Dependencies::default();
     if roots.is_empty() {
-        return (semantics::normalize(parsed, initial), deps);
+        return (semantics::normalize_graph(parsed, initial), deps);
     }
     // Use the dispatched project calls directly. Normalization would convert
     // every argument and target, only to replace them after admission.
@@ -565,39 +565,35 @@ pub(crate) fn load(
     }
     drop(frontier.prefetch);
     if deps.files.is_empty() {
-        return (semantics::normalize(parsed, initial), deps);
+        return (semantics::normalize_graph(parsed, initial), deps);
     }
     let files = finish(frontier.enrollment, &mut initial, parsed, manifest);
-    let mut facts = semantics::normalize(parsed, initial);
+    let mut facts = semantics::normalize_graph(parsed, initial);
     finalize(&deps, parsed, &mut facts, manifest, warnings, files);
     (facts, deps)
 }
 
-// Preserve original coverage and modeled APIs. Release the other calls
-// before allocating the final dispatch rows. Retain every call if the
-// original file is missing syntax or the adapter has to retry its queries.
+// Preserve original coverage and modeled APIs while letting the adapter
+// reuse each working call buffer for final dispatch. Missing syntax or
+// an adapter retry can leave the original row as the only result.
 fn finish(
     enrollment: Enrollment,
     initial: &mut ProjectSemantics,
     parsed: &ParsedProject,
     manifest: &FileManifest,
 ) -> ProjectSemantics {
-    enrollment.finish_with(|file| {
-        let Some((_, Ok(row))) = initial.get_mut(file.id().index()) else {
-            return;
-        };
-        let Some(syntax) =
-            Utf8Path::from_path(file.path()).and_then(|path| parsed.syntax_by_path.get(path))
-        else {
-            return;
-        };
-        row.calls.retain(|call| {
-            syntax.kind != FileKind::Stub
-                && matches!(&call.target, ResolvedTarget::ExternalQualifiedNames(names)
-                    if modeled_names(names, manifest))
-        });
-        row.calls.shrink_to_fit();
-    })
+    enrollment.finish_reusing(
+        initial,
+        |file| {
+            Utf8Path::from_path(file.path()).is_some_and(|p| parsed.syntax_by_path.contains_key(p))
+        },
+        |file, call| {
+            let ResolvedTarget::ExternalQualifiedNames(names) = &call.target else {
+                return false;
+            };
+            !file.is_stub() && modeled_names(names, manifest)
+        },
+    )
 }
 
 fn finalize(
@@ -647,6 +643,7 @@ fn finalize(
         let calls = semantic
             .calls
             .into_iter()
+            .filter(semantics::graph_call)
             .map(convert_call)
             .map(|call| {
                 if matches!(call.target, SemanticTarget::FirstPartyDefinition(_)) {

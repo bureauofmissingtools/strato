@@ -29,12 +29,30 @@ pub fn analyze_with_database(
 
 /// Query normalized semantic facts through the adapter facade.
 pub fn analyze_semantics(parsed: &ParsedProject) -> Result<SemanticFacts, SemanticError> {
-    Ok(normalize(parsed, parsed.facade.project_semantics()))
+    Ok(normalize(parsed, parsed.facade.project_semantics(), false))
 }
 
-pub(crate) fn normalize(
+// Unknown receiver placeholders are needed during dispatch, but cannot
+// add edges afterwards. Unresolved-site coverage is tracked separately.
+// Keep the full public facts API, including every placeholder.
+pub(crate) fn graph_call(call: &adapter::AdapterCallSemantic) -> bool {
+    !call.target.is_unknown()
+        || call.is_to_thread
+        || call.is_event_loop_run_in_executor
+        || call.kind == adapter::AdapterCallKind::Annotation
+}
+
+pub(crate) fn normalize_graph(
     parsed: &ParsedProject,
     files: strato_ty_adapter::facade::ProjectSemantics,
+) -> SemanticFacts {
+    normalize(parsed, files, true)
+}
+
+fn normalize(
+    parsed: &ParsedProject,
+    files: strato_ty_adapter::facade::ProjectSemantics,
+    graph_only: bool,
 ) -> SemanticFacts {
     let mut caches = BTreeMap::new();
     let mut submitted = BTreeSet::new();
@@ -52,13 +70,14 @@ pub(crate) fn normalize(
         match facts {
             Ok(semantics) => {
                 unresolved_calls += semantics.unresolved_calls;
-                let path = utf8_path(&semantics.path);
+                let path = owned_path(semantics.path);
                 if let Some(module) = semantics.module_name {
                     module_names.insert(path.clone(), module);
                 }
                 let calls = semantics
                     .calls
                     .into_iter()
+                    .filter(|call| !graph_only || graph_call(call))
                     .map(convert_call)
                     .collect::<Vec<_>>();
                 let is_stub = parsed
@@ -75,8 +94,8 @@ pub(crate) fn normalize(
                             path.clone(),
                             semantics
                                 .startup_imports
-                                .iter()
-                                .map(|p| utf8_path(p))
+                                .into_iter()
+                                .map(owned_path)
                                 .collect(),
                         );
                     }
@@ -88,8 +107,8 @@ pub(crate) fn normalize(
                             path.clone(),
                             semantics
                                 .unselected_definitions
-                                .iter()
-                                .map(|p| utf8_path(p))
+                                .into_iter()
+                                .map(owned_path)
                                 .collect(),
                         );
                     }
@@ -138,6 +157,10 @@ pub(crate) fn normalize(
     }
 }
 
+fn owned_path(path: std::path::PathBuf) -> camino::Utf8PathBuf {
+    camino::Utf8PathBuf::from_path_buf(path).expect("adapter paths are valid UTF-8")
+}
+
 pub(crate) fn convert_call(call: adapter::AdapterCallSemantic) -> SemanticCall {
     SemanticCall {
         conditions: call.conditions,
@@ -145,7 +168,7 @@ pub(crate) fn convert_call(call: adapter::AdapterCallSemantic) -> SemanticCall {
         forwarded: call.forwarded,
         poll_arguments: call.poll_arguments.into_iter().map(convert_param).collect(),
         nonblocking_socket: call.nonblocking_socket,
-        definition_path: call.definition_path.as_deref().map(utf8_path),
+        definition_path: call.definition_path.map(owned_path),
         reason: call.reason,
         enclosing_qualified_name: call.enclosing_qualified_name,
         expression: call.expression,

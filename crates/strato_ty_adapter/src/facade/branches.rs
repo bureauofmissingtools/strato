@@ -523,6 +523,9 @@ impl SemanticCollector<'_, '_> {
         module: &'a ParsedModuleRef,
         arg: &'a Expr,
     ) -> Option<&'a Expr> {
+        if self.objects.type_mutation && arg.is_name_expr() {
+            return None;
+        }
         let db = self.model.db();
         let mut scope = self.model.scope(arg.into())?;
         // Eager comprehensions execute in this invocation. Only look through
@@ -554,9 +557,6 @@ impl SemanticCollector<'_, '_> {
             }
             if depth == 0 {
                 def.scope(db).node(db).as_function()?;
-                if self.objects.type_mutation {
-                    return None;
-                }
             }
             if def.kind(db).is_parameter_def() {
                 return Some(expr);
@@ -602,22 +602,24 @@ impl SemanticCollector<'_, '_> {
             out.forwarded.push((name.to_owned(), format!("!{source}")));
             return;
         }
-        if let Some(value) = self.object(arg) {
-            value.bind(name, out);
-            if arg.is_name_expr() {
-                let module = self.facade.load_module(self.model.file());
-                if let Some(origin) = self.origin(&module, arg) {
-                    scalar_facts(name, origin, out);
-                }
+        if !arg.is_name_expr() {
+            if let Some(value) = self.object(arg) {
+                value.bind(name, out);
+            } else {
+                self.value_facts(name, arg, out);
             }
             return;
         }
-        if !arg.is_name_expr() {
-            self.value_facts(name, arg, out);
+        let module = self.facade.load_module(self.model.file());
+        let origin = self.origin(&module, arg);
+        if let Some(expr) = origin
+            && let Some(value) = self.object_from_origin(expr, 0)
+        {
+            value.bind(name, out);
+            scalar_facts(name, expr, out);
             return;
         }
-        let module = self.facade.load_module(self.model.file());
-        match self.origin(&module, arg) {
+        match origin {
             Some(Expr::Name(n)) => out.forwarded.push((name.to_owned(), n.id.to_string())),
             Some(Expr::Call(c)) if !self.raw_tables.is_empty() && self.raw_file_lookup(c) => {
                 out.known.push(predicates::evidence(name, "raw file"));

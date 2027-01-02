@@ -1,6 +1,10 @@
 //! Phase 4 callable graph construction over Strato-owned facts.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use hashbrown::HashMap;
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -22,35 +26,76 @@ pub fn build_call_graph(
     blocking_database: &BlockingDatabase,
     executor_wrappers: &BTreeMap<String, ExecutorWrapperConfig>,
 ) -> CallGraph {
+    let mut builder = declarations(
+        syntax_by_path,
+        semantic_facts,
+        blocking_database,
+        executor_wrappers,
+    );
+    for (path, calls) in &semantic_facts.calls_by_path {
+        builder.add_file_edges(path, calls);
+    }
+    crate::context::index_loop_entries(&mut builder.graph, syntax_by_path, semantic_facts);
+    builder.finish(syntax_by_path, semantic_facts)
+}
+
+type CallBatch = Vec<(Utf8PathBuf, Vec<SemanticCall>)>;
+
+/// The check pipeline has already computed coverage. It can release per-file
+/// call facts as soon as their edges have been built. The public, borrowing
+/// entry point above remains the serial reference.
+pub(crate) fn build_project_graph(
+    syntax: &BTreeMap<Utf8PathBuf, FileSyntax>,
+    facts: &mut SemanticFacts,
+    database: &BlockingDatabase,
+    wrappers: &BTreeMap<String, ExecutorWrapperConfig>,
+) -> CallGraph {
+    let calls = facts.calls_by_path.values().map(Vec::len).sum::<usize>();
+    let workers = (calls / 16_384)
+        .min(8)
+        .min(std::thread::available_parallelism().map_or(1, usize::from));
+    if workers < 2 || facts.calls_by_path.len() < 2 {
+        return build_call_graph(syntax, facts, database, wrappers);
+    }
+    let mut builder = declarations(syntax, facts, database, wrappers);
+    // Loop ownership needs declarations and original calls, never edges.
+    crate::context::index_loop_entries(&mut builder.graph, syntax, facts);
+    builder.parallel_edges(
+        std::mem::take(&mut facts.calls_by_path),
+        calls.div_ceil(workers),
+    );
+    builder.finish(syntax, facts)
+}
+
+fn declarations<'a>(
+    syntax_by_path: &BTreeMap<Utf8PathBuf, FileSyntax>,
+    semantic_facts: &SemanticFacts,
+    blocking_database: &'a BlockingDatabase,
+    executor_wrappers: &'a BTreeMap<String, ExecutorWrapperConfig>,
+) -> GraphBuilder<'a> {
     let mut builder = GraphBuilder {
         graph: CallGraph::default(),
+        shared: None,
         blocking_database,
-        executor_wrappers: executor_wrappers.clone(),
-        stubs: BTreeMap::new(),
+        executor_wrappers: Cow::Borrowed(executor_wrappers),
+        stubs: Cow::Owned(BTreeMap::new()),
         external_nodes: HashMap::new(),
     };
     let effects = classify_annotations(syntax_by_path, semantic_facts);
     builder.register_stubs(syntax_by_path, semantic_facts, &effects);
     builder.register_callable_nodes(syntax_by_path, semantic_facts, &effects);
-    builder.executor_wrappers.extend(effects.executor_wrappers);
-    for (path, calls) in &semantic_facts.calls_by_path {
-        builder.add_file_edges(path, calls);
+    if !effects.executor_wrappers.is_empty() {
+        builder
+            .executor_wrappers
+            .to_mut()
+            .extend(effects.executor_wrappers);
     }
-    builder.graph.finish_edges();
-    crate::overrides::source::apply(
-        &mut builder.graph,
-        syntax_by_path,
-        semantic_facts,
-        blocking_database,
-    );
-    crate::context::index_loop_entries(&mut builder.graph, syntax_by_path, semantic_facts);
-    builder.graph.index_caches(semantic_facts);
-    builder.graph.index_imports(semantic_facts);
-    builder.graph
+    builder
 }
 
 /// A stub may describe a selected implementation, or merely an external library.
 /// Neither a stub signature nor its placeholder body is itself executable.
+#[derive(Clone)]
 struct Stub {
     reason: Option<String>,
     status: BlockingStatus,
@@ -60,15 +105,123 @@ struct Stub {
 
 struct GraphBuilder<'a> {
     graph: CallGraph,
+    // In worker mode declarations are immutable and shared. Only additional
+    // external aliases and the edges themselves are local to this builder.
+    shared: Option<&'a CallGraph>,
     blocking_database: &'a BlockingDatabase,
-    executor_wrappers: BTreeMap<String, ExecutorWrapperConfig>,
-    stubs: BTreeMap<String, Stub>,
+    executor_wrappers: Cow<'a, BTreeMap<String, ExecutorWrapperConfig>>,
+    stubs: Cow<'a, BTreeMap<String, Stub>>,
     // Only alias resolution is shared. Call-site guards, callback forwarding
     // and nonblocking exceptions still depend on the particular invocation.
     external_nodes: HashMap<&'a BTreeSet<String>, Option<NodeId>>,
 }
 
 impl<'a> GraphBuilder<'a> {
+    fn finish(
+        mut self,
+        syntax: &BTreeMap<Utf8PathBuf, FileSyntax>,
+        facts: &SemanticFacts,
+    ) -> CallGraph {
+        self.graph.finish_edges();
+        crate::overrides::source::apply(&mut self.graph, syntax, facts, self.blocking_database);
+        self.graph.index_caches(facts);
+        self.graph.index_imports(facts);
+        self.graph
+    }
+
+    fn parallel_edges(&mut self, calls: BTreeMap<Utf8PathBuf, Vec<SemanticCall>>, limit: usize) {
+        let mut batches = Vec::new();
+        let mut batch = Vec::new();
+        let mut count = 0;
+        for (path, rows) in calls {
+            count += rows.len();
+            batch.push((path, rows));
+            if count >= limit {
+                batches.push(std::mem::take(&mut batch));
+                count = 0;
+            }
+        }
+        if !batch.is_empty() {
+            batches.push(batch);
+        }
+        let parts = std::thread::scope(|scope| {
+            let parent = &*self;
+            let tasks = batches
+                .iter_mut()
+                .map(|batch| {
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, move || parent.partition(&std::mem::take(batch)))
+                })
+                .collect::<Vec<_>>();
+            tasks
+                .into_iter()
+                .map(|task| {
+                    task.ok().map(|handle| {
+                        handle
+                            .join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        // A failed spawn leaves its batch untouched. Rebuild that part on
+        // this thread, retaining the same global encounter order.
+        let parts: Vec<_> = parts
+            .into_iter()
+            .zip(batches)
+            .map(|(part, batch)| part.unwrap_or_else(|| self.partition(&batch)))
+            .collect();
+        let base = self.graph.nodes().len();
+        self.graph
+            .reserve_edges(parts.iter().map(|p| p.edges().len()).sum());
+        for part in parts {
+            self.graph.join_edges(base, part);
+        }
+    }
+
+    fn partition(&self, batch: &CallBatch) -> CallGraph {
+        let mut part = GraphBuilder {
+            shared: Some(&self.graph),
+            graph: CallGraph::default(),
+            blocking_database: self.blocking_database,
+            executor_wrappers: Cow::Borrowed(&self.executor_wrappers),
+            stubs: Cow::Borrowed(&self.stubs),
+            external_nodes: HashMap::new(),
+        };
+        for (path, calls) in batch {
+            part.add_file_edges(path, calls);
+        }
+        part.graph
+    }
+
+    fn base(&self) -> usize {
+        self.shared.map_or(0, |graph| graph.nodes().len())
+    }
+
+    fn node_id(&self, key: &str) -> Option<NodeId> {
+        self.shared
+            .and_then(|g| g.node_id(key))
+            .or_else(|| self.graph.node_id(key).map(|id| NodeId(self.base() + id.0)))
+    }
+
+    fn node(&self, id: NodeId) -> &crate::graph::CallGraphNode {
+        if let Some(shared) = self.shared
+            && id.0 < shared.nodes().len()
+        {
+            return &shared.nodes()[id.0];
+        }
+        &self.graph.nodes()[id.0 - self.base()]
+    }
+
+    fn database_name(&self, id: NodeId) -> &str {
+        if let Some(shared) = self.shared
+            && id.0 < shared.nodes().len()
+        {
+            return shared.database_name(id);
+        }
+        self.graph.database_name(NodeId(id.0 - self.base()))
+    }
+
     fn register_stubs(
         &mut self,
         syntax_by_path: &BTreeMap<Utf8PathBuf, FileSyntax>,
@@ -89,7 +242,7 @@ impl<'a> GraphBuilder<'a> {
                     &function.qualified_name,
                     effects.kinds.get(&key).copied(),
                 );
-                let stub = self.stubs.entry(name.clone()).or_insert(Stub {
+                let stub = self.stubs.to_mut().entry(name.clone()).or_insert(Stub {
                     reason: None,
                     status: BlockingStatus::Unknown,
                     implementation: None,
@@ -103,7 +256,9 @@ impl<'a> GraphBuilder<'a> {
                     }
                 }
                 if let Some(wrapper) = effects.executor_wrappers.get(&key) {
-                    self.executor_wrappers.insert(name, wrapper.clone());
+                    self.executor_wrappers
+                        .to_mut()
+                        .insert(name, wrapper.clone());
                 }
             }
         }
@@ -115,22 +270,26 @@ impl<'a> GraphBuilder<'a> {
         facts: &SemanticFacts,
         effects: &AnnotationEffects,
     ) {
-        let mut functions = syntax_by_path
+        // BTreeMap iteration already gives each path its canonical rank.
+        // Compare that integer for the many shared names (notably <module>).
+        let files: Vec<_> = syntax_by_path
             .iter()
-            .filter(|(_, syntax)| syntax.kind == FileKind::Source)
-            .flat_map(|(path, syntax)| {
-                syntax
-                    .functions
-                    .iter()
-                    .map(move |function| (path, function))
+            .filter(|(_, file)| file.kind == FileKind::Source)
+            .collect();
+        let mut functions = files
+            .iter()
+            .enumerate()
+            .flat_map(|(index, (_, file))| {
+                file.functions.iter().map(move |function| (index, function))
             })
             .collect::<Vec<_>>();
-        functions.sort_by_key(|(path, f)| (&f.qualified_name, *path, f.location));
+        functions.sort_by_key(|(index, f)| (&f.qualified_name, *index, f.location));
         self.graph.reserve_declarations(functions.len());
         let has_config = !self.blocking_database.configured_entries.is_empty()
             || !self.blocking_database.blocking_modules.is_empty();
         let need_public_name = has_config || !self.stubs.is_empty();
-        for (path, function) in functions {
+        for (index, function) in functions {
+            let path = files[index].0;
             let identity = definition_key(path, function);
             let kind = effects
                 .kinds
@@ -145,7 +304,9 @@ impl<'a> GraphBuilder<'a> {
                 .as_ref()
                 .filter(|_| has_config && function.qualified_name != "<module>")
                 .filter(|name| self.blocking_database.matches_configured_target(name));
-            let stub = public.as_ref().and_then(|name| self.stubs.get_mut(name));
+            let stub = public
+                .as_ref()
+                .and_then(|name| self.stubs.to_mut().get_mut(name));
             let annotation = annotated_status(
                 effects
                     .statuses
@@ -213,7 +374,7 @@ impl<'a> GraphBuilder<'a> {
             if caller.is_none() || &key[prefix..] != owner {
                 key.truncate(prefix);
                 key.push_str(owner);
-                caller = self.graph.node_id(&key);
+                caller = self.node_id(&key);
             }
             if let Some(from) = caller {
                 self.add_semantic_edge(from, call);
@@ -242,7 +403,6 @@ impl<'a> GraphBuilder<'a> {
             && let Some(to) = self.node_for_target(target)
         {
             let via = self
-                .graph
                 .node_id(name)
                 .unwrap_or_else(|| self.ensure_external_node(name, BlockingStatus::Unknown));
             self.graph.add_edge(CallEdge {
@@ -271,13 +431,13 @@ impl<'a> GraphBuilder<'a> {
         let Some(to) = self.node_for_target(&call.target) else {
             return;
         };
-        let Some(kind) = edge_kind(call.kind, self.graph.nodes()[to.0].kind) else {
+        let Some(kind) = edge_kind(call.kind, self.node(to).kind) else {
             return;
         };
-        if call.kind == SemanticCallKind::ImplicitDunder && self.graph.nodes()[to.0].is_async {
+        if call.kind == SemanticCallKind::ImplicitDunder && self.node(to).is_async {
             self.graph.implicit_async.insert(to);
         }
-        if self.graph.nodes()[to.0].blocking_status != BlockingStatus::KnownNonBlocking {
+        if self.node(to).blocking_status != BlockingStatus::KnownNonBlocking {
             for invocation in &call.invoked {
                 let selector = &invocation.selector;
                 if wrapper
@@ -320,7 +480,7 @@ impl<'a> GraphBuilder<'a> {
         kind: EdgeKind,
         mut conditions: crate::rules::Conditions,
     ) {
-        let name = self.graph.database_name(to);
+        let name = self.database_name(to);
         if !self.blocking_database.rules.is_empty()
             && let Some(rule) = self
                 .blocking_database
@@ -341,13 +501,12 @@ impl<'a> GraphBuilder<'a> {
                 }
                 crate::rules::require_difference(call, key, value, &mut guard)
             });
-            if self.graph.nodes()[to.0].location.is_none() {
+            if self.node(to).location.is_none() {
                 if !active {
                     return;
                 }
                 conditions = guard;
-            } else if active && self.graph.nodes()[to.0].blocking_status == BlockingStatus::Unknown
-            {
+            } else if active && self.node(to).blocking_status == BlockingStatus::Unknown {
                 // A declaration adds a separate possible wait. Preserve the body even on a poll.
                 let root =
                     self.ensure_external_node(&rule.entry.name, BlockingStatus::KnownBlocking);
@@ -420,11 +579,8 @@ impl<'a> GraphBuilder<'a> {
             SemanticTarget::FirstPartyDefinition(_) if self.executor_wrappers.is_empty() => None,
             SemanticTarget::FirstPartyDefinition(key) => configured(key).or_else(|| {
                 let module = call.module_name.as_ref()?;
-                let node = self.graph.node_id(key)?;
-                configured(&format!(
-                    "{module}.{}",
-                    self.graph.nodes()[node.0].qualified_name
-                ))
+                let node = self.node_id(key)?;
+                configured(&format!("{module}.{}", self.node(node).qualified_name))
             }),
             SemanticTarget::Unknown => None,
         }
@@ -432,7 +588,7 @@ impl<'a> GraphBuilder<'a> {
 
     fn node_for_target(&mut self, target: &'a SemanticTarget) -> Option<NodeId> {
         match target {
-            SemanticTarget::FirstPartyDefinition(definition) => self.graph.node_id(definition),
+            SemanticTarget::FirstPartyDefinition(definition) => self.node_id(definition),
             SemanticTarget::ExternalQualifiedNames(names) => {
                 if let Some(id) = self.external_nodes.get(names) {
                     return *id;
@@ -487,13 +643,14 @@ impl<'a> GraphBuilder<'a> {
     }
 
     fn ensure_external_node(&mut self, alias: &str, status: BlockingStatus) -> NodeId {
-        self.graph.add_node(
+        let id = self.graph.add_node(
             alias.to_string(),
             CallableKind::Function,
             false,
             None,
             status,
-        )
+        );
+        NodeId(self.base() + id.0)
     }
 }
 
@@ -617,4 +774,59 @@ pub(crate) fn apply_property_dispatch(
     }
     graph.finish_edges();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_call_graph, declarations};
+    use crate::{AnalysisOptions, discovery, parser, semantics};
+    use std::fs;
+
+    #[test]
+    fn ordered_merge_preserves_aliases_callbacks_and_stub_origins() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("stubs")).unwrap();
+        // Put the same external roots into different slots of each
+        // partition and exercise remapping of both callback and via IDs.
+        for (file, source) in [
+            ("pyproject.toml", "[tool.strato]\nstub_paths = ['stubs']\n"),
+            (
+                "stubs/remote.pyi",
+                "from strato import blocking\n@blocking\ndef fetch() -> bytes: ...\n",
+            ),
+            (
+                "tasks.py",
+                "import asyncio, time, remote\nasync def fetch():\n    await asyncio.to_thread(time.sleep, 1)\n    return remote.fetch()\n",
+            ),
+            (
+                "queueing.py",
+                "import asyncio, time, remote\nasync def prepare():\n    remote.fetch()\n    time.sleep(2)\n    await asyncio.to_thread(time.sleep, 3)\n",
+            ),
+            (
+                "client.py",
+                "import os, time, tasks\nasync def run():\n    time.sleep(4)\n    os.listdir('.')\n    return await tasks.fetch()\n",
+            ),
+        ] {
+            fs::write(root.join(file), source).unwrap();
+        }
+
+        let manifest = discovery::discover_project(root, &AnalysisOptions::defaults()).unwrap();
+        let parsed = parser::parse_project(&manifest).unwrap();
+        let mut facts = semantics::analyze_semantics(&parsed).unwrap();
+        let syntax = &parsed.syntax_by_path;
+        let database = &manifest.blocking_database;
+        let wrappers = &manifest.escape_hatch_config.executor_wrappers;
+        let expected = build_call_graph(syntax, &facts, database, wrappers);
+        assert!(
+            expected
+                .edges()
+                .iter()
+                .any(|edge| edge.protected && edge.via.is_some())
+        );
+        assert!(expected.stub_origins().next().is_some());
+        let mut builder = declarations(syntax, &facts, database, wrappers);
+        builder.parallel_edges(std::mem::take(&mut facts.calls_by_path), 1);
+        assert_eq!(builder.finish(syntax, &facts), expected);
+    }
 }

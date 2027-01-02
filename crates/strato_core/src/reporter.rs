@@ -2,17 +2,18 @@
 
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
 };
 
 use camino::{Utf8Path, Utf8PathBuf};
+use hashbrown::{HashMap, HashSet};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
     context::{ContextIndex, ExecutionContext},
     graph::{CallGraph, EdgeKind, NodeId},
-    propagator::{BlockingReason, ChainLink, PropagationResult},
+    propagator::{BlockingReason, ChainLink, PropagationResult, ReportFiles},
     types::{
         AnalysisWarning, BlockingDatabase, DiagnosticSeverity, FileKind, FileSyntax, SourceLocation,
     },
@@ -234,8 +235,7 @@ pub struct ReportWarning {
 }
 
 /// Inputs required to build a deterministic report.
-#[derive(Clone, Copy)]
-pub struct ReportInput<'a> {
+pub struct ReportInput<'a, S = String> {
     /// Project root used for relative output paths.
     pub project_root: &'a Utf8Path,
     /// Final call graph after propagation.
@@ -245,13 +245,22 @@ pub struct ReportInput<'a> {
     /// Syntax facts for first-party location ownership.
     pub syntax_by_path: &'a BTreeMap<Utf8PathBuf, FileSyntax>,
     /// Source text by path for byte-offset to 1-indexed coordinate conversion.
-    pub source_text_by_path: &'a BTreeMap<Utf8PathBuf, String>,
+    pub source_text_by_path: &'a BTreeMap<Utf8PathBuf, S>,
     /// Effective blocking database for help text.
     pub blocking_database: &'a BlockingDatabase,
     /// Recoverable warnings collected by earlier phases.
     pub warnings: &'a [AnalysisWarning],
     /// Configured diagnostic severity.
     pub severity: DiagnosticSeverity,
+}
+
+// All source data is borrowed, regardless of the map's value type.
+impl<S> Copy for ReportInput<'_, S> {}
+
+impl<S> Clone for ReportInput<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 /// Convert propagated blocking facts into deterministic output-facing diagnostics.
@@ -270,7 +279,7 @@ fn first_sync(chain: &[ChainLink]) -> Option<&str> {
 /// Apply policy to individual interventions before grouping. Without a policy,
 /// allocate full diagnostics only for the representatives of each group.
 pub(crate) fn build_report_with_options(
-    input: ReportInput<'_>,
+    input: ReportInput<'_, impl AsRef<str>>,
     group: bool,
     selection: Option<&BTreeSet<String>>,
     mut filter: Option<&mut dyn FnMut(&Diagnostic) -> bool>,
@@ -383,7 +392,7 @@ pub(crate) fn build_report_with_options(
     }
 }
 
-pub(crate) fn report_warnings(input: &ReportInput<'_>) -> Vec<ReportWarning> {
+pub(crate) fn report_warnings(input: &ReportInput<'_, impl AsRef<str>>) -> Vec<ReportWarning> {
     sorted_warnings(input.warnings, input.project_root)
 }
 
@@ -417,7 +426,7 @@ impl ReportContext {
 
     pub(crate) fn selection(
         &self,
-        input: &ReportInput<'_>,
+        input: &ReportInput<'_, impl AsRef<str>>,
         selection: Option<&BTreeSet<String>>,
     ) -> Option<Vec<bool>> {
         selection.map(|files| {
@@ -438,30 +447,32 @@ impl ReportContext {
         })
     }
 
-    pub(crate) fn new(input: &ReportInput<'_>) -> Self {
+    pub(crate) fn new(input: &ReportInput<'_, impl AsRef<str>>) -> Self {
         // Impact planning also needs nonblocking declarations, for example to
         // distinguish helpers with identical file and line selectors.
-        Self::index(input, |_| true)
+        Self::index(input, None)
     }
 
-    fn for_report(input: &ReportInput<'_>) -> Self {
+    fn for_report(input: &ReportInput<'_, impl AsRef<str>>) -> Self {
         let files = input.propagation.report_files(input.graph);
-        Self::index(input, |path| {
-            files.as_ref().is_none_or(|paths| paths.contains(path))
-        })
+        Self::index(input, files.as_ref())
     }
 
-    fn index(input: &ReportInput<'_>, include: impl Fn(&Utf8Path) -> bool) -> Self {
-        // Keep whole files together: repeated lexical definitions, including
-        // nonblocking siblings, contribute to stable fingerprint ordinals.
+    fn index(input: &ReportInput<'_, impl AsRef<str>>, files: Option<&ReportFiles<'_>>) -> Self {
+        let include = |path: &Utf8Path| files.is_none_or(|paths| paths.contains_key(path));
         let sources = input
             .syntax_by_path
             .iter()
             .filter(|(path, _)| include(path));
-        let count = sources
-            .clone()
-            .map(|(_, syntax)| syntax.functions.len())
-            .sum();
+        let count = files.map_or_else(
+            || {
+                sources
+                    .clone()
+                    .map(|(_, syntax)| syntax.functions.len())
+                    .sum()
+            },
+            |paths| paths.values().map(BTreeSet::len).sum(),
+        );
         let mut definitions = HashMap::with_capacity(count);
         let line_starts = input
             .source_text_by_path
@@ -469,7 +480,12 @@ impl ReportContext {
             .filter(|(path, _)| include(path))
             .map(|(path, source)| {
                 let starts = std::iter::once(0)
-                    .chain(source.match_indices('\n').map(|(offset, _)| offset + 1))
+                    .chain(
+                        source
+                            .as_ref()
+                            .match_indices('\n')
+                            .map(|(offset, _)| offset + 1),
+                    )
                     .collect();
                 (path.clone(), starts)
             })
@@ -484,18 +500,26 @@ impl ReportContext {
                 continue;
             };
             let starts = &line_starts[path];
+            let names = files.and_then(|paths| {
+                let offsets = paths.get(path.as_path())?;
+                relevant_names(syntax, &module, offsets)
+            });
             for function in &syntax.functions {
+                let display_name =
+                    first_party_display_name(&module, &function.qualified_name, function.is_async);
+                if names
+                    .as_ref()
+                    .is_some_and(|names| !names.contains(lexical_name(&display_name).as_ref()))
+                {
+                    continue;
+                }
                 if let Some(location) =
-                    indexed_location(&relative, function.location, source, starts)
+                    indexed_location(&relative, function.location, source.as_ref(), starts)
                 {
                     let identity = crate::types::definition_key(path, function);
                     let definition = DefinitionLocation {
                         path: path.clone(),
-                        display_name: first_party_display_name(
-                            &module,
-                            &function.qualified_name,
-                            function.is_async,
-                        ),
+                        display_name,
                         location,
                         is_async: function.is_async,
                     };
@@ -538,7 +562,7 @@ impl ReportContext {
 /// unrelated edits, and relocation of the checkout. Use the lexical name so
 /// repeated definitions or anonymous functions cannot mask each other.
 fn site_occurrences(
-    input: &ReportInput<'_>,
+    input: &ReportInput<'_, impl AsRef<str>>,
     definitions: &HashMap<String, DefinitionLocation>,
 ) -> Vec<((SourceLocation, NodeId), usize)> {
     let mut by_id = vec![None; input.graph.nodes().len()];
@@ -570,7 +594,11 @@ fn site_occurrences(
             continue;
         };
         let next = counts
-            .entry((definition.path.as_str(), definition.lexical_name(), expr))
+            .entry((
+                definition.path.as_str(),
+                lexical_name(&definition.display_name),
+                expr,
+            ))
             .or_insert(0);
         *occurrence = *next;
         *next += 1;
@@ -579,20 +607,21 @@ fn site_occurrences(
 }
 
 fn expression<'a>(
-    input: &ReportInput<'a>,
+    input: &ReportInput<'a, impl AsRef<str>>,
     definition: &DefinitionLocation,
     site: SourceLocation,
 ) -> Option<&'a str> {
     input
         .source_text_by_path
         .get(&definition.path)?
+        .as_ref()
         .get(site.start as usize..site.end as usize)
 }
 
 fn site_fingerprint(
     link: &ChainLink,
     target: &str,
-    input: &ReportInput<'_>,
+    input: &ReportInput<'_, impl AsRef<str>>,
     context: &ReportContext,
 ) -> Option<String> {
     let site = link.call_site_location?;
@@ -607,7 +636,7 @@ fn site_fingerprint(
     let identity = (
         "strato.site.v1",
         &definition.location.file,
-        definition.lexical_name(),
+        lexical_name(&definition.display_name),
         expr,
         ordinal,
         target,
@@ -625,26 +654,52 @@ struct DefinitionLocation {
     is_async: bool,
 }
 
-impl DefinitionLocation {
-    // Lambda identities and some nested names contain source byte offsets.
-    // Keep them in the rendered chain, but never hash the offsets.
-    fn lexical_name(&self) -> std::borrow::Cow<'_, str> {
-        if !self.display_name.contains('@') {
-            return self.display_name.as_str().into();
-        }
-        self.display_name
-            .split('.')
-            .map(|part| part.split_once('@').map_or(part, |(name, _)| name))
-            .collect::<Vec<_>>()
-            .join(".")
-            .into()
+// Include all definitions sharing the same displayed lexical name. An
+// unreachable sibling can still precede a reported expression in source
+// order and contribute to its fingerprint ordinal.
+fn relevant_names(
+    syntax: &FileSyntax,
+    module: &str,
+    offsets: &BTreeSet<u32>,
+) -> Option<HashSet<String>> {
+    if offsets.len() >= syntax.functions.len() {
+        return None;
     }
+    Some(
+        syntax
+            .functions
+            .iter()
+            .filter(|function| offsets.contains(&function.location.start))
+            .map(|function| {
+                let name =
+                    first_party_display_name(module, &function.qualified_name, function.is_async);
+                if name.contains('@') {
+                    lexical_name(&name).into_owned()
+                } else {
+                    name
+                }
+            })
+            .collect(),
+    )
+}
+
+// Lambda identities and some nested names contain source byte offsets.
+// Keep them in the rendered chain, but never hash the offsets.
+fn lexical_name(name: &str) -> std::borrow::Cow<'_, str> {
+    if !name.contains('@') {
+        return name.into();
+    }
+    name.split('.')
+        .map(|part| part.split_once('@').map_or(part, |(name, _)| name))
+        .collect::<Vec<_>>()
+        .join(".")
+        .into()
 }
 
 pub(crate) fn diagnostic_for_reason(
     node_id: NodeId,
     reason: &BlockingReason,
-    input: &ReportInput<'_>,
+    input: &ReportInput<'_, impl AsRef<str>>,
     context: &ReportContext,
 ) -> Option<Diagnostic> {
     let chain = async_first_party_chain(reason)?;
@@ -727,7 +782,7 @@ pub(crate) fn diagnostic_for_reason(
 fn adjust_bare_property_location(
     location: &mut ReportLocation,
     link: &ChainLink,
-    input: &ReportInput<'_>,
+    input: &ReportInput<'_, impl AsRef<str>>,
     context: &ReportContext,
 ) {
     let Some(definition) = context.definitions.get(&link.function_name) else {
@@ -744,7 +799,7 @@ fn adjust_bare_property_location(
     else {
         return;
     };
-    let Some(source_line) = source[start..].lines().next() else {
+    let Some(source_line) = source.as_ref()[start..].lines().next() else {
         return;
     };
     let Some((before, after)) = link.call_site_location.and_then(|site| {
@@ -830,7 +885,7 @@ fn select_async_boundary(chain: &[ChainLink]) -> Option<&ChainLink> {
 fn location_for_link(
     link: &ChainLink,
     project_root: &Utf8Path,
-    source_text_by_path: &BTreeMap<Utf8PathBuf, String>,
+    source_text_by_path: &BTreeMap<Utf8PathBuf, impl AsRef<str>>,
     context: &ReportContext,
 ) -> Option<ReportLocation> {
     let definition = context.definitions.get(&link.function_name)?;
@@ -849,17 +904,15 @@ fn report_chain(
     root_name: &str,
     context: &ReportContext,
 ) -> Vec<ReportChainLink> {
-    let mut entries = chain
-        .iter()
-        .map(|link| {
-            chain_entry(
-                &link.function_name,
-                link.is_async,
-                link.is_first_party,
-                context,
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut entries = Vec::with_capacity(chain.len() + 1);
+    for link in chain {
+        entries.push(chain_entry(
+            &link.function_name,
+            link.is_async,
+            link.is_first_party,
+            context,
+        ));
+    }
     entries.push(chain_entry(root_name, false, false, context));
     entries
 }
@@ -893,7 +946,7 @@ fn related_locations(
     code: ErrorCode,
     root_name: &str,
     context: &ReportContext,
-    input: &ReportInput<'_>,
+    input: &ReportInput<'_, impl AsRef<str>>,
 ) -> Vec<RelatedLocation> {
     let mut locations = Vec::new();
     if let Some(async_definition) = context.definitions.get(&chain[0].function_name) {
@@ -911,12 +964,12 @@ fn related_locations(
         ErrorCode::Strato002 => {
             for link in chain.iter().skip(1).filter(|link| link.is_first_party) {
                 if let Some(definition) = context.definitions.get(&link.function_name) {
-                    let mut location = definition.location.clone();
-                    location.column = 1;
-                    locations.push(related(
-                        &location,
+                    let mut site = related(
+                        &definition.location,
                         format!("{} defined here", definition.display_name),
-                    ));
+                    );
+                    site.column = 1;
+                    locations.push(site);
                 }
             }
             if let Some(boundary) = select_async_boundary(chain)
@@ -1102,10 +1155,10 @@ fn location_for(
     path: &Utf8Path,
     source_location: SourceLocation,
     project_root: &Utf8Path,
-    source_text_by_path: &BTreeMap<Utf8PathBuf, String>,
+    source_text_by_path: &BTreeMap<Utf8PathBuf, impl AsRef<str>>,
     line_starts: &BTreeMap<Utf8PathBuf, Vec<usize>>,
 ) -> Option<ReportLocation> {
-    let source = source_text_by_path.get(path)?;
+    let source = source_text_by_path.get(path)?.as_ref();
     let starts = line_starts.get(path)?;
     indexed_location(
         &relative_path(path, project_root),
@@ -1141,11 +1194,11 @@ pub(crate) fn relative_path(path: &Utf8Path, project_root: &Utf8Path) -> String 
     // distinct filesystem roots (e.g. Windows drive letters) need full paths.
     for (levels, ancestor) in project_root.ancestors().enumerate() {
         if let Ok(suffix) = path.strip_prefix(ancestor) {
-            return format!(
-                "{}{}",
-                "../".repeat(levels),
-                suffix.as_str().replace('\\', "/")
-            );
+            let relative = suffix.as_str().replace('\\', "/");
+            if levels == 0 {
+                return relative;
+            }
+            return format!("{}{relative}", "../".repeat(levels));
         }
     }
     path.as_str().replace('\\', "/")
@@ -1380,13 +1433,33 @@ mod tests {
     }
 
     #[test]
+    fn occurrence_filter_keeps_anonymous_siblings_with_distinct_offsets() {
+        let path = Utf8PathBuf::from("/workspace/main.py");
+        let source = "one = lambda: invoke()\ntwo = lambda: invoke()\ndef other(): pass\n";
+        let first = loc(source, "lambda");
+        let second = loc_last(source, "lambda");
+        let sources = syntax(
+            &path,
+            vec![
+                ("<lambda>@6", false, first),
+                ("<lambda>@29", false, second),
+                ("other", false, loc(source, "other")),
+            ],
+        );
+        let names = super::relevant_names(&sources[&path], "main", &BTreeSet::from([second.start]))
+            .unwrap();
+        assert!(names.contains("<lambda>"));
+        assert_eq!(names.len(), 1);
+    }
+
+    #[test]
     fn streamed_report_matches_full_index_for_callbacks_stubs_and_redefinitions() {
         let root = Utf8PathBuf::from("/workspace");
         let main = root.join("main.py");
         let wrapper = root.join("path:with:colons/forward.py");
         let stub = root.join("time.pyi");
         let unused = root.join("unused.py");
-        let code = "async def run(): invoke()\nasync def run(): invoke()\n";
+        let code = "async def run(): invoke()\nasync def run(): invoke()\ndef ignored(): pass\n";
         let forward = "def invoke(fn): fn()\n";
         let other = "def unused(): time.sleep()\n";
         let declaration = "def sleep(): ...\n";
@@ -1398,7 +1471,14 @@ mod tests {
         ]);
         let first = loc(code, "run");
         let second = loc_last(code, "run");
-        let mut sources = syntax(&main, vec![("run", true, first), ("run", true, second)]);
+        let mut sources = syntax(
+            &main,
+            vec![
+                ("run", true, first),
+                ("run", true, second),
+                ("ignored", false, loc(code, "ignored")),
+            ],
+        );
         let mut graph = CallGraph::default();
         let mut helper = |path: &Utf8PathBuf, name: &str, site: SourceLocation| {
             sources.extend(syntax(path, vec![(name, false, site)]));
@@ -1447,8 +1527,11 @@ mod tests {
         let files = streamed.report_files(&graph).unwrap();
         assert_eq!(files.len(), 3);
         for path in [&main, &wrapper, &stub] {
-            assert!(files.contains(path.as_path()));
+            assert!(files.contains_key(path.as_path()));
         }
+        let names = super::relevant_names(&sources[&main], "main", &files[main.as_path()]).unwrap();
+        assert!(names.contains("run"));
+        assert!(!names.contains("ignored"));
         let report = |graph, propagation| {
             build_report(ReportInput {
                 project_root: &root,

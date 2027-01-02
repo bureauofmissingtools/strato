@@ -235,7 +235,7 @@ fn definitions(graph: &CallGraph, context: &ReportContext) -> BTreeMap<NodeId, H
 }
 
 struct Search<'a> {
-    input: ReportInput<'a>,
+    input: ReportInput<'a, &'a str>,
     context: ReportContext,
     selected: Option<Vec<bool>>,
     routes: RouteIndex<'a>,
@@ -243,7 +243,11 @@ struct Search<'a> {
 }
 
 impl<'a> Search<'a> {
-    fn new(input: ReportInput<'a>, filter: Filter, selection: Option<&BTreeSet<String>>) -> Self {
+    fn new(
+        input: ReportInput<'a, &'a str>,
+        filter: Filter,
+        selection: Option<&BTreeSet<String>>,
+    ) -> Self {
         let context = ReportContext::new(&input);
         let selected = context.selection(&input, selection);
         Self {

@@ -33,6 +33,7 @@ pub(crate) struct FactMemo {
 #[derive(Default, Debug)]
 struct Generation {
     managers: BTreeSet<String>,
+    graph_only: bool,
     // One entry per ordinal, with the entire dependency prefix on which
     // membership decisions depended. A changed prefix gets a new key.
     rows: HashMap<usize, (Vec<File>, Collection)>,
@@ -156,14 +157,6 @@ impl StratoTyFacade {
             prepared: HashMap::new(),
             cold: !self.has_prior_collection(),
         };
-        if let Some(memo) = &self.project.memo {
-            let mut state = memo.state.lock().unwrap();
-            if state.managers != self.self_returning {
-                state.rows.clear();
-                state.final_rows.clear();
-                state.managers.clone_from(&self.self_returning);
-            }
-        }
         if roots.is_empty() && self.project.memo.is_none() {
             return (self.project_semantics(), enrollment);
         }
@@ -244,6 +237,14 @@ impl StratoTyFacade {
             let db = self.project.db();
             let (key, first) = {
                 let mut state = memo.state.lock().unwrap();
+                // Cloned facades can interleave include and finish calls.
+                // Check the generation under the same lock as the key lookup.
+                if state.graph_only != self.graph_only || state.managers != self.self_returning {
+                    state.graph_only = self.graph_only;
+                    state.rows.clear();
+                    state.final_rows.clear();
+                    state.managers.clone_from(&self.self_returning);
+                }
                 let rows = if finalized {
                     &mut state.final_rows
                 } else {
@@ -371,7 +372,70 @@ impl Enrollment {
     /// Give the caller a chance to release superseded data before making
     /// working copies for dispatch. Only notify it about successful retained
     /// rows. A re-query can still fail and may need the original calls.
-    pub fn finish_with(mut self, mut release: impl FnMut(&FileInfo)) -> ProjectSemantics {
+    pub fn finish_with(self, mut release: impl FnMut(&FileInfo)) -> ProjectSemantics {
+        self.finish_inner(|file, row| {
+            release(file);
+            row
+        })
+    }
+
+    /// Perform final dispatch using the working calls from the unmodified
+    /// project-only result of this enrollment. Keep its original coverage and
+    /// any calls the caller needs to compare against the final result. Rows
+    /// that require a re-query keep all calls in case that query fails.
+    pub fn finish_reusing(
+        self,
+        initial: &mut ProjectSemantics,
+        eligible: impl Fn(&FileInfo) -> bool,
+        mut preserve: impl FnMut(&FileInfo, &AdapterCallSemantic) -> bool,
+    ) -> ProjectSemantics {
+        self.finish_inner(|file, row| {
+            let Some((previous, Ok(project))) = initial.get_mut(file.id().index()) else {
+                return row;
+            };
+            if previous != file || !eligible(file) {
+                return row;
+            }
+            if Arc::strong_count(&row) == 1 {
+                // A one-shot query already owns the pristine calls.
+                project.calls.retain(|call| preserve(file, call));
+                project.calls.shrink_to_fit();
+                return row;
+            }
+            let mut calls = std::mem::take(&mut project.calls);
+            project
+                .calls
+                .extend(calls.iter().filter(|call| preserve(file, call)).cloned());
+            let original = &row.facts;
+            project.dispatch.restore_calls(&mut calls, &original.calls);
+            // Salsa keeps the pristine row. Reconstruct its metadata around
+            // the existing call buffer rather than cloning every argument,
+            // target, binding, predicate and expression a second time.
+            let facts = AdapterFileSemantics {
+                caches: original.caches.clone(),
+                submitted: original.submitted.clone(),
+                dispatch: original.dispatch.clone(),
+                unselected_definitions: original.unselected_definitions.clone(),
+                unresolved_sites: original.unresolved_sites.clone(),
+                unresolved_calls: original.unresolved_calls,
+                module_name: original.module_name.clone(),
+                startup_imports: original.startup_imports.clone(),
+                unresolved_imports: original.unresolved_imports.clone(),
+                file: original.file,
+                path: original.path.clone(),
+                calls,
+            };
+            Arc::new(Collected {
+                facts,
+                external: HashSet::new(),
+            })
+        })
+    }
+
+    fn finish_inner(
+        mut self,
+        mut retained_row: impl FnMut(&FileInfo, Arc<Collected>) -> Arc<Collected>,
+    ) -> ProjectSemantics {
         self.collected.retain(|_, row| {
             !row.external
                 .iter()
@@ -383,11 +447,9 @@ impl Enrollment {
             .files()
             .into_iter()
             .map(|f| {
-                let row = retained.remove(&f.id().index());
-                if row.is_some() {
-                    release(&f);
-                }
-                row
+                retained
+                    .remove(&f.id().index())
+                    .map(|row| retained_row(&f, row))
             })
             .collect::<Vec<_>>();
         let files = self.facade.map_files(|facade, file| {
@@ -452,6 +514,47 @@ mod tests {
         // project member. Keep the caller's original calls in case of error.
         assert!(!released.contains(&caller.into_std_path_buf()));
         assert_eq!(files, facade.project_semantics());
+    }
+
+    #[test]
+    fn reusing_working_calls_replays_dispatch_without_doubling_specializations() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
+        let caller = root.join("app.py");
+        let stable = root.join("stable.py");
+        let dependency = root.join("worker.py");
+        // The call with concrete evidence precedes the forwarding edge.
+        // Registration must handle forwarders encountered later in the file.
+        let code = "class Reader:\n    def read(self): return 1\n\ndef use(): return relay(Reader())\ndef relay(reader): return helper(reader)\ndef helper(reader): return reader.read()\n";
+        let source = "from worker import work\nasync def main(): work()\n";
+        fs::write(&caller, source).unwrap();
+        fs::write(&stable, code).unwrap();
+        fs::write(&dependency, "from stable import helper\nclass Other:\n    def read(self): return 2\ndef work(): helper(Other())\n").unwrap();
+        let sources = BTreeMap::from([
+            (caller.clone(), Arc::new(source.to_owned())),
+            (stable.clone(), Arc::new(code.to_owned())),
+        ]);
+        let project =
+            StratoProject::resume(None, root.as_std_path(), &sources, &[], &[], "3.12").unwrap();
+        let mut facade = StratoTyFacade::new(project);
+        let (mut initial, mut enrollment) = facade.begin_enrollment(std::slice::from_ref(&root));
+        let stable_before = initial[1].1.as_ref().unwrap().clone();
+        let raw = &enrollment.collected[&1].facts;
+        assert!(stable_before.calls.len() > raw.calls.len());
+        let mut restored = stable_before.calls.clone();
+        stable_before
+            .dispatch
+            .restore_calls(&mut restored, &raw.calls);
+        assert_eq!(restored, raw.calls);
+        let original_caller = initial[0].clone();
+        enrollment.include(&dependency).unwrap();
+        facade.include_dependency(&dependency).unwrap();
+        let final_rows = enrollment.finish_reusing(&mut initial, |_| true, |_, _| false);
+        assert_eq!(initial[0], original_caller);
+        let kept = initial[1].1.as_ref().unwrap();
+        assert_eq!(kept.calls, []);
+        assert_eq!(kept.unresolved_sites, stable_before.unresolved_sites);
+        assert_eq!(final_rows, facade.project_semantics());
     }
 
     #[test]

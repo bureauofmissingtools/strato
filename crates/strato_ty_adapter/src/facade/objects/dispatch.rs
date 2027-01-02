@@ -1,7 +1,7 @@
 //! Specialize member lookups only for types delivered to this exact receiver.
 //! The index discovers candidate targets. Traversal still checks the receiver
 //! on each individual route, including when simulating a migration.
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 mod chunked;
 mod fallback;
@@ -29,6 +29,9 @@ pub(crate) struct Dispatch {
     // Only the collector appends sites. Receiver resolution mutates calls,
     // so its working copies can share this index with the tracked file.
     sites: Arc<Vec<Site>>,
+    // Dispatch can replace a call, add guards or append specializations.
+    // Record in-place changes so the next pass can reuse the untouched calls.
+    rewritten: Vec<usize>,
     stored: Vec<(usize, String, String)>,
     sqlite_apis: bool,
     resources: resources::Resources,
@@ -36,6 +39,16 @@ pub(crate) struct Dispatch {
 }
 
 impl Dispatch {
+    pub(in crate::facade) fn restore_calls(&self, calls: &mut Vec<Call>, pristine: &[Call]) {
+        calls.truncate(pristine.len());
+        for &index in &self.rewritten {
+            // Appended specializations have already been truncated.
+            if let Some(original) = pristine.get(index) {
+                calls[index].clone_from(original);
+            }
+        }
+    }
+
     pub(in crate::facade) fn new(source: &str) -> Self {
         Self {
             sqlite_apis: source.contains("sqlite3"),
@@ -349,22 +362,57 @@ struct Uses {
 
 #[derive(Default)]
 struct Flow {
-    uses: BTreeMap<String, Uses>,
-    // A binding is visited once per function, field path and concrete class.
-    pending: VecDeque<(String, Evidence)>,
+    // IDs are assigned in source traversal order. Never derive an edge or
+    // evidence order by iterating the lookup table.
+    ids: HashMap<String, usize>,
+    uses: Vec<Uses>,
+    pending: VecDeque<(usize, Evidence)>,
 }
 
 impl Flow {
+    fn register(&mut self, caller: String) -> usize {
+        *self.ids.entry(caller).or_insert_with(|| {
+            let id = self.uses.len();
+            self.uses.push(Uses::default());
+            id
+        })
+    }
+
+    fn lookup(&self, name: &str) -> Option<&Uses> {
+        self.ids.get(name).map(|&id| &self.uses[id])
+    }
+
+    fn seed(&mut self, files: &[&mut AdapterFileSemantics]) {
+        // Only parameter-dependent sites and forwarders can consume evidence.
+        // Register all forwarders before sending anything so a later-declared
+        // helper still sees an earlier incoming call. Specialized edges are
+        // emitted only by callers already registered for a site.
+        let mut edges = Vec::new();
+        for (i, file) in files.iter().enumerate() {
+            for (j, call) in file.calls.iter().enumerate() {
+                if (call.bindings.is_empty() && call.forwarded.is_empty())
+                    || call.target.definition().is_none()
+                    || call.enclosing_qualified_name.is_none()
+                {
+                    continue;
+                }
+                let owner = (!call.forwarded.is_empty())
+                    .then(|| self.register(caller(file, call).expect("caller checked")));
+                edges.push((owner, (i, j)));
+            }
+        }
+        for (owner, (i, j)) in edges {
+            self.edge(owner, (i, j), &files[i].calls[j]);
+        }
+    }
+
     fn send(&mut self, target: &str, path: &str, class: &str) {
+        let Some(&id) = self.ids.get(target) else {
+            return;
+        };
         let evidence = (path.to_owned(), class.to_owned());
-        if self
-            .uses
-            .entry(target.to_owned())
-            .or_default()
-            .seen
-            .insert(evidence.clone())
-        {
-            self.pending.push_back((target.to_owned(), evidence));
+        if self.uses[id].seen.insert(evidence.clone()) {
+            self.pending.push_back((id, evidence));
         }
     }
 
@@ -379,7 +427,7 @@ impl Flow {
         }
     }
 
-    fn edge(&mut self, caller: &str, index: Index, call: &Call) {
+    fn edge(&mut self, caller: Option<usize>, index: Index, call: &Call) {
         let Some(target) = call.target.definition() else {
             return;
         };
@@ -391,7 +439,7 @@ impl Flow {
             }
         }
         if !call.forwarded.is_empty() {
-            let uses = self.uses.entry(caller.to_owned()).or_default();
+            let uses = &mut self.uses[caller.expect("registered forwarder")];
             uses.forwarding.push(index);
             for fact in uses.seen.clone() {
                 self.forward(call, &fact);
@@ -423,7 +471,10 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
             match &site.receiver.source {
                 Source::RawFile | Source::File { .. } => {}
                 Source::Exact(types) => direct.push(((i, j), types[0].clone())),
-                Source::Parameter(_) => flow.uses.entry(caller).or_default().sites.push((i, j)),
+                Source::Parameter(_) => {
+                    let id = flow.register(caller);
+                    flow.uses[id].sites.push((i, j));
+                }
             }
         }
     }
@@ -439,6 +490,7 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
         {
             let original = &mut file.calls[site.index];
             if !site.executes(member) {
+                file.dispatch.rewritten.push(site.index);
                 original.target = ResolvedTarget::Unknown;
                 continue;
             }
@@ -449,11 +501,13 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
                     });
                     file.unresolved_calls = file.unresolved_sites.len();
                 }
+                file.dispatch.rewritten.push(site.index);
                 *original = site.specialize(original, member, None);
             }
         } else if let Some(entry) = classes.get(&class)
             && let Some(call) = site.fallback(entry, &file.calls[site.index])
         {
+            file.dispatch.rewritten.push(site.index);
             file.calls[site.index] = call;
         }
     }
@@ -462,24 +516,15 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
     if flow.uses.is_empty() {
         return;
     }
-    for (i, file) in files.iter().enumerate() {
-        for (j, call) in file.calls.iter().enumerate() {
-            if (call.bindings.is_empty() && call.forwarded.is_empty())
-                || call.target.definition().is_none()
-            {
-                continue;
-            }
-            if let Some(caller) = caller(file, call) {
-                flow.edge(&caller, (i, j), call);
-            }
-        }
-    }
+    flow.seed(files);
     while let Some((caller, evidence)) = flow.pending.pop_front() {
-        for (i, j) in flow.uses[&caller].forwarding.clone() {
+        for k in 0..flow.uses[caller].forwarding.len() {
+            let (i, j) = flow.uses[caller].forwarding[k];
             flow.forward(&files[i].calls[j], &evidence);
         }
         let (path, class) = &evidence;
-        for (i, j) in flow.uses[&caller].sites.clone() {
+        for k in 0..flow.uses[caller].sites.len() {
+            let (i, j) = flow.uses[caller].sites[k];
             let file = &mut *files[i];
             let site = &file.dispatch.sites[j];
             if site.inherited_only
@@ -497,12 +542,13 @@ pub(in crate::facade) fn resolve(files: &mut [&mut AdapterFileSemantics]) {
                 continue;
             }
             let guard = predicates::dispatch(path, class);
+            file.dispatch.rewritten.push(site.index);
             original.conditions.push((guard.clone(), false));
             if !site.executes(member) {
                 continue;
             }
             let call = site.specialize(original, member, Some(&guard));
-            flow.edge(&caller, (i, file.calls.len()), &call);
+            flow.edge(Some(caller), (i, file.calls.len()), &call);
             file.calls.push(call);
         }
     }
@@ -517,24 +563,22 @@ fn reconcile_coverage(
     classes: &BTreeMap<String, Arc<Class>>,
     flow: &Flow,
 ) {
-    let mut inputs = BTreeMap::<&str, Vec<Index>>::new();
+    let mut inputs = vec![Vec::new(); flow.uses.len()];
     for (i, file) in files.iter().enumerate() {
         for (j, call) in file.calls.iter().enumerate() {
             if let Some(target) = call.target.definition()
-                && flow
-                    .uses
-                    .get(target.as_str())
-                    .is_some_and(|uses| !uses.sites.is_empty())
+                && let Some(&id) = flow.ids.get(target.as_str())
+                && !flow.uses[id].sites.is_empty()
             {
-                inputs.entry(target.as_str()).or_default().push((i, j));
+                inputs[id].push((i, j));
             }
         }
     }
     let mut resolved = Vec::new();
-    for (caller, uses) in &flow.uses {
-        let Some(inputs) = inputs.get(caller.as_str()) else {
+    for (uses, inputs) in flow.uses.iter().zip(inputs) {
+        if inputs.is_empty() {
             continue;
-        };
+        }
         for &(i, j) in &uses.sites {
             let site = &files[i].dispatch.sites[j];
             let call = &files[i].calls[site.index];

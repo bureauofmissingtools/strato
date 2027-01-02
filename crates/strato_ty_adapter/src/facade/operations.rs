@@ -78,9 +78,10 @@ impl<'db> SemanticCollector<'_, 'db> {
         // Do not infer contention from a fresh constructor or from a name
         // such as "lock" that might refer to an async or reentrant lock.
         let db = self.model.db();
+        let inferred = receiver.inferred_type(self.model);
         if name == "__enter__"
             && matches!(receiver, Expr::Name(_) | Expr::Attribute(_))
-            && let Some(ty @ Type::NominalInstance(_)) = receiver.inferred_type(self.model)
+            && let Some(ty @ Type::NominalInstance(_)) = inferred
             && let Some(TypeDefinition::StaticClass(class)) =
                 ty.definition(db, &self.model.program_environment())
             && matches!(class.name(db).as_deref(), Some("LockType" | "lock"))
@@ -107,16 +108,16 @@ impl<'db> SemanticCollector<'_, 'db> {
             return;
         }
         let before = self.calls.len();
-        self.emit_member(receiver, name, range, ResolvedTarget::Unknown);
+        self.emit_member(receiver, name, range, inferred);
         // A parameter with local callers is revisited in finish(). Other
         // dynamic expressions have no later opportunity to resolve.
         if before != self.calls.len() || (name == "__next__" && self.known_generator(receiver)) {
             return;
         }
-        if self.unknown_receiver(receiver.inferred_type(self.model)) {
+        if self.unknown_receiver(inferred) {
             self.skipped_protocol(range, name);
         } else if name == "__bool__" {
-            self.emit_member(receiver, "__len__", range, ResolvedTarget::Unknown);
+            self.emit_member(receiver, "__len__", range, inferred);
         }
     }
 
@@ -152,10 +153,7 @@ impl<'db> SemanticCollector<'_, 'db> {
         if !self.facade.project.contains_raw_file(class.file(db)) {
             return;
         }
-        let Some(TypeDefinition::Function(def)) = super::member_types(db, self.model.program(), ty)
-            .get("__iter__")
-            .and_then(|member| member.definition(db, &env))
-        else {
+        let Some(def) = super::members::method(self.model, ty, class, "__iter__") else {
             return;
         };
         let DefinitionKind::Function(f) = def.kind(db) else {

@@ -56,9 +56,21 @@ impl StratoTyFacade {
         model: &SemanticModel<'_>,
         attr: &ast::ExprAttribute,
     ) -> Option<ResolvedTarget> {
+        self.property_accessor_for_type(model, attr, attr.value.inferred_type(model)?)
+    }
+
+    pub(crate) fn property_accessor_for_type(
+        &self,
+        model: &SemanticModel<'_>,
+        attr: &ast::ExprAttribute,
+        receiver: Type<'_>,
+    ) -> Option<ResolvedTarget> {
+        if matches!(receiver, Type::Dynamic(_)) {
+            return None;
+        }
         if matches!(
-            attr.value.inferred_type(model),
-            Some(Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_))
+            receiver,
+            Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)
         ) {
             // Class access returns the descriptor itself.
             return Some(ResolvedTarget::Unknown);

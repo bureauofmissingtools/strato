@@ -180,7 +180,7 @@ impl CallGraph {
         let mut integrations = Vec::new();
         let mut cli = Vec::new();
         for &id in &self.home_assistant_entries {
-            let node = &self.nodes[id.0];
+            let node = &self.nodes()[id.0];
             let Some((path, _)) = node.identity.rsplit_once(':') else {
                 continue;
             };
@@ -206,7 +206,7 @@ impl CallGraph {
                 _ => {}
             }
         }
-        let mut outgoing = vec![vec![]; self.nodes.len()];
+        let mut outgoing = vec![vec![]; self.nodes().len()];
         for edge in self.edges() {
             if edge.from == config && edge.location.start >= *end {
                 integrations.push(edge.to);
@@ -217,7 +217,7 @@ impl CallGraph {
         // A public helper can have multiple lifecycle roles. Intersect
         // completed fills across them. Unclassified entries remain cold.
         let reachable = |mut stack: Vec<NodeId>| {
-            let mut seen = vec![false; self.nodes.len()];
+            let mut seen = vec![false; self.nodes().len()];
             while let Some(node) = stack.pop() {
                 if !std::mem::replace(&mut seen[node.0], true) {
                     stack.extend(&outgoing[node.0]);

@@ -283,7 +283,7 @@ fn check(
 // Borrow all in-memory graph and source data for one consumer. Neither command
 // needs to retain ty, serialize the graph, or run discovery a second time.
 struct AnalysisRun<'a> {
-    input: ReportInput<'a>,
+    input: ReportInput<'a, &'a str>,
     config: &'a types::StratoConfig,
     filter: policy::Filter,
     coverage: coverage::Coverage,
@@ -452,8 +452,9 @@ fn prepare_project<'scope>(
     } else {
         policy::Filter::new(&manifest, &parsed, options, &mut warnings)?
     };
+    parsed.facade.use_graph_facts();
     let (initial, enrollment) = dependencies::begin(&parsed, &manifest, roots);
-    let (semantics, dependencies) = dependencies::load(
+    let (mut semantics, dependencies) = dependencies::load(
         &mut parsed,
         &mut manifest,
         initial,
@@ -510,7 +511,7 @@ fn prepare_project<'scope>(
     let graph = build_graph(
         &manifest,
         &parsed.syntax_by_path,
-        &semantics,
+        &mut semantics,
         &dependency_paths,
     )?;
     // Large fact tables are no longer needed. Reclaim them alongside
@@ -533,10 +534,10 @@ fn prepare_project<'scope>(
 fn build_graph(
     manifest: &types::FileManifest,
     syntax: &BTreeMap<Utf8PathBuf, FileSyntax>,
-    semantics: &types::SemanticFacts,
+    semantics: &mut types::SemanticFacts,
     dependency_paths: &std::collections::BTreeSet<Utf8PathBuf>,
 ) -> Result<graph::CallGraph, AnalysisError> {
-    let mut graph = graph_builder::build_call_graph(
+    let mut graph = graph_builder::build_project_graph(
         syntax,
         semantics,
         &manifest.blocking_database,
@@ -601,10 +602,12 @@ fn with_session<T>(
                 && f.kind == types::FileKind::Source
                 && !manifest.selected_paths.contains(&f.path)
         });
+        // The session may retain every source. Borrow the snapshot instead
+        // of cloning a second copy of the entire project for reporting.
         let source_text_by_path = manifest
             .files
-            .into_iter()
-            .map(|file| (file.path, std::sync::Arc::unwrap_or_clone(file.source)))
+            .iter()
+            .map(|file| (file.path.clone(), file.source.as_str()))
             .collect::<BTreeMap<_, _>>();
         let result = consume(AnalysisRun {
             input: ReportInput {
@@ -645,7 +648,7 @@ fn with_session<T>(
 fn source_excerpts(
     config: &types::StratoConfig,
     report: &Report,
-    source_text_by_path: &BTreeMap<Utf8PathBuf, String>,
+    source_text_by_path: &BTreeMap<Utf8PathBuf, &str>,
 ) -> BTreeMap<(String, usize), String> {
     let mut excerpts = BTreeMap::new();
     if config.output_format == types::OutputFormat::Text {

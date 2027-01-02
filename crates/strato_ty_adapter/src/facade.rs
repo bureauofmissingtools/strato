@@ -79,6 +79,7 @@ pub enum FacadeError {
 pub struct StratoTyFacade {
     project: StratoProject,
     self_returning: BTreeSet<String>,
+    graph_only: bool,
 }
 
 /// Compatibility alias for the original adapter name.
@@ -91,7 +92,14 @@ impl StratoTyFacade {
         Self {
             project,
             self_returning: BTreeSet::new(),
+            graph_only: false,
         }
+    }
+
+    /// Collect call ranges without duplicating expression text in every
+    /// tracked and dispatched call. Graph consumers keep a source snapshot.
+    pub fn use_graph_facts(&mut self) {
+        self.graph_only = true;
     }
 
     /// Replace the known self-returning context managers for one import root.
@@ -280,7 +288,13 @@ impl StratoTyFacade {
                 dispatch: objects::Dispatch::new(source.as_str()),
                 imports: imports::Imports::new(&model, parsed.suite()),
                 resuming: BTreeSet::new(),
-                unreachable: unreachable_ranges(db, program),
+                // No statements can be unreachable in an empty module.
+                // Avoid building its full semantic index just for this check.
+                unreachable: if parsed.suite().is_empty() {
+                    &[]
+                } else {
+                    unreachable_ranges(db, program)
+                },
                 conditions: vec![],
                 nonblocking: if source.contains("setblocking") || source.contains("settimeout") {
                     sockets::sites(parsed.suite())
@@ -886,13 +900,21 @@ struct SemanticCollector<'s, 'db> {
     deferred: Vec<DeferredMember>,
 }
 
-impl SemanticCollector<'_, '_> {
+impl<'db> SemanticCollector<'_, 'db> {
+    fn call_expression(&self, range: ruff_text_size::TextRange) -> String {
+        if self.facade.graph_only {
+            String::new()
+        } else {
+            snippet(self.source, range)
+        }
+    }
+
     fn push(
         &mut self,
         range: ruff_text_size::TextRange,
         target: ResolvedTarget,
     ) -> &mut AdapterCallSemantic {
-        let expression = snippet(self.source, range);
+        let expression = self.call_expression(range);
         let is_to_thread = !matches!(self.facade.project.python_version(), "3.7" | "3.8")
             && matches!(&target,ResolvedTarget::ExternalQualifiedNames(names) if names.contains("asyncio.to_thread"));
         let is_event_loop_run_in_executor = is_executor(&target);
@@ -1040,17 +1062,11 @@ impl SemanticCollector<'_, '_> {
         receiver: &Expr,
         member: &str,
         range: ruff_text_size::TextRange,
-        known: ResolvedTarget,
+        inferred: Option<Type<'db>>,
     ) {
-        let target = if known.is_unknown() {
-            receiver
-                .inferred_type(self.model)
-                .map_or(ResolvedTarget::Unknown, |ty| {
-                    self.facade.member(self.model, ty, member)
-                })
-        } else {
-            known
-        };
+        let target = inferred.map_or(ResolvedTarget::Unknown, |ty| {
+            self.facade.member(self.model, ty, member)
+        });
         if target.is_unknown() {
             let (Expr::Name(name), Some(scope)) = (receiver, &self.scope) else {
                 return;
@@ -1069,7 +1085,7 @@ impl SemanticCollector<'_, '_> {
                 index: self.calls.len(),
                 key: (scope.clone(), name.id.to_string()),
                 member: member.to_owned(),
-                unknown_receiver: self.unknown_receiver(receiver.inferred_type(self.model)),
+                unknown_receiver: self.unknown_receiver(inferred),
             });
         }
         self.push(range, target).kind = AdapterCallKind::ImplicitDunder;
@@ -1240,9 +1256,12 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                     self.cache_clear(&attr.value);
                 }
                 let start_index = self.calls.len();
-                if let Some(target) = self.facade.property_accessor(self.model, attr) {
+                let receiver = attr.value.inferred_type(self.model);
+                if let Some(target) = receiver
+                    .and_then(|ty| self.facade.property_accessor_for_type(self.model, attr, ty))
+                {
                     if !target.is_unknown() {
-                        let expression = snippet(self.source, attr.range());
+                        let expression = self.call_expression(attr.range());
                         let fact = self.push(attr.attr.range(), target);
                         fact.expression = expression;
                         fact.kind = if attr.ctx == ast::ExprContext::Load {
@@ -1251,11 +1270,14 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                             AdapterCallKind::AttributeWrite
                         };
                     }
-                } else if attr.ctx == ast::ExprContext::Load {
+                } else if attr.ctx == ast::ExprContext::Load
+                    && !matches!(receiver, None | Some(Type::Dynamic(_)))
+                {
+                    // A dynamic type has no class to search for declarations.
+                    // Concrete receiver overrides still reach member_site.
                     // Only a decorated function can produce a property edge
                     // here (e.g. cached_property). An ordinary field read
                     // needs neither a constructor nor a full member table.
-                    // Keep member_site below for concrete receiver overrides.
                     let defs = definitions_for_attribute(self.model, attr);
                     let decorated = defs.iter().any(|definition| {
                         let ResolvedDefinition::Definition(def) = definition else {
@@ -1266,7 +1288,7 @@ impl<'a> SourceOrderVisitor<'a> for SemanticCollector<'_, '_> {
                     if decorated {
                         let target = self.facade.target_for_definitions(defs);
                         if !target.is_unknown() {
-                            let expression = snippet(self.source, attr.range());
+                            let expression = self.call_expression(attr.range());
                             let fact = self.push(attr.attr.range(), target);
                             fact.kind = AdapterCallKind::AttributeRead;
                             fact.expression = expression;

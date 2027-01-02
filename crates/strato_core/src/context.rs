@@ -153,6 +153,12 @@ fn starts_loop(call: &SemanticCall) -> bool {
 // function named "connect" is not evidence that a framework invokes it.
 fn roles(syntax: &FileSyntax) -> BTreeMap<u32, Role> {
     let facts = &syntax.context;
+    if facts.decorators.is_empty()
+        && facts.callbacks.is_empty()
+        && !syntax.classes.iter().any(|class| class.bases.len() == 1)
+    {
+        return BTreeMap::new();
+    }
     let mut names = BTreeMap::new();
     let mut shadowed = BTreeSet::new();
     let mut functions = BTreeMap::new();

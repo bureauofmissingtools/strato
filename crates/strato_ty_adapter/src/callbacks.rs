@@ -80,6 +80,18 @@ pub(super) fn invoked(
     };
     let parsed = parsed_module(db, def.python_file(db)).load(db);
     let function = f.node(&parsed);
+    // Avoid asking ty for reachability across the entire defining file if
+    // there is no syntactic candidate. This scan deliberately includes
+    // nested scopes; the visitor below checks execution and rebinding.
+    if function.parameters.is_empty()
+        || !any_over_body(&function.body, |expr| {
+            expr.as_call_expr()
+                .and_then(|call| call.func.as_name_expr())
+                .is_some_and(|name| function.parameters.index(name.id.as_str()).is_some())
+        })
+    {
+        return Vec::new();
+    }
     let method = matches!(call.func.inferred_type(model), Some(Type::BoundMethod(_)));
     let mut visitor = Invocations {
         caller: model,
@@ -109,6 +121,11 @@ struct Invocations<'a, 'db> {
 impl Invocations<'_, '_> {
     fn parameter(&self, inner: &ExprCall, usage: Use) -> Option<CallableParam> {
         let callback = inner.func.as_name_expr()?;
+        // Rule out ordinary calls before asking ty for the binding in the
+        // callee's scope. A matching spelling still needs a reaching check.
+        let params = &self.function.parameters;
+        let name = callback.id.as_str();
+        let index = params.index(name)?;
         let reaching = self.model.reaching_definitions(callback)?;
         let [def] = reaching.definitions() else {
             return None;
@@ -116,9 +133,6 @@ impl Invocations<'_, '_> {
         if !def.kind(self.model.db()).is_parameter_def() {
             return None;
         }
-        let params = &self.function.parameters;
-        let name = callback.id.as_str();
-        let index = params.index(name)?;
         let (param, actual) = if index >= params.posonlyargs.len()
             && let Some(kw) = self.call.arguments.find_keyword(name)
         {

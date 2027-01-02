@@ -331,7 +331,7 @@ pub(super) fn resolve(
                 continue;
             }
             let file = &mut *files[i];
-            let Some(call) = file.calls.iter_mut().find(|call| {
+            let Some((index, call)) = file.calls.iter_mut().enumerate().find(|(_, call)| {
                 call.location.start == start
                     && call.kind == Kind::MethodCall
                     && call.target.is_unknown()
@@ -341,6 +341,7 @@ pub(super) fn resolve(
             file.unresolved_sites
                 .retain(|site| site.implicit_operation.is_some() || site.location != call.location);
             file.unresolved_calls = file.unresolved_sites.len();
+            file.dispatch.rewritten.push(index);
             call.target = ResolvedTarget::new(m.key.clone());
             call.bindings
                 .push(predicates::evidence(&m.params[1], "sqlite3.Connection"));
