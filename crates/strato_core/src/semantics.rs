@@ -187,11 +187,11 @@ fn convert_target(target: adapter::ResolvedTarget) -> SemanticTarget {
             if definition.as_str().ends_with(":<anonymous>") {
                 SemanticTarget::Unknown
             } else {
-                SemanticTarget::FirstPartyDefinition(definition.as_str().to_owned())
+                SemanticTarget::FirstPartyDefinition(definition.into())
             }
         }
         adapter::ResolvedTarget::ExternalQualifiedNames(names) => {
-            SemanticTarget::ExternalQualifiedNames(names.into_iter().collect::<BTreeSet<_>>())
+            SemanticTarget::ExternalQualifiedNames(names)
         }
         adapter::ResolvedTarget::Unknown => SemanticTarget::Unknown,
     }

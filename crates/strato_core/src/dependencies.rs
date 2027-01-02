@@ -4,7 +4,7 @@ use crate::{
     overrides::{installed, normalize},
     parser::{ParsedProject, convert_file_syntax},
     rules::Library,
-    semantics::convert_call,
+    semantics::{self, convert_call},
     types::{
         AnalysisWarning, FileEntry, FileKind, FileManifest, SemanticCall, SemanticCallKind,
         SemanticFacts, SemanticTarget,
@@ -18,7 +18,7 @@ use std::{
 };
 use strato_ty_adapter::{
     facade::{Enrollment, ProjectSemantics, StratoTyFacade},
-    targets::AdapterCallSemantic,
+    targets::{AdapterCallSemantic, ResolvedTarget},
 };
 
 const MAX_FILES: usize = 48;
@@ -54,21 +54,6 @@ impl Inputs {
     }
 }
 
-fn candidate(
-    call: &SemanticCall,
-    roots: &[Utf8PathBuf],
-    manifest: &FileManifest,
-) -> Option<Utf8PathBuf> {
-    if call.kind == SemanticCallKind::Annotation {
-        return None;
-    }
-    let path = call.definition_path.as_ref()?;
-    if !roots.iter().any(|r| path.starts_with(r)) {
-        return None;
-    }
-    (!modeled_api(call, manifest)).then(|| path.clone())
-}
-
 // Preserve explicit removals across public aliases even if we also load the
 // implementation file to resolve a different helper in the same module.
 fn modeled_api(call: &SemanticCall, manifest: &FileManifest) -> bool {
@@ -88,7 +73,7 @@ fn modeled_names(names: &BTreeSet<String>, manifest: &FileManifest) -> bool {
 }
 
 fn dependency_candidate(
-    call: &strato_ty_adapter::targets::AdapterCallSemantic,
+    call: &AdapterCallSemantic,
     roots: &[Utf8PathBuf],
     manifest: &FileManifest,
 ) -> Option<Utf8PathBuf> {
@@ -96,7 +81,7 @@ fn dependency_candidate(
     if call.kind == SemanticCallKind::Annotation || !roots.iter().any(|r| path.starts_with(r)) {
         return None;
     }
-    if let strato_ty_adapter::targets::ResolvedTarget::ExternalQualifiedNames(names) = &call.target
+    if let ResolvedTarget::ExternalQualifiedNames(names) = &call.target
         && modeled_names(names, manifest)
     {
         return None;
@@ -481,20 +466,27 @@ pub(crate) fn begin(
 pub(crate) fn load(
     parsed: &mut ParsedProject,
     manifest: &mut FileManifest,
-    facts: &mut SemanticFacts,
+    mut initial: ProjectSemantics,
     roots: &[Utf8PathBuf],
     mut frontier: Frontier,
     warnings: &mut Vec<AnalysisWarning>,
-) -> Dependencies {
+) -> (SemanticFacts, Dependencies) {
     let mut deps = Dependencies::default();
     if roots.is_empty() {
-        return deps;
+        return (semantics::normalize(parsed, initial), deps);
     }
-    let mut pending: BTreeSet<_> = facts
-        .calls_by_path
-        .values()
-        .flatten()
-        .filter_map(|call| candidate(call, roots, manifest))
+    // Use the dispatched project calls directly. Normalization would convert
+    // every argument and target, only to replace them after admission.
+    let mut pending: BTreeSet<_> = initial
+        .iter()
+        .filter_map(|(_, row)| row.as_ref().ok())
+        .filter(|row| {
+            Utf8Path::from_path(&row.path)
+                .and_then(|path| parsed.syntax_by_path.get(path))
+                .is_none_or(|syntax| syntax.kind != FileKind::Stub)
+        })
+        .flat_map(|row| &row.calls)
+        .filter_map(|call| dependency_candidate(call, roots, manifest))
         .collect();
     let mut visited = BTreeSet::new();
     let mut packages = BTreeSet::new();
@@ -572,17 +564,40 @@ pub(crate) fn load(
         parsed.syntax_by_path.insert(path, syntax);
     }
     drop(frontier.prefetch);
-    if !deps.files.is_empty() {
-        finalize(
-            &deps,
-            parsed,
-            facts,
-            manifest,
-            warnings,
-            frontier.enrollment.finish(),
-        );
+    if deps.files.is_empty() {
+        return (semantics::normalize(parsed, initial), deps);
     }
-    deps
+    let files = finish(frontier.enrollment, &mut initial, parsed, manifest);
+    let mut facts = semantics::normalize(parsed, initial);
+    finalize(&deps, parsed, &mut facts, manifest, warnings, files);
+    (facts, deps)
+}
+
+// Preserve original coverage and modeled APIs. Release the other calls
+// before allocating the final dispatch rows. Retain every call if the
+// original file is missing syntax or the adapter has to retry its queries.
+fn finish(
+    enrollment: Enrollment,
+    initial: &mut ProjectSemantics,
+    parsed: &ParsedProject,
+    manifest: &FileManifest,
+) -> ProjectSemantics {
+    enrollment.finish_with(|file| {
+        let Some((_, Ok(row))) = initial.get_mut(file.id().index()) else {
+            return;
+        };
+        let Some(syntax) =
+            Utf8Path::from_path(file.path()).and_then(|path| parsed.syntax_by_path.get(path))
+        else {
+            return;
+        };
+        row.calls.retain(|call| {
+            syntax.kind != FileKind::Stub
+                && matches!(&call.target, ResolvedTarget::ExternalQualifiedNames(names)
+                    if modeled_names(names, manifest))
+        });
+        row.calls.shrink_to_fit();
+    })
 }
 
 fn finalize(

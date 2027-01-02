@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
 };
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -130,6 +130,52 @@ impl PropagationResult {
         !self.blocking_reasons.is_empty() || !self.entries.is_empty()
     }
 
+    // Only index source locations in files that could contribute to a route.
+    // Follow all blocking alternatives before applying guards or selection.
+    // A synthetic edge also attributes its invocation to the forwarder's file,
+    // even if the forwarder itself has no outgoing blocking edge.
+    pub(crate) fn report_files<'g>(&self, graph: &'g CallGraph) -> Option<HashSet<&'g Utf8Path>> {
+        // Public callers can supply their own materialized reasons.
+        if !self.blocking_reasons.is_empty() {
+            return None;
+        }
+        let mut files = HashSet::new();
+        let mut include = |id: NodeId| {
+            let node = &graph.nodes()[id.0];
+            if node.location.is_some() {
+                let (path, _) = node.identity.rsplit_once(':')?;
+                files.insert(Utf8Path::new(path));
+            }
+            Some(())
+        };
+        let mut seen = vec![false; graph.nodes().len()];
+        let mut stack: Vec<_> = self.entries.iter().flatten().copied().collect();
+        while let Some(id) = stack.pop() {
+            if std::mem::replace(&mut seen[id.0], true) {
+                continue;
+            }
+            include(id)?;
+            // Project edges are sorted by caller in CallGraph::finish_edges.
+            let edges = graph.edges();
+            let start = edges.partition_point(|edge| edge.from < id);
+            for edge in edges[start..].iter().take_while(|edge| edge.from == id) {
+                if !edge_is_protected(edge)
+                    && matches!(
+                        graph.nodes()[edge.to.0].blocking_status,
+                        BlockingStatus::KnownBlocking | BlockingStatus::PropagatedBlocking
+                    )
+                {
+                    if let Some(via) = edge.via {
+                        include(via)?;
+                    }
+                    stack.push(edge.to);
+                }
+            }
+        }
+        files.extend(graph.stub_origins().map(|(_, path, _)| path));
+        Some(files)
+    }
+
     /// Stream the shortest reasons without retaining all of them before grouping.
     pub(crate) fn visit_reasons(
         &self,
@@ -181,7 +227,7 @@ pub(crate) fn propagate_for_project(
 ) -> PropagationResult {
     let mut policies = vec![EntryPolicy::default(); graph.nodes().len()];
     for (path, syntax) in syntax_by_path {
-        if syntax.kind != FileKind::Source {
+        if syntax.kind != FileKind::Source || !syntax.functions.iter().any(|f| f.is_async) {
             continue;
         }
         let context = SourceContext::from_path(&relative_path(path, root));
@@ -219,18 +265,19 @@ pub(crate) fn propagate_for_project(
             };
         }
     }
-    propagate_with_entries(graph, |edge| {
+    propagate_with_entries(graph, false, |edge| {
         let callee = policies[edge.to.0];
         callee.independent || (callee.public && policies[edge.from.0].context != callee.context)
     })
 }
 
 fn propagate_for_report(graph: &mut CallGraph) -> PropagationResult {
-    propagate_with_entries(graph, |_| false)
+    propagate_with_entries(graph, true, |_| false)
 }
 
 fn propagate_with_entries(
     graph: &mut CallGraph,
+    include_structure: bool,
     independent: impl Fn(&CallEdge) -> bool,
 ) -> PropagationResult {
     let (mut outgoing, filtered) = transmitting_edges(graph);
@@ -276,15 +323,20 @@ fn propagate_with_entries(
         &component_of,
         &blocking,
     );
-    // The public graph metadata describes all calls. A protected back-edge
-    // may close a structural cycle even though it transmits no effect.
-    if filtered {
-        sccs = tarjan_scc(graph);
-    }
-    if filtered || split {
-        index_components(&mut component_of, &sccs);
-    }
-    let condensation_edges = condensed_edges(graph, &component_of);
+    // Private project checks only consume the entry groups and blocking flags.
+    // Only the public graph API needs a second Tarjan pass for structural
+    // cycles closed by protected edges, or the sorted condensation metadata.
+    let (sccs, condensation_edges) = if include_structure {
+        if filtered {
+            sccs = tarjan_scc(graph);
+        }
+        if filtered || split {
+            index_components(&mut component_of, &sccs);
+        }
+        (sccs, condensed_edges(graph, &component_of))
+    } else {
+        (Vec::new(), Vec::new())
+    };
     for (index, blocked) in blocking.into_iter().enumerate() {
         if blocked && graph.nodes()[index].blocking_status == BlockingStatus::Unknown {
             graph.set_blocking_status(NodeId(index), BlockingStatus::PropagatedBlocking);
@@ -1012,8 +1064,9 @@ mod tests {
         call(&mut graph, app, test, false, 3);
         call(&mut graph, test, app, false, 4);
         call(&mut graph, app, sink, false, 5);
-        let result =
-            super::propagate_with_entries(&mut graph, |edge| edge.to == test || edge.to == app);
+        let result = super::propagate_with_entries(&mut graph, true, |edge| {
+            edge.to == test || edge.to == app
+        });
         assert_eq!(result.sccs, tarjan_scc(&graph));
         assert_eq!(result.condensation_edges.len(), 1);
         let index = super::RouteIndex::new(&graph, &result);

@@ -16,11 +16,13 @@ pub(super) struct SyntaxCollector<'s> {
     functions: Vec<AdapterFunctionSyntax>,
     classes: Vec<AdapterClassSyntax>,
     imports: Vec<AdapterImportSyntax>,
+    has_calls: bool,
+    collect_sites: bool,
     call_sites: Vec<AdapterCallSiteSyntax>,
 }
 
 impl<'s> SyntaxCollector<'s> {
-    pub(super) fn new(source: &'s str, is_stub: bool) -> Self {
+    pub(super) fn new(source: &'s str, is_stub: bool, collect_sites: bool) -> Self {
         Self {
             source,
             is_stub,
@@ -30,6 +32,8 @@ impl<'s> SyntaxCollector<'s> {
             functions: vec![],
             classes: vec![],
             imports: vec![],
+            has_calls: false,
+            collect_sites,
             call_sites: vec![],
         }
     }
@@ -128,7 +132,7 @@ impl<'s> SyntaxCollector<'s> {
             .sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name));
         // Module bodies execute once, on their first import. Represent
         // that execution separately from each function they define.
-        if !self.is_stub && (!self.imports.is_empty() || !self.call_sites.is_empty()) {
+        if !self.is_stub && (!self.imports.is_empty() || self.has_calls) {
             self.functions.push(AdapterFunctionSyntax {
                 name: "<module>".into(),
                 qualified_name: "<module>".into(),
@@ -283,11 +287,14 @@ impl<'a> SourceOrderVisitor<'a> for SyntaxCollector<'_> {
             if self.scope.is_none() {
                 self.callbacks(call);
             }
-            self.call_sites.push(AdapterCallSiteSyntax {
-                enclosing_qualified_name: self.scope.clone(),
-                expression: snippet(self.source, expr.range()),
-                location: SourceLocation::from_range(expr.range()),
-            });
+            self.has_calls = true;
+            if self.collect_sites {
+                self.call_sites.push(AdapterCallSiteSyntax {
+                    enclosing_qualified_name: self.scope.clone(),
+                    expression: snippet(self.source, expr.range()),
+                    location: SourceLocation::from_range(expr.range()),
+                });
+            }
         }
         walk_expr(self, expr);
     }

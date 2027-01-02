@@ -181,6 +181,16 @@ impl StratoTyFacade {
 
     /// Extracts Strato-owned syntax facts for a file without exposing parser nodes.
     pub fn syntax_in_file(&self, file: FileId) -> FacadeResult<AdapterFileSyntax> {
+        self.syntax_for_check(file, true)
+    }
+
+    /// Skip copying call expressions when the report does not need origins.
+    /// This does not affect semantic collection or module initialization.
+    pub fn syntax_for_check(
+        &self,
+        file: FileId,
+        collect_sites: bool,
+    ) -> FacadeResult<AdapterFileSyntax> {
         let Some(project_file) = self.project.project_file(file) else {
             return Err(FacadeError::UnknownFile(file));
         };
@@ -188,7 +198,8 @@ impl StratoTyFacade {
             let parsed = self.load_module(project_file.raw);
             let source = source_text(self.project.db(), project_file.raw);
             let file_info = self.project.file_info(file).expect("file id was checked");
-            let mut collector = SyntaxCollector::new(source.as_str(), file_info.is_stub());
+            let mut collector =
+                SyntaxCollector::new(source.as_str(), file_info.is_stub(), collect_sites);
             collector.collect(parsed.suite());
             collector.finish(&file_info)
         })

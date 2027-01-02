@@ -288,3 +288,64 @@ fn newly_created_environment_invalidates_a_failed_import() {
     );
     assert_eq!(compare(&mut session, root), 1);
 }
+
+#[test]
+fn large_script_project_revalidates_edits_errors_and_report_detail() {
+    use strato_core::{impact::check_discovered, types::OutputFormat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for i in 0..256 {
+        fs::write(root.join(format!("module_{i}.py")), "x = 1\n").unwrap();
+    }
+    let script = root.join("runner.py");
+    let first = "# /// script\n# requires-python = '>=3.11'\n# ///\nprint(1)\n";
+    fs::write(&script, first).unwrap();
+    let work = root.join("work.py");
+    let slow = "import time\ndef run(): time.sleep(1)\n";
+    fs::write(&work, slow).unwrap();
+    fs::write(
+        root.join("app.py"),
+        "from work import run\nasync def main(): run()\n",
+    )
+    .unwrap();
+    let mut session = AnalysisSession::default();
+    let mut check = |group_by_site| {
+        let options = AnalysisOptions {
+            group_by_site,
+            output_format: Some(OutputFormat::Json),
+            ..AnalysisOptions::defaults()
+        };
+        let (manifest, valid) = session.rediscover(&[root], &options).unwrap();
+        assert!(!valid);
+        let (actual, _) = check_discovered(Some(&mut session), manifest, &[root], &options, |_| {
+            std::collections::BTreeSet::new()
+        })
+        .unwrap();
+        assert!(session.rediscover(&[root], &options).unwrap().1);
+        let fresh = analyze_path_with_options(
+            root,
+            &AnalysisOptions {
+                no_cache: true,
+                ..options
+            },
+        )
+        .unwrap();
+        assert_eq!(actual.report.to_json_value(), fresh.report.to_json_value());
+        assert_eq!(
+            serde_json::json!(actual.coverage),
+            serde_json::json!(fresh.coverage)
+        );
+        actual.report.diagnostics.len()
+    };
+    assert_eq!(check(true), 1);
+    assert_eq!(check(false), 1);
+    rewrite(&work, "import math\ndef run(): math.floor(1)\n");
+    assert_eq!(check(false), 0);
+    rewrite(&work, "def broken(:\n");
+    assert_eq!(check(false), 0);
+    rewrite(&script, &first.replace("3.11", "3.12"));
+    assert_eq!(check(false), 0);
+    rewrite(&work, slow);
+    assert_eq!(check(false), 1);
+}

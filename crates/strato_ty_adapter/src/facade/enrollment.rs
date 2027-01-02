@@ -126,6 +126,15 @@ pub(super) fn resolve(mut files: ProjectSemantics) -> ProjectSemantics {
 }
 
 impl StratoTyFacade {
+    /// True when this snapshot reused the previous tracked project.
+    #[must_use]
+    pub fn has_prior_collection(&self) -> bool {
+        self.project
+            .memo
+            .as_ref()
+            .is_some_and(|memo| !memo.state.lock().unwrap().rows.is_empty())
+    }
+
     /// Collect project coverage before adding dependencies. Dispatch mutates
     /// calls and consumes class tables, so retain only pre-dispatch facts.
     pub fn begin_enrollment(&self, roots: &[Utf8PathBuf]) -> (ProjectSemantics, Enrollment) {
@@ -145,11 +154,7 @@ impl StratoTyFacade {
             collected: HashMap::new(),
             prefix: Vec::new(),
             prepared: HashMap::new(),
-            cold: self
-                .project
-                .memo
-                .as_ref()
-                .is_none_or(|memo| memo.state.lock().unwrap().rows.is_empty()),
+            cold: !self.has_prior_collection(),
         };
         if let Some(memo) = &self.project.memo {
             let mut state = memo.state.lock().unwrap();
@@ -191,7 +196,23 @@ impl StratoTyFacade {
             }
         }
         let order: Vec<_> = (0..raw.len()).collect();
-        let copies = self.map_ordered(&order, raw.len() / 8, |_, i| {
+        let copies = self.map_ordered(&order, raw.len() / 8, |facade, i| {
+            // After all first-party visitors finish, release their ASTs before
+            // dispatch. Tracked calls remain valid. Ruff can reload the module
+            // from this same snapshot if a later query needs it.
+            if enrollment.cold && raw[i].1.is_ok() {
+                let _ = super::recover(|| {
+                    use ty_python_semantic::Db as _;
+                    let db = facade.project.db();
+                    if let Some(file) = facade.project.project_file(raw[i].0.id()) {
+                        ruff_db::parsed::parsed_module(
+                            db,
+                            db.program_file(file.raw).python_file(db),
+                        )
+                        .clear();
+                    }
+                });
+            }
             raw[i]
                 .1
                 .as_ref()
@@ -343,7 +364,14 @@ impl Enrollment {
 
     /// Re-query only affected files and previous failures. Always recompute
     /// receiver dispatch over the entire final set, including reused files.
-    pub fn finish(mut self) -> ProjectSemantics {
+    pub fn finish(self) -> ProjectSemantics {
+        self.finish_with(|_| {})
+    }
+
+    /// Give the caller a chance to release superseded data before making
+    /// working copies for dispatch. Only notify it about successful retained
+    /// rows. A re-query can still fail and may need the original calls.
+    pub fn finish_with(mut self, mut release: impl FnMut(&FileInfo)) -> ProjectSemantics {
         self.collected.retain(|_, row| {
             !row.external
                 .iter()
@@ -354,7 +382,13 @@ impl Enrollment {
             .facade
             .files()
             .into_iter()
-            .map(|f| retained.remove(&f.id().index()))
+            .map(|f| {
+                let row = retained.remove(&f.id().index());
+                if row.is_some() {
+                    release(&f);
+                }
+                row
+            })
             .collect::<Vec<_>>();
         let files = self.facade.map_files(|facade, file| {
             let result = match &rows[file.id().index()] {
@@ -391,6 +425,34 @@ mod tests {
     use crate::{project::StratoProject, targets::FileId};
     use camino::Utf8PathBuf;
     use std::{collections::BTreeMap, fs};
+
+    #[test]
+    fn releases_only_rows_guaranteed_to_be_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
+        let caller = root.join("app.py");
+        let stable = root.join("stable.py");
+        let imported = root.join("worker.py");
+        fs::write(
+            &caller,
+            "from worker import wait\nasync def run(): wait()\n",
+        )
+        .unwrap();
+        fs::write(&stable, "import time\ndef slow(): time.sleep(1)\n").unwrap();
+        fs::write(&imported, "from stable import slow\ndef wait(): slow()\n").unwrap();
+        let project = StratoProject::from_paths(&root, [&caller, &stable]).unwrap();
+        let mut facade = StratoTyFacade::new(project);
+        let (_, mut enrollment) = facade.begin_enrollment(std::slice::from_ref(&root));
+        enrollment.include(&imported).unwrap();
+        facade.include_dependency(&imported).unwrap();
+        let mut released = Vec::new();
+        let files = enrollment.finish_with(|file| released.push(file.path().to_owned()));
+        assert!(released.contains(&stable.into_std_path_buf()));
+        // The imported function has changed from an external target to a
+        // project member. Keep the caller's original calls in case of error.
+        assert!(!released.contains(&caller.into_std_path_buf()));
+        assert_eq!(files, facade.project_semantics());
+    }
 
     #[test]
     fn reuse_queries_until_their_inputs_change() {

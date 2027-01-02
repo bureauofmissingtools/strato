@@ -43,18 +43,30 @@ pub enum DiscoverError {
 type SourceEntry = (Utf8PathBuf, (FileKind, bool));
 
 fn read_sources(entries: &[SourceEntry], previous: &[FileEntry]) -> io::Result<Vec<FileEntry>> {
-    let read = |batch: &[SourceEntry]| {
+    let read = |offset: usize, batch: &[SourceEntry]| {
         batch
             .iter()
-            .map(|(path, (kind, is_first_party))| {
+            .enumerate()
+            .map(|(index, (path, (kind, is_first_party)))| {
                 let source = fs::read_to_string(path)
                     .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
-                if let Ok(i) = previous.binary_search_by(|f| f.path.cmp(path))
-                    && previous[i].source.as_str() == source
-                    && previous[i].kind == *kind
-                    && previous[i].is_first_party == *is_first_party
+                // Both manifests are in path order. A membership change
+                // can shift the index, so check the path as well as bytes.
+                let prior = previous
+                    .get(offset + index)
+                    .filter(|old| old.path == *path)
+                    .or_else(|| {
+                        previous
+                            .binary_search_by(|f| f.path.cmp(path))
+                            .ok()
+                            .map(|i| &previous[i])
+                    });
+                if let Some(old) = prior
+                    && old.source.as_str() == source
+                    && old.kind == *kind
+                    && old.is_first_party == *is_first_party
                 {
-                    return Ok(previous[i].clone());
+                    return Ok(old.clone());
                 }
                 Ok(FileEntry {
                     path: path.clone(),
@@ -70,25 +82,29 @@ fn read_sources(entries: &[SourceEntry], previous: &[FileEntry]) -> io::Result<V
         .min(8)
         .min(std::thread::available_parallelism().map_or(1, usize::from));
     if workers < 2 {
-        return read(entries);
+        return read(0, entries);
     }
     std::thread::scope(|scope| {
+        let chunk = entries.len().div_ceil(workers);
         let tasks: Vec<_> = entries
-            .chunks(entries.len().div_ceil(workers))
-            .map(|batch| {
+            .chunks(chunk)
+            .enumerate()
+            .map(|(index, batch)| {
                 (
+                    index,
                     batch,
-                    std::thread::Builder::new().spawn_scoped(scope, move || read(batch)),
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, move || read(index * chunk, batch)),
                 )
             })
             .collect();
         let mut files = Vec::with_capacity(entries.len());
-        for (batch, task) in tasks {
+        for (index, batch, task) in tasks {
             files.extend(match task {
                 Ok(handle) => handle
                     .join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
-                Err(_) => read(batch)?,
+                Err(_) => read(index * chunk, batch)?,
             });
         }
         Ok(files)

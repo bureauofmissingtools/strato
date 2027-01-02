@@ -284,7 +284,7 @@ pub(crate) fn build_report_with_options(
             warnings: report_warnings(&input),
         };
     }
-    let mut context = ReportContext::new(&input);
+    let mut context = ReportContext::for_report(&input);
     context.collect_calls = collect_calls;
     let selected = context.selection(&input, selection);
     let mut diagnostics = Vec::new();
@@ -439,10 +439,34 @@ impl ReportContext {
     }
 
     pub(crate) fn new(input: &ReportInput<'_>) -> Self {
-        let mut definitions = HashMap::with_capacity(input.graph.nodes().len());
+        // Impact planning also needs nonblocking declarations, for example to
+        // distinguish helpers with identical file and line selectors.
+        Self::index(input, |_| true)
+    }
+
+    fn for_report(input: &ReportInput<'_>) -> Self {
+        let files = input.propagation.report_files(input.graph);
+        Self::index(input, |path| {
+            files.as_ref().is_none_or(|paths| paths.contains(path))
+        })
+    }
+
+    fn index(input: &ReportInput<'_>, include: impl Fn(&Utf8Path) -> bool) -> Self {
+        // Keep whole files together: repeated lexical definitions, including
+        // nonblocking siblings, contribute to stable fingerprint ordinals.
+        let sources = input
+            .syntax_by_path
+            .iter()
+            .filter(|(path, _)| include(path));
+        let count = sources
+            .clone()
+            .map(|(_, syntax)| syntax.functions.len())
+            .sum();
+        let mut definitions = HashMap::with_capacity(count);
         let line_starts = input
             .source_text_by_path
             .iter()
+            .filter(|(path, _)| include(path))
             .map(|(path, source)| {
                 let starts = std::iter::once(0)
                     .chain(source.match_indices('\n').map(|(offset, _)| offset + 1))
@@ -450,7 +474,7 @@ impl ReportContext {
                 (path.clone(), starts)
             })
             .collect::<BTreeMap<_, Vec<usize>>>();
-        for (path, syntax) in input.syntax_by_path {
+        for (path, syntax) in sources.clone() {
             if syntax.kind == FileKind::Stub {
                 continue;
             }
@@ -494,7 +518,7 @@ impl ReportContext {
         let occurrences = site_occurrences(input, &definitions);
         Self {
             collect_calls: false,
-            execution: ContextIndex::new(input.project_root, input.syntax_by_path),
+            execution: ContextIndex::new(input.project_root, sources),
             occurrences,
             dependencies: input
                 .graph
@@ -517,21 +541,25 @@ fn site_occurrences(
     input: &ReportInput<'_>,
     definitions: &HashMap<String, DefinitionLocation>,
 ) -> Vec<((SourceLocation, NodeId), usize)> {
-    let mut sites = Vec::with_capacity(input.graph.edges().len());
+    let mut by_id = vec![None; input.graph.nodes().len()];
+    for (name, definition) in definitions {
+        if let Some(id) = input.graph.node_id(name) {
+            by_id[id.0] = Some(definition);
+        }
+    }
+    let mut sites = Vec::new();
     for edge in input.graph.edges() {
-        sites.push(((edge.location, edge.from), 0));
-        if let Some(site) = edge.via_location.zip(edge.via) {
+        if by_id[edge.from.0].is_some() {
+            sites.push(((edge.location, edge.from), 0));
+        }
+        if let Some(site) = edge.via_location.zip(edge.via)
+            && by_id[site.1.0].is_some()
+        {
             sites.push((site, 0));
         }
     }
     sites.sort_unstable_by_key(|&(key, _)| key);
     sites.dedup_by_key(|(key, _)| *key);
-    let by_id: Vec<_> = input
-        .graph
-        .nodes()
-        .iter()
-        .map(|node| definitions.get(&node.identity))
-        .collect();
     let mut counts = HashMap::with_capacity(sites.len());
     for (key, occurrence) in &mut sites {
         let (location, id) = *key;
@@ -1349,6 +1377,94 @@ mod tests {
             severity: DiagnosticSeverity::Error,
         })
         .to_json_value()
+    }
+
+    #[test]
+    fn streamed_report_matches_full_index_for_callbacks_stubs_and_redefinitions() {
+        let root = Utf8PathBuf::from("/workspace");
+        let main = root.join("main.py");
+        let wrapper = root.join("path:with:colons/forward.py");
+        let stub = root.join("time.pyi");
+        let unused = root.join("unused.py");
+        let code = "async def run(): invoke()\nasync def run(): invoke()\n";
+        let forward = "def invoke(fn): fn()\n";
+        let other = "def unused(): time.sleep()\n";
+        let declaration = "def sleep(): ...\n";
+        let source = BTreeMap::from([
+            (main.clone(), code.to_owned()),
+            (wrapper.clone(), forward.to_owned()),
+            (stub.clone(), declaration.to_owned()),
+            (unused.clone(), other.to_owned()),
+        ]);
+        let first = loc(code, "run");
+        let second = loc_last(code, "run");
+        let mut sources = syntax(&main, vec![("run", true, first), ("run", true, second)]);
+        let mut graph = CallGraph::default();
+        let mut helper = |path: &Utf8PathBuf, name: &str, site: SourceLocation| {
+            sources.extend(syntax(path, vec![(name, false, site)]));
+            graph.add_node_with_identity(
+                format!("{path}:{name}@{}", site.start),
+                name.to_owned(),
+                CallableKind::Function,
+                false,
+                Some(site),
+                BlockingStatus::Unknown,
+            )
+        };
+        let via = helper(&wrapper, "invoke", loc(forward, "invoke"));
+        let detached = helper(&unused, "unused", loc(other, "unused"));
+        let previous = function(&mut graph, "run", true, BlockingStatus::Unknown, first);
+        let entry = function(&mut graph, "run", true, BlockingStatus::Unknown, second);
+        let sink = external(&mut graph, "time.sleep");
+        graph.record_stub_origin(sink, (stub.clone(), loc(declaration, "sleep")));
+        let direct = EdgeKind::DirectCall;
+        call(&mut graph, previous, via, direct, loc(code, "invoke()"));
+        call(
+            &mut graph,
+            detached,
+            sink,
+            direct,
+            loc(other, "time.sleep()"),
+        );
+        graph.add_edge(CallEdge {
+            from: entry,
+            to: sink,
+            kind: direct,
+            location: loc_last(code, "invoke()"),
+            via: Some(via),
+            via_location: Some(loc(forward, "fn()")),
+            in_executor: false,
+            protected: false,
+            conditions: vec![],
+            bindings: vec![],
+            forwarded: vec![],
+        });
+        graph.finish_edges();
+        let mut full = graph.clone();
+        let materialized = propagate_blocking(&mut full);
+        let streamed = crate::propagator::propagate_for_project(&mut graph, &sources, &root, false);
+        assert_eq!(full, graph);
+        let files = streamed.report_files(&graph).unwrap();
+        assert_eq!(files.len(), 3);
+        for path in [&main, &wrapper, &stub] {
+            assert!(files.contains(path.as_path()));
+        }
+        let report = |graph, propagation| {
+            build_report(ReportInput {
+                project_root: &root,
+                graph,
+                propagation,
+                syntax_by_path: &sources,
+                source_text_by_path: &source,
+                blocking_database: &database(),
+                warnings: &[],
+                severity: DiagnosticSeverity::Error,
+            })
+        };
+        let expected = report(&full, &materialized);
+        assert_eq!(expected.diagnostics.len(), 1);
+        assert_eq!(expected.diagnostics[0].intervention_location.line, 2);
+        assert_eq!(report(&graph, &streamed), expected);
     }
 
     #[test]

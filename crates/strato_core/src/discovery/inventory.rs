@@ -233,13 +233,14 @@ impl Scan<'_> {
             ) || path.join("pyvenv.cfg").is_file())
         {
             "Python environment"
-        } else if path
-            .ancestors()
-            .skip(1)
-            .filter_map(|dir| self.ignore.get(dir))
-            .map(|matcher| matcher.matched(path, is_dir))
-            .find(|matched| !matched.is_none())
-            .is_some_and(|matched| matched.is_ignore())
+        } else if !self.ignore.is_empty()
+            && path
+                .ancestors()
+                .skip(1)
+                .filter_map(|dir| self.ignore.get(dir))
+                .map(|matcher| matcher.matched(path, is_dir))
+                .find(|matched| !matched.is_none())
+                .is_some_and(|matched| matched.is_ignore())
         {
             "excluded by .gitignore"
         } else {

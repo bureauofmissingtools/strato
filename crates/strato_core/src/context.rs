@@ -414,7 +414,10 @@ fn lifecycle(method: &str) -> Option<EntryKind> {
 pub(crate) struct ContextIndex(BTreeMap<String, (ExecutionContext, Vec<SourceLocation>)>);
 
 impl ContextIndex {
-    pub(crate) fn new(root: &Utf8Path, syntax_by_path: &BTreeMap<Utf8PathBuf, FileSyntax>) -> Self {
+    pub(crate) fn new<'a>(
+        root: &Utf8Path,
+        syntax_by_path: impl IntoIterator<Item = (&'a Utf8PathBuf, &'a FileSyntax)>,
+    ) -> Self {
         let mut definitions = BTreeMap::new();
         for (path, syntax) in syntax_by_path {
             if syntax.kind == FileKind::Stub {

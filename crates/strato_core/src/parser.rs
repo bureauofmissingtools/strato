@@ -46,18 +46,27 @@ pub enum ParseError {
 
 /// Initialize the adapter from discovery output and extract Strato-owned syntax facts.
 pub fn parse_project(manifest: &FileManifest) -> Result<ParsedProject, ParseError> {
-    parse_project_inner(manifest, None, None)
+    parse_for_check(manifest, false)
+}
+
+pub(crate) fn parse_for_check(
+    manifest: &FileManifest,
+    grouped: bool,
+) -> Result<ParsedProject, ParseError> {
+    parse_project_inner(manifest, None, None, grouped)
 }
 
 /// Initialize the adapter and reuse cached Strato-owned syntax facts when valid.
 pub fn parse_project_with_cache(manifest: &FileManifest) -> Result<ParsedProject, ParseError> {
     let storage = CacheStorage::new(manifest.config.cache_dir.clone());
-    parse_project_inner(manifest, Some(&storage), None)
+    parse_project_inner(manifest, Some(&storage), None, false)
 }
 
 pub(crate) fn resume(
     manifest: &FileManifest,
     previous: Option<StratoProject>,
+    prior: Option<crate::CheckInputs>,
+    grouped: bool,
 ) -> Result<ParsedProject, ParseError> {
     let storage = manifest
         .config
@@ -66,19 +75,24 @@ pub(crate) fn resume(
     if let Some(store) = &storage {
         store.initialize()?;
     }
-    parse_project_inner(manifest, storage.as_ref(), Some(Session(previous)))
+    parse_project_inner(
+        manifest,
+        storage.as_ref(),
+        Some(Session { previous, prior }),
+        grouped,
+    )
 }
 
-struct Session(Option<StratoProject>);
+struct Session {
+    previous: Option<StratoProject>,
+    prior: Option<crate::CheckInputs>,
+}
 
-fn parse_project_inner(
+fn initialize(
     manifest: &FileManifest,
-    storage: Option<&CacheStorage>,
-    session: Option<Session>,
-) -> Result<ParsedProject, ParseError> {
-    let cache = storage
-        .map(|store| SyntaxCache::open(store, manifest))
-        .transpose()?;
+    session: &mut Option<Session>,
+    compatible: bool,
+) -> Result<StratoProject, ParseError> {
     let root = manifest.config.root.as_std_path();
     let sources = manifest
         .files
@@ -87,10 +101,10 @@ fn parse_project_inner(
         .collect();
     let stubs = &manifest.config.stub_paths;
     let version = &manifest.config.python_version;
-    let project = if let Some(Session(previous)) = session {
+
+    let project = if let Some(state) = session {
         // A cleared or incompatible explicit cache forces a cold check.
-        let previous =
-            previous.filter(|_| cache.as_ref().is_none_or(|cache| cache.previous.is_some()));
+        let previous = state.previous.take().filter(|_| compatible);
         StratoProject::resume(
             previous,
             root,
@@ -102,23 +116,73 @@ fn parse_project_inner(
     } else {
         StratoProject::from_snapshot(root, sources, &manifest.source_roots, stubs, version)?
     };
+    Ok(project)
+}
+
+fn parse_project_inner(
+    manifest: &FileManifest,
+    storage: Option<&CacheStorage>,
+    session: Option<Session>,
+    grouped: bool,
+) -> Result<ParsedProject, ParseError> {
+    let cache = storage
+        .map(|store| SyntaxCache::open(store, manifest))
+        .transpose()?;
+    let mut session = session;
+    let project = initialize(
+        manifest,
+        &mut session,
+        cache.as_ref().is_none_or(|cache| cache.previous.is_some()),
+    )?;
+    let prior_inputs = session.and_then(|s| s.prior);
     let mut facade = StratoTyFacade::new(project);
     crate::overrides::configure_base_context_managers(&mut facade);
+    let mut prior = prior_inputs.filter(|p| {
+        p.syntax.is_some()
+            && facade.has_prior_collection()
+            && p.manifest.config.cache_enabled == manifest.config.cache_enabled
+            && (!p.options.group_by_site || grouped)
+    });
     let mut syntax_by_path = BTreeMap::new();
     let mut warnings = Vec::new();
 
-    // Syntax warnings always come from this run's parser. Reuse only the
-    // Strato declarations and call-site syntax, never diagnostics or ty state.
+    // The same tracked project plus exact source and kind equality prove a
+    // clean parse is still clean. Explicit cache entries must still be checked.
+    let mut reusable = prior
+        .as_mut()
+        .and_then(|p| p.syntax.take())
+        .unwrap_or_default();
     for result in facade.map_files(|facade, file| {
         let path = utf8_path(file.path());
+        let i = file.id().index();
+        let clean = prior.as_ref().is_some_and(|p| {
+            p.manifest
+                .files
+                .get(i)
+                .is_some_and(|old| old.path == path && manifest.files.get(i) == Some(old))
+        });
         let syntax = if let Some(cache) = &cache {
             cache.get_or_extract(facade, file, &path)?
+        } else if clean {
+            return Ok((path, None));
         } else {
-            facade.syntax_in_file(file.id()).map(convert_file_syntax)
+            facade
+                .syntax_for_check(file.id(), !grouped)
+                .map(convert_file_syntax)
         };
-        Ok::<_, ParseError>((path, syntax, facade.syntax_errors_in_file(file.id())))
+        let errors = if clean {
+            Ok(vec![])
+        } else {
+            facade.syntax_errors_in_file(file.id())
+        };
+        Ok::<_, ParseError>((path, Some((syntax, errors))))
     }) {
-        let (path, syntax, errors) = result?;
+        let (path, parsed) = result?;
+        let Some((syntax, errors)) = parsed else {
+            let syntax = reusable.remove(&path).expect("clean project file");
+            syntax_by_path.insert(path, syntax);
+            continue;
+        };
         match errors {
             Ok(errors) => {
                 warnings.extend(

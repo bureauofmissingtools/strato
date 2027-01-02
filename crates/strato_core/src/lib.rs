@@ -309,6 +309,7 @@ pub struct AnalysisSession {
 }
 
 struct CheckInputs {
+    syntax: Option<BTreeMap<Utf8PathBuf, FileSyntax>>,
     manifest: types::FileManifest,
     options: AnalysisOptions,
     dependencies: dependencies::Inputs,
@@ -318,11 +319,9 @@ struct CheckInputs {
 
 impl AnalysisSession {
     fn begin(
-        &mut self,
         manifest: &types::FileManifest,
         options: &AnalysisOptions,
     ) -> Option<types::FileManifest> {
-        self.inputs = None;
         (!options.no_cache
             && manifest.config.session_enabled
             && options.baseline.is_none()
@@ -343,19 +342,43 @@ impl AnalysisSession {
             .inputs
             .as_ref()
             .map_or(&[][..], |i| i.manifest.files.as_slice());
-        let manifest = discovery::rediscover(paths, options, previous)?;
-        let valid = self.unchanged(&manifest, options);
+        // Large trees need two independent walks: Strato's selected paths
+        // and ty's external inputs (including files outside the selection).
+        // Overlap the probes, then validate both before reusing the reply.
+        let (manifest, validated) = std::thread::scope(|scope| {
+            let external = self
+                .project
+                .as_ref()
+                .filter(|_| previous.len() >= 256)
+                .and_then(|project| {
+                    let snapshot = project.clone();
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, move || snapshot.external_inputs_valid())
+                        .ok()
+                });
+            let manifest = discovery::rediscover(paths, options, previous)?;
+            Ok::<_, discovery::DiscoverError>((
+                manifest,
+                external.map(|task| task.join().unwrap_or(false)),
+            ))
+        })?;
+        let valid = self.unchanged(&manifest, options, validated);
         Ok((manifest, valid))
     }
 
-    fn unchanged(&self, manifest: &types::FileManifest, options: &AnalysisOptions) -> bool {
+    fn unchanged(
+        &self,
+        manifest: &types::FileManifest,
+        options: &AnalysisOptions,
+        validated: Option<bool>,
+    ) -> bool {
         let (Some(inputs), Some(project)) = (&self.inputs, &self.project) else {
             return false;
         };
         if inputs.options != *options
             || inputs.manifest != *manifest
             || !inputs.dependencies.valid()
-            || !project.external_inputs_valid()
+            || !validated.unwrap_or_else(|| project.external_inputs_valid())
         {
             return false;
         }
@@ -378,6 +401,28 @@ impl AnalysisSession {
     }
 }
 
+fn start_parse(
+    manifest: &types::FileManifest,
+    session: Option<&mut AnalysisSession>,
+    previous: Option<CheckInputs>,
+    options: &AnalysisOptions,
+) -> Result<parser::ParsedProject, AnalysisError> {
+    Ok(if let Some(state) = session {
+        let parsed = parser::resume(
+            manifest,
+            state.project.take(),
+            previous,
+            options.group_by_site,
+        )?;
+        state.project = Some(parsed.facade.project().clone());
+        parsed
+    } else if manifest.config.cache_enabled {
+        parser::parse_project_with_cache(manifest)?
+    } else {
+        parser::parse_for_check(manifest, options.group_by_site)?
+    })
+}
+
 fn prepare_project<'scope>(
     scope: &'scope std::thread::Scope<'scope, '_>,
     session: Option<&mut AnalysisSession>,
@@ -385,18 +430,13 @@ fn prepare_project<'scope>(
     options: &AnalysisOptions,
 ) -> Result<ProjectGraph, AnalysisError> {
     let mut session = session;
-    let original = session.as_mut().and_then(|s| s.begin(&manifest, options));
+    let previous = session.as_mut().and_then(|state| state.inputs.take());
+    let original = session
+        .as_ref()
+        .and_then(|_| AnalysisSession::begin(&manifest, options));
     apply_overrides(&mut manifest.config, options)?;
     let mut session = session.filter(|_| !options.no_cache && manifest.config.session_enabled);
-    let mut parsed = if let Some(state) = &mut session {
-        let parsed = parser::resume(&manifest, state.project.take())?;
-        state.project = Some(parsed.facade.project().clone());
-        parsed
-    } else if manifest.config.cache_enabled {
-        parser::parse_project_with_cache(&manifest)?
-    } else {
-        parser::parse_project(&manifest)?
-    };
+    let mut parsed = start_parse(&manifest, session.as_deref_mut(), previous, options)?;
     let mut warnings = std::mem::take(&mut manifest.warnings);
     let site_packages = parsed.facade.site_packages();
     let libraries = overrides::select(
@@ -407,17 +447,16 @@ fn prepare_project<'scope>(
         &site_packages,
     )?;
     let roots = site_packages.as_deref().unwrap_or_default();
-    let (initial, enrollment) = dependencies::begin(&parsed, &manifest, roots);
-    let mut semantics = semantics::normalize(&parsed, initial);
     let filter = if options.comparison {
         policy::Filter::default()
     } else {
         policy::Filter::new(&manifest, &parsed, options, &mut warnings)?
     };
-    let dependencies = dependencies::load(
+    let (initial, enrollment) = dependencies::begin(&parsed, &manifest, roots);
+    let (semantics, dependencies) = dependencies::load(
         &mut parsed,
         &mut manifest,
-        &mut semantics,
+        initial,
         roots,
         enrollment,
         &mut warnings,
@@ -458,6 +497,7 @@ fn prepare_project<'scope>(
         })
     {
         state.inputs = Some(CheckInputs {
+            syntax: None,
             manifest: original,
             options: options.clone(),
             dependencies: dependencies.inputs,
@@ -473,6 +513,13 @@ fn prepare_project<'scope>(
         &semantics,
         &dependency_paths,
     )?;
+    // Large fact tables are no longer needed. Reclaim them alongside
+    // propagation and formatting, never beyond the current request.
+    if manifest.files.len() >= 256
+        && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
+    {
+        let _ = std::thread::Builder::new().spawn_scoped(scope, move || drop(semantics));
+    }
     Ok(ProjectGraph {
         filter,
         manifest,
@@ -529,7 +576,7 @@ fn with_analysis<T>(
 }
 
 fn with_session<T>(
-    session: Option<&mut AnalysisSession>,
+    mut session: Option<&mut AnalysisSession>,
     manifest: types::FileManifest,
     options: &AnalysisOptions,
     consume: impl FnOnce(AnalysisRun<'_>) -> Result<T, AnalysisError>,
@@ -542,7 +589,7 @@ fn with_session<T>(
             warnings,
             coverage,
             filter,
-        } = prepare_project(scope, session, manifest, options)?;
+        } = prepare_project(scope, session.as_deref_mut(), manifest, options)?;
         let propagation = propagator::propagate_for_project(
             &mut graph,
             &syntax_by_path,
@@ -559,7 +606,7 @@ fn with_session<T>(
             .into_iter()
             .map(|file| (file.path, std::sync::Arc::unwrap_or_clone(file.source)))
             .collect::<BTreeMap<_, _>>();
-        consume(AnalysisRun {
+        let result = consume(AnalysisRun {
             input: ReportInput {
                 project_root: &manifest.config.root,
                 graph: &graph,
@@ -574,7 +621,24 @@ fn with_session<T>(
             filter,
             coverage,
             limited,
-        })
+        });
+        // Keep only owned syntax from clean parses. Never carry a warning
+        // across requests. Dependency entries are filtered out on reuse.
+        if result.is_ok()
+            && let Some(inputs) = session.and_then(|s| s.inputs.as_mut())
+            && !warnings
+                .iter()
+                .any(|w| matches!(w, AnalysisWarning::SyntaxError { .. }))
+        {
+            // The explicit cache already owns the syntax. Remember only
+            // the clean parse there, so its files still get revalidated.
+            inputs.syntax = Some(if inputs.manifest.config.cache_enabled {
+                BTreeMap::new()
+            } else {
+                syntax_by_path
+            });
+        }
+        result
     })
 }
 
